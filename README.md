@@ -18,7 +18,12 @@ A restaurant billing app for one Indian cafe or QSR. Staff can run stock by voic
 | Stock | Auto-deducted from recipes when a bill is settled, low-stock alerts, full history with reasons |
 | Voice 🎤 | "add 5 kg onions", "dhai kilo tamatar aaya", "2 kg tomato wasted", "pyaz kitna hai", "table 3 two masala chai and one veg sandwich", "parcel 2 burger", "send KOT", "print bill table 3". Hindi/Hinglish numbers and names work. Asks to confirm before applying, unless that is switched off |
 | Bill scan 📷 | Photo of a supplier bill → Claude reads the items → matched to stock → staff checks → added. A manual-entry fallback is included |
-| Reports | Day sales, bills, avg bill, cash/UPI/card split, GST, item-wise sales, CSV export |
+| Payments | Split payment (cash + UPI + card), on credit (khata), refunds with manager PIN and reason |
+| Khata | Customer balances, WhatsApp reminder link, record payments. Vendor directory with dues and payments |
+| Shifts | Start with opening cash, close with counted cash, short/extra shown and saved |
+| Stock extras | Items switch off by themselves when stock runs out (or by hand), count sheet, expiry alerts from purchase dates, wastage tracking |
+| Kitchen | Today's prep list from past sales on the same weekday, with what to buy |
+| Reports | Day net sales, bills, avg bill, cash/UPI/card/khata split, refunds, GST, item-wise sales, wastage, stock variance, shifts, CSV export |
 
 You can also type any voice command in the billing search box and press Enter.
 

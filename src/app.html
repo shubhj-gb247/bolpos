@@ -64,6 +64,7 @@ td.n,th.n{text-align:right}
 .kots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
 .kot{background:#fff;border:2px solid #f59e0b;border-radius:10px;padding:10px}
 .kot.done{opacity:.45;border-color:var(--line)}
+.items button.out{opacity:.45;text-decoration:line-through}
 .big{font-size:28px;font-weight:800}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -88,6 +89,7 @@ td.n,th.n{text-align:right}
     <button data-v="kitchen">Kitchen</button>
     <button data-v="inventory">Stock</button>
     <button data-v="menu">Menu</button>
+    <button data-v="khata">Khata</button>
     <button data-v="reports">Reports</button>
     <button data-v="settings">Settings</button>
   </nav>
@@ -112,6 +114,7 @@ td.n,th.n{text-align:right}
 <section id="v-kitchen" class="view">
   <div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Kitchen orders (KOT)</h2><label class="mute"><input type="checkbox" id="showDone"> show done</label></div>
   <div class="kots" id="kots"></div>
+  <div class="card" style="margin-top:12px"><h2>Today's prep list</h2><p class="mute">Expected sales from the same weekday in the last 4 weeks (or the last 7 days), and what that needs from stock.</p><div id="prep"></div></div>
 </section>
 
 <!-- INVENTORY -->
@@ -119,9 +122,11 @@ td.n,th.n{text-align:right}
   <div class="card">
     <div class="row"><h2 class="grow" style="margin:0">Stock</h2>
       <button class="p" id="scanBtn">📷 Scan supplier bill</button>
+      <button id="countBtn">Count stock</button>
       <button id="addIngBtn">+ Ingredient</button>
     </div>
     <p class="mute">Tip: tap 🎤 and say "add 5 kg onions", "received 10 litre milk", "2 kg tomato wasted" or "how much paneer". Stock goes down by itself when a bill is settled, using each dish's recipe.</p>
+    <div id="expiryBox"></div>
     <table id="ingTable"></table>
   </div>
   <div class="card"><h2>Stock history</h2><table id="logTable"></table></div>
@@ -139,13 +144,27 @@ td.n,th.n{text-align:right}
   </div>
 </section>
 
+<!-- KHATA -->
+<section id="v-khata" class="view">
+  <div class="card"><div class="row"><h2 class="grow" style="margin:0">Customer credit (khata)</h2></div>
+    <p class="mute">Bills settled "On credit" land here. Send a WhatsApp reminder or record a payment.</p>
+    <table id="custTable"></table></div>
+  <div class="card"><div class="row"><h2 class="grow" style="margin:0">Vendors</h2><button id="addVendorBtn">+ Vendor</button></div>
+    <p class="mute">Scanned supplier bills add to what you owe each vendor.</p>
+    <table id="vendTable"></table></div>
+</section>
+
 <!-- REPORTS -->
 <section id="v-reports" class="view">
   <div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Reports</h2>
     <input type="date" id="repDate"><button id="csvBtn">Export bills CSV</button></div>
+  <div class="card row" id="shiftBar"></div>
   <div class="stats" id="stats"></div>
   <div class="card"><h2>Item-wise sales</h2><table id="itemSales"></table></div>
   <div class="card"><h2>Bills</h2><table id="billList"></table></div>
+  <div class="card"><h2>Wastage</h2><table id="wasteTable"></table></div>
+  <div class="card"><h2>Stock variance (from counts)</h2><table id="varTable"></table></div>
+  <div class="card"><h2>Shifts</h2><table id="shiftTable"></table></div>
 </section>
 
 <!-- SETTINGS -->
@@ -163,6 +182,7 @@ td.n,th.n{text-align:right}
       <label>Voice language<br><select id="s_lang"><option value="en-IN">English / Hinglish (India)</option><option value="hi-IN">Hindi</option></select></label>
       <label><br><input type="checkbox" id="s_auto"> Apply voice commands without asking</label>
       <label><br><input type="checkbox" id="s_qrbill"> Print UPI QR on bill</label>
+      <label>Manager PIN (for refunds)<br><input id="s_pin" type="password" inputmode="numeric" style="width:120px"></label>
     </div>
     <h3>Bill scanning</h3>
     <label>Claude API key (stays on this device)<br><input id="s_key" type="password" placeholder="sk-ant-..." style="width:100%"></label>
@@ -232,13 +252,15 @@ function demoData() {
     item("Brownie with Ice Cream", "Desserts", 150, [["Ice cream", 0.08]], "brownie"),
   ];
   return {
-    settings: {name: "Chai & Bites Cafe", address: "Shop 4, Main Road", gstin: "", upi: "", tables: 8, incl: false, lang: "en-IN", auto: false, qrbill: true, key: ""},
-    ingredients: I, menu: M, orders: [], log: [], kots: [], purchases: [], counters: {bill: 0, kot: 0},
+    settings: {name: "Chai & Bites Cafe", address: "Shop 4, Main Road", gstin: "", upi: "", tables: 8, incl: false, lang: "en-IN", auto: false, qrbill: true, key: "", pin: ""},
+    ingredients: I, menu: M, orders: [], log: [], kots: [], purchases: [], customers: [], vendors: [], shifts: [], counts: [], shift: null, counters: {bill: 0, kot: 0},
   };
 }
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 if (!S || !S.menu) S = demoData();
+function fixData(d) { for (const k of ["customers", "vendors", "shifts", "counts", "purchases", "log", "kots"]) if (!Array.isArray(d[k])) d[k] = []; if (d.settings.pin === undefined) d.settings.pin = ""; return d; }
+fixData(S);
 function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 const ingById = id => S.ingredients.find(i => i.id === id);
 const menuById = id => S.menu.find(m => m.id === id);
@@ -368,7 +390,8 @@ function parseCommand(raw) {
   if (!orderHint && (hasUnit || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
     return {...res, type: "stock", sign: 1, reason: "Purchase", lines: stockLines(body)};
   }
-  const lines = segs.map(s => { const p = parseQtyItem(s); const m = bestMatch(p.name, S.menu); return {qty: p.qty || 1, heard: p.name, item: m.score >= 0.55 ? m.item : null}; });
+  const lines = segs.map(s => { const p = parseQtyItem(s); const m = bestMatch(p.name, S.menu); const item = m.score >= 0.55 ? m.item : null;
+    return {qty: p.qty || 1, heard: p.name, item: item && canMake(item, p.qty || 1) ? item : null, out: item && !canMake(item, p.qty || 1) ? item : null}; });
   return {...res, type: "order", table: tbl ? "T" + tbl[1] : (isTake ? "NEW_TAKEAWAY" : null), lines};
 }
 function stockLines(body) {
@@ -431,7 +454,7 @@ function confirmOrder(c) {
   window._pending = apply;
   openOv(`<div id="heard">"${esc(c.raw)}"</div><h2>Add to order: ${esc(label)}</h2>
     <table>${c.lines.map(l => l.item ? `<tr><td>${l.qty} ×</td><td>${esc(l.item.name)}</td><td class="n">${rs(l.item.price * l.qty)}</td></tr>`
-      : `<tr><td colspan="3" style="color:var(--bad)">Not on menu: "${esc(l.heard)}" (skipped)</td></tr>`).join("")}</table>
+      : `<tr><td colspan="3" style="color:var(--bad)">${l.out ? esc(l.out.name) + " is not available (skipped)" : `Not on menu: "${esc(l.heard)}" (skipped)`}</td></tr>`).join("")}</table>
     <div class="row" style="margin-top:12px"><button class="ok" onclick="_pending()">Confirm</button><button onclick="closeOv()">Cancel</button></div>`);
 }
 
@@ -472,6 +495,8 @@ function newTakeaway() {
   const o = {id: uid(), table: "TA" + n, items: [], status: "open", created: Date.now(), discount: 0};
   S.orders.push(o); curId = o.id; save(); renderBilling();
 }
+function shortOf(m, qty = 1) { return (m.recipe || []).map(r => ({r, i: ingById(r.ing)})).filter(x => x.i && x.i.stock < x.r.qty * qty).map(x => x.i.name); }
+function canMake(m, qty = 1) { return !m.off && shortOf(m, qty).length === 0; }
 function addItem(o, m, qty = 1) {
   const line = o.items.find(l => l.mid === m.id && !l.kot);
   if (line) line.qty += qty; else o.items.push({mid: m.id, name: m.name, price: m.price, gst: m.gst, qty, kot: 0});
@@ -534,12 +559,14 @@ function printHTML(html) {
   $("#printArea").innerHTML = html;
   setTimeout(() => { try { window.print(); } catch (e) {} }, 50);
 }
-function settle(mode) {
+function settle(mode, extra = {}) {
   const o = cur(); if (!o || !o.items.length) return;
   if (o.items.some(l => !l.kot)) { const no = ++S.counters.kot; for (const l of o.items) if (!l.kot) l.kot = no;
     S.kots.unshift({no, oid: o.id, table: o.table, t: Date.now(), items: o.items.filter(l => l.kot === no).map(l => ({name: l.name, qty: l.qty})), done: false}); }
   const T = totals(o);
   o.status = "paid"; o.pay = mode; o.paidAt = Date.now(); o.billNo = ++S.counters.bill; o.total = T.grand; o.tot = T;
+  if (extra.split) o.split = extra.split;
+  if (extra.cust) { const c = S.customers.find(c => c.id === extra.cust); o.cust = c.id; c.balance = r2(c.balance + T.grand); c.entries.unshift({t: o.paidAt, amount: T.grand, note: "Bill #" + o.billNo}); }
   // auto stock deduction from recipes
   const use = {};
   for (const l of o.items) { const m = menuById(l.mid); if (!m) continue; for (const r of m.recipe || []) use[r.ing] = (use[r.ing] || 0) + r.qty * l.qty; }
@@ -554,13 +581,39 @@ function payDialog() {
   const o = cur(); if (!o || !o.items.length) return toast("Nothing to bill");
   const T = totals(o), link = upiLink(T.grand, "Table " + o.table);
   openOv(`<h2>Settle ${esc(tableLabel(o.table))} · <span class="tot">${rs(T.grand)}</span></h2>
-    <div class="row" style="margin:10px 0"><button class="ok" onclick="settleAndPrint('cash')">💵 Cash</button><button class="ok" onclick="settleAndPrint('upi')">📱 UPI received</button><button class="ok" onclick="settleAndPrint('card')">💳 Card</button><button onclick="closeOv()">Back</button></div>
+    <div class="row" style="margin:10px 0"><button class="ok" onclick="settleAndPrint('cash')">💵 Cash</button><button class="ok" onclick="settleAndPrint('upi')">📱 UPI received</button><button class="ok" onclick="settleAndPrint('card')">💳 Card</button>
+      <button onclick="$('#splitBox').style.display='block';$('#credBox').style.display='none'">Split</button><button onclick="$('#credBox').style.display='block';$('#splitBox').style.display='none'">On credit (khata)</button><button onclick="closeOv()">Back</button></div>
+    <div id="splitBox" class="card" style="display:none"><div class="row">Cash <input id="sp_cash" type="number" step="any" style="width:90px" oninput="spLeft()"> UPI <input id="sp_upi" type="number" step="any" style="width:90px" oninput="spLeft()"> Card <input id="sp_card" type="number" step="any" style="width:90px" oninput="spLeft()"></div>
+      <div class="row" style="margin-top:8px"><span id="spLeft" class="mute grow">Left: ${rs(T.grand)}</span><button class="ok" onclick="settleSplit()">Settle split</button></div></div>
+    <div id="credBox" class="card" style="display:none"><div class="row"><input id="cr_name" list="custList" placeholder="Customer name" class="grow"><input id="cr_phone" placeholder="Phone" style="width:140px"></div>
+      <datalist id="custList">${S.customers.map(c => `<option value="${esc(c.name)}">`).join("")}</datalist>
+      <div class="row" style="margin-top:8px"><span class="mute grow">Adds ${rs(T.grand)} to their khata</span><button class="ok" onclick="settleCredit()">Put on khata</button></div></div>
     ${link ? `<div class="qr"><img src="${qrImg(link, 6)}" alt="UPI QR"><div class="mute">Customer scans with any UPI app · ${esc(S.settings.upi)}</div></div>` : `<p class="mute">Add your UPI ID in Settings to show a payment QR here.</p>`}
     <label class="row" style="margin-top:10px"><input type="checkbox" id="printAfter" checked> Print bill after settling</label>`);
 }
-function settleAndPrint(mode) {
+function settleAndPrint(mode, extra) {
   const p = $("#printAfter") && $("#printAfter").checked;
-  const o = settle(mode); if (o && p) printHTML(billHTML(o, o.billNo));
+  const o = settle(mode, extra); if (o && p) printHTML(billHTML(o, o.billNo));
+}
+function spVals() { return {cash: +$("#sp_cash").value || 0, upi: +$("#sp_upi").value || 0, card: +$("#sp_card").value || 0}; }
+function spLeft() { const v = spVals(), left = totals(cur()).grand - v.cash - v.upi - v.card; $("#spLeft").textContent = "Left: " + rs(left); }
+function settleSplit() {
+  const v = spVals(), g = totals(cur()).grand;
+  if (Math.abs(v.cash + v.upi + v.card - g) > 0.5) return toast("Split must add up to " + rs(g));
+  settleAndPrint("split", {split: v});
+}
+function settleCredit() {
+  const name = $("#cr_name").value.trim(), phone = $("#cr_phone").value.trim(); if (!name) return toast("Customer name needed");
+  let c = S.customers.find(c => c.name.toLowerCase() === name.toLowerCase());
+  if (!c) { c = {id: uid(), name, phone, balance: 0, entries: []}; S.customers.push(c); } else if (phone) c.phone = phone;
+  settleAndPrint("credit", {cust: c.id});
+}
+// amount of a bill paid in each mode (split and credit aware), net of refunds per mode
+function payParts(o) {
+  const parts = {cash: 0, upi: 0, card: 0, credit: 0};
+  if (o.pay === "split") Object.assign(parts, o.split); else parts[o.pay] = o.total;
+  for (const r of o.refunds || []) parts[r.mode] = (parts[r.mode] || 0) - r.amount;
+  return parts;
 }
 
 // ---------- overlay ----------
@@ -582,7 +635,7 @@ function renderBilling() {
   const q = $("#itemSearch").value.trim();
   let list = S.menu.filter(m => curCat === "All" || (m.cat || "Other") === curCat);
   if (q) list = list.map(m => ({m, s: Math.max(sim(q, m.name), m.name.toLowerCase().includes(q.toLowerCase()) ? 0.95 : 0)})).filter(x => x.s > 0.45).sort((a, b) => b.s - a.s).map(x => x.m);
-  $("#items").innerHTML = list.map(m => `<button data-mid="${m.id}"><b>${esc(m.name)}</b><span class="mute">${rs(m.price)}</span></button>`).join("") || `<p class="mute">No items. ${q ? "Press Enter to run it as a voice-style command." : ""}</p>`;
+  $("#items").innerHTML = list.map(m => { const ok = canMake(m); return `<button data-mid="${m.id}" class="${ok ? "" : "out"}"><b>${esc(m.name)}</b><span class="mute">${ok ? rs(m.price) : "Not available"}</span></button>`; }).join("") || `<p class="mute">No items. ${q ? "Press Enter to run it as a voice-style command." : ""}</p>`;
   renderCart();
 }
 function renderCart() {
@@ -601,8 +654,10 @@ function cancelOrder() { const o = cur(); if (o) { o.status = "cancelled"; curId
 $("#cats").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { curCat = b.dataset.cat; renderBilling(); } });
 $("#items").addEventListener("click", e => {
   const b = e.target.closest("button[data-mid]"); if (!b) return;
+  const m = menuById(b.dataset.mid);
+  if (!canMake(m)) return toast(m.off ? m.name + " is switched off in Menu" : "Not enough stock for " + m.name + ": " + shortOf(m).join(", "));
   if (!cur()) newTakeaway();
-  addItem(cur(), menuById(b.dataset.mid)); save(); renderBilling();
+  addItem(cur(), m); save(); renderBilling();
 });
 $("#itemSearch").addEventListener("input", renderBilling);
 $("#itemSearch").addEventListener("keydown", e => {
@@ -656,14 +711,14 @@ function delIng(id) { S.ingredients = S.ingredients.filter(i => i.id !== id); fo
 function stockAdjust(id) {
   const i = ingById(id);
   openOv(`<h2>Adjust ${esc(i.name)}</h2><p class="mute">Now ${fmtQty(i.stock)} ${esc(i.unit)}</p>
-   <div class="row"><select id="a_type"><option value="1">Received (+)</option><option value="-1">Used / wasted (−)</option><option value="0">Set exact count</option></select>
+   <div class="row"><select id="a_type"><option value="1">Received (+)</option><option value="-1">Used (−)</option><option value="-2">Wastage (−)</option><option value="0">Set exact count</option></select>
    <input id="a_qty" type="number" step="any" style="width:120px" placeholder="qty"> ${esc(i.unit)}</div>
    <div class="row" style="margin-top:12px"><button class="p" onclick="doAdjust('${id}')">Save</button><button onclick="closeOv()">Cancel</button></div>`);
   setTimeout(() => $("#a_qty").focus(), 50);
 }
 function doAdjust(id) {
   const i = ingById(id), t = +$("#a_type").value, q = parseFloat($("#a_qty").value); if (isNaN(q)) return;
-  if (t === 0) changeStock(i, q - i.stock, "Stock count"); else changeStock(i, t * q, t > 0 ? "Purchase" : "Used/wastage");
+  if (t === 0) recordCount([{i, counted: q}]); else if (t === -2) changeStock(i, -q, "Wastage"); else changeStock(i, t * q, t > 0 ? "Purchase" : "Used");
   save(); closeOv(); renderAll();
 }
 $("#addIngBtn").onclick = () => editIng(null);
@@ -729,12 +784,13 @@ function reviewPurchase(data) {
 function drawPurchase() {
   const opts = id => `<option value="">— skip —</option>` + S.ingredients.map(i => `<option value="${i.id}" ${i.id === id ? "selected" : ""}>${esc(i.name)} (${esc(i.unit)})</option>`).join("");
   openOv(`<h2>Check and add to stock</h2>
-   <label>Supplier <input id="p_sup" value="${esc(_pur.supplier)}"></label>
-   <table style="margin-top:8px"><tr><th>On bill</th><th>Stock item</th><th>Qty</th><th class="n">₹</th></tr>
+   <label>Supplier <input id="p_sup" list="vendList" value="${esc(_pur.supplier)}"></label><datalist id="vendList">${S.vendors.map(v => `<option value="${esc(v.name)}">`).join("")}</datalist>
+   <table style="margin-top:8px"><tr><th>On bill</th><th>Stock item</th><th>Qty</th><th class="n">₹</th><th>Expiry</th></tr>
    ${_pur.rows.map((r, k) => `<tr><td><input value="${esc(r.name)}" onchange="_pur.rows[${k}].name=this.value" style="width:120px"></td>
      <td><select onchange="_pur.rows[${k}].ing=this.value">${opts(r.ing)}</select></td>
      <td><input type="number" step="any" value="${r.qty}" style="width:80px" onchange="_pur.rows[${k}].qty=+this.value"></td>
-     <td class="n"><input type="number" step="any" value="${r.amount}" style="width:80px" onchange="_pur.rows[${k}].amount=+this.value"></td></tr>`).join("")}</table>
+     <td class="n"><input type="number" step="any" value="${r.amount}" style="width:80px" onchange="_pur.rows[${k}].amount=+this.value"></td>
+     <td><input type="date" value="${esc(r.exp || "")}" onchange="_pur.rows[${k}].exp=this.value" style="width:140px"></td></tr>`).join("")}</table>
    <div class="row" style="margin-top:12px"><button onclick="_pur.supplier=$('#p_sup').value;_pur.rows.push({name:'',ing:'',qty:0,amount:0});drawPurchase()">+ Row</button>
    <span class="grow"></span><button class="ok" onclick="savePurchase()">Add to stock</button><button onclick="closeOv()">Cancel</button></div>`);
 }
@@ -742,16 +798,17 @@ function savePurchase() {
   const sup = $("#p_sup").value.trim(); let n = 0, amt = 0;
   for (const r of _pur.rows) { const i = ingById(r.ing); if (!i || !(r.qty > 0)) continue; changeStock(i, r.qty, "Supplier bill" + (sup ? ": " + sup : "")); n++; amt += r.amount || 0; }
   S.purchases.unshift({t: Date.now(), supplier: sup, rows: _pur.rows, amount: amt});
+  if (sup) { let v = S.vendors.find(v => v.name.toLowerCase() === sup.toLowerCase()); if (!v) { v = {id: uid(), name: sup, phone: "", dues: 0, payments: []}; S.vendors.push(v); } v.dues = r2(v.dues + amt); v.last = Date.now(); }
   save(); closeOv(); renderAll(); toast(`${n} items added to stock` + (amt ? ` · bill ${rs(amt)}` : ""));
 }
 $("#scanBtn").onclick = scanBill;
 
 // ---------- render: menu ----------
 function renderMenu() {
-  $("#menuTable").innerHTML = `<tr><th>Item</th><th>Category</th><th class="n">Price</th><th class="n">GST</th><th>Recipe</th><th class="n">Food cost</th><th></th></tr>` + S.menu.map(m => {
+  $("#menuTable").innerHTML = `<tr><th>Item</th><th>Category</th><th class="n">Price</th><th class="n">GST</th><th>Recipe</th><th class="n">Food cost</th><th>On sale</th><th></th></tr>` + S.menu.map(m => {
     return `<tr><td>${esc(m.name)}</td><td>${esc(m.cat)}</td><td class="n">${rs(m.price)}</td><td class="n">${m.gst}%</td>
     <td class="mute">${(m.recipe || []).map(r => { const i = ingById(r.ing); return i ? `${fmtQty(r.qty)} ${i.unit} ${esc(i.name)}` : ""; }).filter(Boolean).join(", ") || `<span class="tag low">no recipe</span>`}</td>
-    <td class="n mute">${costOf(m)}</td><td class="n"><button onclick="editItem('${m.id}')">Edit</button></td></tr>`; }).join("");
+    <td class="n mute">${costOf(m)}</td><td><input type="checkbox" ${m.off ? "" : "checked"} onchange="menuById('${m.id}').off=!this.checked;save();renderAll()">${!m.off && !canMake(m) ? ` <span class="tag low">out of stock</span>` : ""}</td><td class="n"><button onclick="editItem('${m.id}')">Edit</button></td></tr>`; }).join("");
 }
 function costOf(m) {
   // average purchase price per unit from scanned bills
@@ -809,22 +866,164 @@ function importMenu() {
 function renderReports() {
   const d = $("#repDate").value || dayKey(Date.now());
   const bills = S.orders.filter(o => o.status === "paid" && dayKey(o.paidAt) === d).sort((a, b) => b.paidAt - a.paidAt);
-  const sum = bills.reduce((a, o) => a + o.total, 0), by = {cash: 0, upi: 0, card: 0};
-  for (const o of bills) by[o.pay] = (by[o.pay] || 0) + o.total;
+  const by = {cash: 0, upi: 0, card: 0, credit: 0};
+  for (const o of bills) { const p = payParts(o); for (const k in p) by[k] = (by[k] || 0) + p[k]; }
+  const gross = bills.reduce((a, o) => a + o.total, 0), refunds = bills.reduce((a, o) => a + (o.refunds || []).reduce((x, r) => x + r.amount, 0), 0);
   const tax = bills.reduce((a, o) => a + (o.tot ? o.tot.cgst + o.tot.sgst : 0), 0);
   const low = S.ingredients.filter(i => i.stock <= i.low);
-  $("#stats").innerHTML = [["Sales", rs(sum)], ["Bills", bills.length], ["Avg bill", rs(bills.length ? sum / bills.length : 0)], ["Cash", rs(by.cash)], ["UPI", rs(by.upi)], ["Card", rs(by.card)], ["GST collected", rs(tax)], ["Low stock items", low.length]]
+  $("#stats").innerHTML = [["Net sales", rs(gross - refunds)], ["Bills", bills.length], ["Avg bill", rs(bills.length ? gross / bills.length : 0)], ["Cash", rs(by.cash)], ["UPI", rs(by.upi)], ["Card", rs(by.card)], ["On khata", rs(by.credit)], ["Refunds", rs(refunds)], ["GST collected", rs(tax)], ["Low stock items", low.length]]
     .map(([k, v]) => `<div class="stat"><div class="mute">${k}</div><div class="big">${v}</div></div>`).join("");
   const items = {};
   for (const o of bills) for (const l of o.items) { items[l.name] = items[l.name] || {q: 0, a: 0}; items[l.name].q += l.qty; items[l.name].a += l.qty * l.price; }
   $("#itemSales").innerHTML = `<tr><th>Item</th><th class="n">Qty</th><th class="n">Amount</th></tr>` + Object.entries(items).sort((a, b) => b[1].a - a[1].a).map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${v.q}</td><td class="n">${rs(v.a)}</td></tr>`).join("");
-  $("#billList").innerHTML = `<tr><th>Bill</th><th>Time</th><th>Table</th><th>Paid by</th><th class="n">Total</th><th></th></tr>` + bills.map(o => `<tr><td>#${o.billNo}</td><td>${timeStr(o.paidAt)}</td><td>${esc(tableLabel(o.table))}</td><td>${esc(o.pay.toUpperCase())}</td><td class="n">${rs(o.total)}</td><td class="n"><button onclick="reprint('${o.id}')">Reprint</button></td></tr>`).join("");
+  const payLabel = o => o.pay === "split" ? "SPLIT (" + ["cash", "upi", "card"].filter(k => o.split[k]).map(k => k.toUpperCase() + " " + o.split[k]).join(", ") + ")" : o.pay === "credit" ? "KHATA: " + ((S.customers.find(c => c.id === o.cust) || {}).name || "") : o.pay.toUpperCase();
+  $("#billList").innerHTML = `<tr><th>Bill</th><th>Time</th><th>Table</th><th>Paid by</th><th class="n">Total</th><th></th></tr>` + bills.map(o => { const rf = (o.refunds || []).reduce((x, r) => x + r.amount, 0);
+    return `<tr><td>#${o.billNo}</td><td>${timeStr(o.paidAt)}</td><td>${esc(tableLabel(o.table))}</td><td>${esc(payLabel(o))}</td><td class="n">${rs(o.total)}${rf ? `<div style="color:var(--bad)">refunded ${rs(rf)}</div>` : ""}</td>
+    <td class="n"><button onclick="reprint('${o.id}')">Reprint</button> ${rf < o.total ? `<button class="bad" onclick="refundDialog('${o.id}')">Refund</button>` : ""}</td></tr>`; }).join("");
+  // wastage
+  const w = {};
+  for (const l of S.log) if (dayKey(l.t) === d && /^Wastage/.test(l.reason)) { w[l.ing] = (w[l.ing] || 0) - l.delta; }
+  let wTot = 0;
+  $("#wasteTable").innerHTML = `<tr><th>Item</th><th class="n">Wasted</th><th class="n">Value</th></tr>` + Object.entries(w).map(([id, q]) => { const i = ingById(id), up = unitPrice(id); if (up) wTot += up * q;
+    return `<tr><td>${esc(i ? i.name : "?")}</td><td class="n">${fmtQty(q)} ${esc(i ? i.unit : "")}</td><td class="n">${up ? rs(up * q) : "–"}</td></tr>`; }).join("") + (Object.keys(w).length ? `<tr><td><b>Total</b></td><td></td><td class="n"><b>${wTot ? rs(wTot) : "–"}</b></td></tr>` : `<tr><td class="mute" colspan="3">No wastage logged on this day.</td></tr>`);
+  // variance
+  const rows = S.counts.filter(c => dayKey(c.t) === d).flatMap(c => c.rows.map(r => ({...r, t: c.t})));
+  let vTot = 0;
+  $("#varTable").innerHTML = `<tr><th>Time</th><th>Item</th><th class="n">System</th><th class="n">Counted</th><th class="n">Difference</th><th class="n">Value</th></tr>` + rows.map(r => { const i = ingById(r.ing), up = unitPrice(r.ing); if (up) vTot += up * r.diff;
+    return `<tr><td class="mute">${timeStr(r.t)}</td><td>${esc(i ? i.name : "?")}</td><td class="n">${fmtQty(r.system)}</td><td class="n">${fmtQty(r.counted)}</td><td class="n" style="color:${r.diff < 0 ? "var(--bad)" : "var(--ok)"}">${r.diff > 0 ? "+" : ""}${fmtQty(r.diff)} ${esc(i ? i.unit : "")}</td><td class="n">${up ? rs(up * r.diff) : "–"}</td></tr>`; }).join("")
+    + (rows.length ? `<tr><td colspan="5"><b>Net (minus = stock missing)</b></td><td class="n"><b>${vTot ? rs(vTot) : "–"}</b></td></tr>` : `<tr><td class="mute" colspan="6">No stock count on this day. Use "Count stock" on the Stock tab.</td></tr>`);
+  // shifts
+  $("#shiftBar").innerHTML = S.shift ? `<span class="grow">Shift open since <b>${timeStr(S.shift.start)}</b> · opening cash ${rs(S.shift.opening)} · expected in drawer now <b>${rs(expectedCash())}</b></span><button class="p" onclick="closeShiftDialog()">Close shift</button>`
+    : `<span class="grow mute">No shift open. Start one to track the cash drawer.</span><button class="p" onclick="startShiftDialog()">Start shift</button>`;
+  $("#shiftTable").innerHTML = `<tr><th>Opened</th><th>Closed</th><th class="n">Opening</th><th class="n">Expected</th><th class="n">Counted</th><th class="n">Short / extra</th><th>Note</th></tr>` + S.shifts.slice(0, 30).map(x => `<tr><td>${new Date(x.start).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</td><td>${timeStr(x.end)}</td><td class="n">${rs(x.opening)}</td><td class="n">${rs(x.expected)}</td><td class="n">${rs(x.counted)}</td>
+    <td class="n" style="color:${x.diff < 0 ? "var(--bad)" : "var(--ok)"}">${x.diff > 0 ? "+" : ""}${rs(x.diff)}</td><td>${esc(x.note)}</td></tr>`).join("");
+}
+// ---------- refunds ----------
+function refundDialog(id) {
+  const o = S.orders.find(o => o.id === id), done = (o.refunds || []).reduce((x, r) => x + r.amount, 0);
+  const defMode = o.pay === "split" ? "cash" : o.pay;
+  openOv(`<h2>Refund bill #${o.billNo}</h2><p class="mute">Bill ${rs(o.total)}${done ? ", already refunded " + rs(done) : ""}.</p>
+    <div class="row"><label>Amount ₹<br><input id="rf_amt" type="number" step="any" value="${r2(o.total - done)}" style="width:110px"></label>
+    <label>Paid back by<br><select id="rf_mode">${["cash", "upi", "card", "credit"].map(m => `<option value="${m}" ${m === defMode ? "selected" : ""}>${m === "credit" ? "Reduce khata" : m.toUpperCase()}</option>`).join("")}</select></label></div>
+    <label style="display:block;margin-top:8px">Reason<br><input id="rf_reason" style="width:100%" placeholder="e.g. dish sent back"></label>
+    ${S.settings.pin ? `<label style="display:block;margin-top:8px">Manager PIN<br><input id="rf_pin" type="password" inputmode="numeric" style="width:120px"></label>` : `<p class="mute">Tip: set a manager PIN in Settings so only managers can refund.</p>`}
+    <div class="row" style="margin-top:12px"><button class="bad" onclick="doRefund('${id}')">Refund</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function doRefund(id) {
+  const o = S.orders.find(o => o.id === id), amt = +$("#rf_amt").value, mode = $("#rf_mode").value, reason = $("#rf_reason").value.trim();
+  const done = (o.refunds || []).reduce((x, r) => x + r.amount, 0);
+  if (S.settings.pin && $("#rf_pin").value !== S.settings.pin) return toast("Wrong PIN");
+  if (!(amt > 0) || amt > o.total - done + 0.01) return toast("Amount must be between 0 and " + rs(o.total - done));
+  if (!reason) return toast("Reason needed");
+  (o.refunds = o.refunds || []).push({t: Date.now(), amount: amt, mode, reason});
+  if (mode === "credit" && o.cust) { const c = S.customers.find(c => c.id === o.cust); if (c) { c.balance = r2(c.balance - amt); c.entries.unshift({t: Date.now(), amount: -amt, note: "Refund bill #" + o.billNo}); } }
+  save(); closeOv(); renderAll(); toast("Refunded " + rs(amt));
+}
+// ---------- shifts ----------
+function expectedCash() {
+  const sh = S.shift; if (!sh) return 0; let cash = sh.opening;
+  for (const o of S.orders) if (o.status === "paid" && o.paidAt >= sh.start) cash += o.pay === "split" ? (o.split.cash || 0) : (o.pay === "cash" ? o.total : 0);
+  for (const o of S.orders) for (const r of o.refunds || []) if (r.t >= sh.start && r.mode === "cash") cash -= r.amount;
+  for (const c of S.customers) for (const e of c.entries) if (e.t >= sh.start && e.mode === "cash") cash -= e.amount; // receipts are negative entries
+  for (const v of S.vendors) for (const p of v.payments) if (p.t >= sh.start && p.mode === "cash") cash -= p.amount;
+  return r2(cash);
+}
+function startShiftDialog() {
+  openOv(`<h2>Start shift</h2><label>Cash in drawer now ₹<br><input id="sh_open" type="number" step="any" value="0" style="width:140px"></label>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="S.shift={start:Date.now(),opening:+$('#sh_open').value||0};save();closeOv();renderAll()">Start</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function closeShiftDialog() {
+  openOv(`<h2>Close shift</h2><p>Expected cash in drawer: <b>${rs(expectedCash())}</b></p><p class="mute">Opening cash, plus cash bills, plus khata cash received, minus cash refunds and cash paid to vendors.</p>
+    <div class="row"><label>Counted cash ₹<br><input id="sh_count" type="number" step="any" style="width:140px"></label><label class="grow">Note<br><input id="sh_note" style="width:100%"></label></div>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="closeShift()">Close shift</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function closeShift() {
+  const counted = parseFloat($("#sh_count").value); if (isNaN(counted)) return toast("Enter the counted cash");
+  const expected = expectedCash(), diff = r2(counted - expected);
+  S.shifts.unshift({start: S.shift.start, end: Date.now(), opening: S.shift.opening, expected, counted, diff, note: $("#sh_note").value.trim()});
+  S.shift = null; save(); closeOv(); renderAll();
+  toast(diff === 0 ? "Shift closed. Cash matches." : `Shift closed. Cash ${diff < 0 ? "short" : "extra"} by ${rs(Math.abs(diff))}`, 4000);
+}
+// ---------- khata & vendors ----------
+function renderKhata() {
+  const cs = [...S.customers].sort((a, b) => b.balance - a.balance);
+  $("#custTable").innerHTML = `<tr><th>Customer</th><th>Phone</th><th class="n">Owes you</th><th>Last</th><th></th></tr>` + (cs.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone || "")}</td><td class="n"><b>${rs(c.balance)}</b></td>
+    <td class="mute">${c.entries[0] ? esc(c.entries[0].note) + ", " + new Date(c.entries[0].t).toLocaleDateString("en-IN") : ""}</td>
+    <td class="n">${c.phone && c.balance > 0 ? `<a href="${waLink(c.phone, `Hi ${c.name}, a gentle reminder from ${S.settings.name}: ₹${c.balance} is pending on your account. ${S.settings.upi ? "UPI: " + S.settings.upi : ""} Thank you!`)}" target="_blank" rel="noopener">WhatsApp reminder</a> ` : ""}
+    <button onclick="custPay('${c.id}')">Payment received</button></td></tr>`).join("") || `<tr><td class="mute" colspan="5">No credit customers yet.</td></tr>`);
+  const vs = [...S.vendors].sort((a, b) => b.dues - a.dues);
+  $("#vendTable").innerHTML = `<tr><th>Vendor</th><th>Phone</th><th>Supplies</th><th class="n">You owe</th><th>Last bill</th><th></th></tr>` + (vs.map(v => {
+    const items = [...new Set(S.purchases.filter(p => p.supplier && p.supplier.toLowerCase() === v.name.toLowerCase()).flatMap(p => p.rows.map(r => (ingById(r.ing) || {}).name).filter(Boolean)))];
+    return `<tr><td>${esc(v.name)}</td><td>${esc(v.phone || "")}</td><td class="mute">${esc(items.join(", "))}</td><td class="n"><b>${rs(v.dues)}</b></td><td class="mute">${v.last ? new Date(v.last).toLocaleDateString("en-IN") : ""}</td>
+    <td class="n"><button onclick="editVendor('${v.id}')">Edit</button> <button onclick="vendPay('${v.id}')">Pay</button></td></tr>`; }).join("") || `<tr><td class="mute" colspan="6">No vendors yet. They're added when you scan a supplier bill.</td></tr>`);
+}
+function waLink(phone, text) { const d = phone.replace(/\D/g, ""); return `https://wa.me/${d.length === 10 ? "91" + d : d}?text=${encodeURIComponent(text)}`; }
+function moneyDialog(title, max, cb) {
+  window._moneyCb = cb;
+  openOv(`<h2>${esc(title)}</h2><div class="row"><label>Amount ₹<br><input id="mo_amt" type="number" step="any" value="${max > 0 ? max : ""}" style="width:120px"></label>
+    <label>By<br><select id="mo_mode"><option value="cash">Cash</option><option value="upi">UPI</option><option value="bank">Bank</option></select></label></div>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="const a=+$('#mo_amt').value;if(a>0){_moneyCb(a,$('#mo_mode').value);save();closeOv();renderAll()}">Save</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function custPay(id) { const c = S.customers.find(c => c.id === id); moneyDialog("Payment from " + c.name, c.balance, (a, mode) => { c.balance = r2(c.balance - a); c.entries.unshift({t: Date.now(), amount: -a, mode, note: "Paid " + mode.toUpperCase()}); toast("Recorded " + rs(a)); }); }
+function vendPay(id) { const v = S.vendors.find(v => v.id === id); moneyDialog("Pay " + v.name, v.dues, (a, mode) => { v.dues = r2(v.dues - a); v.payments.unshift({t: Date.now(), amount: a, mode}); toast("Recorded " + rs(a)); }); }
+function editVendor(id) {
+  const v = id ? S.vendors.find(v => v.id === id) : {name: "", phone: "", dues: 0};
+  openOv(`<h2>${id ? "Edit" : "New"} vendor</h2><div class="row"><label class="grow">Name<br><input id="v_name" value="${esc(v.name)}" style="width:100%"></label><label>Phone<br><input id="v_phone" value="${esc(v.phone || "")}" style="width:150px"></label>
+    ${id ? "" : `<label>Opening dues ₹<br><input id="v_dues" type="number" step="any" value="0" style="width:110px"></label>`}</div>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="saveVendor('${id || ""}')">Save</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function saveVendor(id) {
+  const name = $("#v_name").value.trim(); if (!name) return toast("Name needed");
+  let v = id && S.vendors.find(v => v.id === id); if (!v) { v = {id: uid(), dues: +$("#v_dues").value || 0, payments: []}; S.vendors.push(v); }
+  Object.assign(v, {name, phone: $("#v_phone").value.trim()}); save(); closeOv(); renderAll();
+}
+$("#addVendorBtn").onclick = () => editVendor(null);
+// ---------- stock count ----------
+function recordCount(list) {
+  const rows = [];
+  for (const {i, counted} of list) { const system = i.stock, diff = Math.round((counted - system) * 1000) / 1000; rows.push({ing: i.id, system, counted, diff}); if (diff) changeStock(i, diff, "Stock count"); }
+  if (rows.length) S.counts.unshift({t: Date.now(), rows});
+}
+$("#countBtn").onclick = () => {
+  openOv(`<h2>Count stock</h2><p class="mute">Type what you actually have. Leave blank to skip an item. Differences show up in Reports as variance.</p>
+   <table><tr><th>Item</th><th class="n">System says</th><th>Counted</th></tr>${S.ingredients.map(i => `<tr><td>${esc(i.name)}</td><td class="n">${fmtQty(i.stock)} ${esc(i.unit)}</td><td><input type="number" step="any" data-cnt="${i.id}" style="width:100px"> ${esc(i.unit)}</td></tr>`).join("")}</table>
+   <div class="row" style="margin-top:12px"><button class="p" onclick="saveCount()">Save count</button><button onclick="closeOv()">Cancel</button></div>`);
+};
+function saveCount() {
+  const list = [...document.querySelectorAll("[data-cnt]")].filter(x => x.value !== "").map(x => ({i: ingById(x.dataset.cnt), counted: +x.value}));
+  recordCount(list); save(); closeOv(); renderAll();
+  const miss = S.counts[0] ? S.counts[0].rows.filter(r => r.diff < 0).length : 0;
+  toast(`Count saved for ${list.length} items` + (miss ? ` · ${miss} short (see Reports)` : ""));
+}
+// ---------- expiry ----------
+function renderExpiry() {
+  const today = new Date(dayKey(Date.now())).getTime(), soon = [];
+  for (const p of S.purchases) for (const r of p.rows) if (r.exp && !r.expDone && r.ing) { const days = Math.round((new Date(r.exp).getTime() - today) / 864e5); if (days <= 3) soon.push({r, days, i: ingById(r.ing)}); }
+  soon.sort((a, b) => a.days - b.days);
+  $("#expiryBox").innerHTML = soon.length ? `<div class="card" style="border-color:#f59e0b;background:#fffbeb"><b>Expiring soon</b><table>${soon.map((x, k) => `<tr><td>${esc(x.i ? x.i.name : x.r.name)} (${fmtQty(x.r.qty)} ${esc(x.i ? x.i.unit : "")})</td>
+    <td style="color:${x.days < 0 ? "var(--bad)" : "inherit"}">${x.days < 0 ? "expired " + -x.days + " day(s) ago" : x.days === 0 ? "expires today" : "in " + x.days + " day(s)"}</td><td class="n"><button data-exp="${k}">Used / handled</button></td></tr>`).join("")}</table></div>` : "";
+  $("#expiryBox").querySelectorAll("[data-exp]").forEach(b => b.onclick = () => { soon[+b.dataset.exp].r.expDone = true; save(); renderAll(); });
+}
+// ---------- prep list ----------
+function renderPrep() {
+  const now = new Date(), dow = now.getDay(), DAY = 864e5, todayStart = new Date(dayKey(Date.now())).getTime();
+  const sold = (from, to) => { const q = {}; for (const o of S.orders) if (o.status === "paid" && o.paidAt >= from && o.paidAt < to) for (const l of o.items) q[l.mid] = (q[l.mid] || 0) + l.qty; return q; };
+  let exp = {}, basis = "";
+  const weeks = [1, 2, 3, 4].map(w => sold(todayStart - w * 7 * DAY, todayStart - w * 7 * DAY + DAY)), withData = weeks.filter(q => Object.keys(q).length);
+  if (withData.length) { for (const q of withData) for (const k in q) exp[k] = (exp[k] || 0) + q[k] / withData.length; basis = `same weekday, ${withData.length} week(s)`; }
+  else { const q = sold(todayStart - 7 * DAY, todayStart); const days = 7; for (const k in q) exp[k] = q[k] / days; basis = Object.keys(q).length ? "last 7 days average" : ""; }
+  const items = Object.entries(exp).map(([id, q]) => ({m: menuById(id), q: Math.ceil(q)})).filter(x => x.m && x.q > 0).sort((a, b) => b.q - a.q);
+  if (!items.length) { $("#prep").innerHTML = `<p class="mute">Not enough sales history yet. The list fills in after a few days of billing.</p>`; return; }
+  const need = {}; for (const x of items) for (const r of x.m.recipe || []) need[r.ing] = (need[r.ing] || 0) + r.qty * x.q;
+  $("#prep").innerHTML = `<p class="mute">Based on ${basis}.</p><div class="row" style="align-items:flex-start;gap:24px"><table style="width:auto"><tr><th>Dish</th><th class="n">Expect</th></tr>${items.map(x => `<tr><td>${esc(x.m.name)}</td><td class="n">${x.q}</td></tr>`).join("")}</table>
+    <table style="width:auto"><tr><th>Ingredient</th><th class="n">Needed</th><th class="n">In stock</th><th>Buy</th></tr>${Object.entries(need).map(([id, q]) => { const i = ingById(id); if (!i) return ""; const short = q - i.stock;
+      return `<tr><td>${esc(i.name)}</td><td class="n">${fmtQty(Math.round(q * 1000) / 1000)} ${esc(i.unit)}</td><td class="n">${fmtQty(i.stock)}</td><td>${short > 0 ? `<span class="tag low">${fmtQty(Math.ceil(short * 10) / 10)} ${esc(i.unit)}</span>` : `<span class="tag okk">OK</span>`}</td></tr>`; }).join("")}</table></div>`;
 }
 function reprint(id) { const o = S.orders.find(o => o.id === id); printHTML(billHTML(o, o.billNo)); }
 $("#repDate").onchange = renderReports;
 $("#csvBtn").onclick = () => {
-  const rows = [["bill_no", "date", "time", "table", "items", "subtotal", "discount", "cgst", "sgst", "total", "paid_by"]];
-  for (const o of S.orders.filter(o => o.status === "paid")) rows.push([o.billNo, dayKey(o.paidAt), timeStr(o.paidAt), tableLabel(o.table), o.items.map(l => l.qty + "x " + l.name).join("; "), o.tot.sub, o.tot.disc, o.tot.cgst, o.tot.sgst, o.total, o.pay]);
+  const rows = [["bill_no", "date", "time", "table", "items", "subtotal", "discount", "cgst", "sgst", "total", "paid_by", "refunded"]];
+  for (const o of S.orders.filter(o => o.status === "paid")) rows.push([o.billNo, dayKey(o.paidAt), timeStr(o.paidAt), tableLabel(o.table), o.items.map(l => l.qty + "x " + l.name).join("; "), o.tot.sub, o.tot.disc, o.tot.cgst, o.tot.sgst, o.total, o.pay === "split" ? "split " + JSON.stringify(o.split) : o.pay, (o.refunds || []).reduce((x, r) => x + r.amount, 0)]);
   download("bills.csv", rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
 };
 function download(name, text, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); }
@@ -833,15 +1032,15 @@ function download(name, text, type) { const a = document.createElement("a"); a.h
 function renderSettings() {
   const s = S.settings;
   $("#s_name").value = s.name; $("#s_gstin").value = s.gstin; $("#s_address").value = s.address; $("#s_upi").value = s.upi; $("#s_tables").value = s.tables;
-  $("#s_incl").value = s.incl ? "1" : "0"; $("#s_lang").value = s.lang; $("#s_auto").checked = !!s.auto; $("#s_qrbill").checked = !!s.qrbill; $("#s_key").value = s.key || "";
+  $("#s_incl").value = s.incl ? "1" : "0"; $("#s_lang").value = s.lang; $("#s_auto").checked = !!s.auto; $("#s_qrbill").checked = !!s.qrbill; $("#s_key").value = s.key || ""; $("#s_pin").value = s.pin || "";
 }
 $("#saveSettings").onclick = () => {
   Object.assign(S.settings, {name: $("#s_name").value.trim(), gstin: $("#s_gstin").value.trim(), address: $("#s_address").value.trim(), upi: $("#s_upi").value.trim(),
-    tables: Math.max(0, Math.min(60, +$("#s_tables").value || 0)), incl: $("#s_incl").value === "1", lang: $("#s_lang").value, auto: $("#s_auto").checked, qrbill: $("#s_qrbill").checked, key: $("#s_key").value.trim()});
+    tables: Math.max(0, Math.min(60, +$("#s_tables").value || 0)), incl: $("#s_incl").value === "1", lang: $("#s_lang").value, auto: $("#s_auto").checked, qrbill: $("#s_qrbill").checked, key: $("#s_key").value.trim(), pin: $("#s_pin").value.trim()});
   save(); renderAll(); toast("Saved");
 };
 $("#backupBtn").onclick = () => download(`bolpos-backup-${dayKey(Date.now())}.json`, JSON.stringify(S), "application/json");
-$("#restoreFile").onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.menu) throw 0; S = d; save(); renderAll(); toast("Backup restored"); }).catch(() => toast("That file is not a BolPOS backup")); };
+$("#restoreFile").onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.menu) throw 0; S = fixData(d); save(); renderAll(); toast("Backup restored"); }).catch(() => toast("That file is not a BolPOS backup")); };
 $("#resetBtn").onclick = () => openOv(`<h2>Reset everything?</h2><p>This deletes all bills, stock and menu changes on this device and loads demo data.</p><div class="row"><button class="bad" onclick="S=demoData();save();curId=null;closeOv();renderAll()">Yes, reset</button><button onclick="closeOv()">Cancel</button></div>`);
 
 // ---------- nav ----------
@@ -852,7 +1051,7 @@ function go(v) {
 }
 $("#nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
 $("#micBtn").onclick = startMic;
-function renderAll() { renderBilling(); renderKitchen(); renderInventory(); renderMenu(); renderReports(); renderSettings(); }
+function renderAll() { renderBilling(); renderKitchen(); renderPrep(); renderInventory(); renderExpiry(); renderMenu(); renderKhata(); renderReports(); renderSettings(); }
 $("#repDate").value = dayKey(Date.now());
 renderAll();
 </script>
