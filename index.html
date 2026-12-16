@@ -106,6 +106,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
     <button data-v="reports">Reports</button>
     <button data-v="settings">Settings</button>
   </nav>
+  <select id="micLang" title="Voice language" style="width:auto;padding:6px"><option value="en-IN">EN</option><option value="hi-IN">हिं</option><option value="mr-IN">मरा</option><option value="gu-IN">ગુ</option><option value="pa-IN">ਪੰ</option><option value="bn-IN">বা</option><option value="ta-IN">த</option><option value="te-IN">తె</option><option value="kn-IN">ಕ</option><option value="ml-IN">മ</option></select>
   <button id="micBtn" title="Speak a command">🎤</button>
 </header>
 
@@ -195,14 +196,15 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
       <label>Prices include GST?<br><select id="s_incl"><option value="0">No, add GST</option><option value="1">Yes</option></select></label>
     </div>
     <div class="row" style="margin-top:8px">
-      <label>Voice language<br><select id="s_lang"><option value="en-IN">English / Hinglish (India)</option><option value="hi-IN">Hindi</option></select></label>
+      <label>Voice language<br><select id="s_lang"><option value="en-IN">English / Hinglish</option><option value="hi-IN">हिन्दी Hindi</option><option value="mr-IN">मराठी Marathi</option><option value="gu-IN">ગુજરાતી Gujarati</option><option value="pa-IN">ਪੰਜਾਬੀ Punjabi</option><option value="bn-IN">বাংলা Bengali</option><option value="ta-IN">தமிழ் Tamil</option><option value="te-IN">తెలుగు Telugu</option><option value="kn-IN">ಕನ್ನಡ Kannada</option><option value="ml-IN">മലയാളം Malayalam</option></select></label>
+      <label><br><input type="checkbox" id="s_ai"> Use Claude to understand voice (needed for languages other than English/Hindi)</label>
       <label><br><input type="checkbox" id="s_auto"> Apply voice commands without asking</label>
       <label><br><input type="checkbox" id="s_qrbill"> Print UPI QR on bill</label>
       <label>Manager PIN (for refunds)<br><input id="s_pin" type="password" inputmode="numeric" style="width:120px"></label>
     </div>
     <h3>Bill scanning</h3>
     <label>Claude API key (stays on this device)<br><input id="s_key" type="password" placeholder="sk-ant-..." style="width:100%"></label>
-    <p class="mute">Used only to read photos of supplier bills. Get a key at console.anthropic.com.</p>
+    <p class="mute">Used to read photos of supplier bills and, if switched on above, to understand voice in any Indian language. Get a key at console.anthropic.com.</p>
     <div class="row"><button class="p" id="saveSettings">Save</button></div>
   </div>
   <div class="card">
@@ -2603,7 +2605,36 @@ function convert(qty, from, to) {
 }
 
 // ---------- fuzzy matching ----------
-function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9ऀ-ॿ ]/g, " ").replace(/\s+/g, " ").trim(); }
+function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9.ऀ-ॿ ]/g, " ").replace(/(?<!\d)\.|\.(?!\d)/g, " ").replace(/\s+/g, " ").trim(); }
+const DV_V = {"अ": "a", "आ": "aa", "इ": "i", "ई": "ii", "उ": "u", "ऊ": "uu", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऋ": "ri", "ऑ": "o"};
+const DV_M = {"ा": "aa", "ि": "i", "ी": "ii", "ु": "u", "ू": "uu", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ृ": "ri", "ॉ": "o", "ॅ": "e"};
+const DV_C = {"क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+  "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+  "क़": "q", "ख़": "kh", "ग़": "g", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f"};
+const NUKTA = {"ज": "z", "फ": "f", "ड": "r", "ढ": "rh", "क": "q", "ख": "kh", "ग": "g"};
+// Devanagari -> rough Latin, good enough for fuzzy matching ("प्याज" -> "pyaaj", "पनीर" -> "paniir")
+function translit(text) {
+  let out = "", pend = false, last = "";
+  const flush = () => { if (pend) out += "a"; pend = false; };
+  for (const ch of text.normalize("NFC")) {
+    if (DV_C[ch]) { flush(); out += DV_C[ch]; pend = true; last = ch; }
+    else if (ch === "़") { if (NUKTA[last]) { out = out.slice(0, out.length - DV_C[last].length) + NUKTA[last]; } }
+    else if (DV_M[ch]) { out += DV_M[ch]; pend = false; }
+    else if (ch === "्") pend = false;
+    else if (ch === "ं" || ch === "ँ") { flush(); out += "n"; }
+    else if (ch === "ः") { flush(); out += "h"; }
+    else if (DV_V[ch]) { flush(); out += DV_V[ch]; }
+    else if (ch >= "०" && ch <= "९") { flush(); out += String(ch.charCodeAt(0) - 0x966); }
+    else if (ch === "।") { flush(); out += " "; }
+    else { if (/\s/.test(ch)) pend = false; else flush(); out += ch; } // schwa deletion at word end
+  }
+  return out; // final pending schwa dropped
+}
+// collapse spelling differences between Hinglish, English and transliterated Hindi
+function phon(s) {
+  return s.replace(/aa/g, "a").replace(/ee|ii/g, "i").replace(/oo|uu/g, "u").replace(/w/g, "v").replace(/ph/g, "f").replace(/z/g, "j").replace(/chh/g, "ch")
+    .replace(/sh/g, "s").replace(/([kgtdb])h/g, "$1").replace(/q/g, "k").replace(/ay\b/g, "ai").replace(/(.)\1+/g, "$1");
+}
 function singular(w) { return w.length > 3 && w.endsWith("es") && !w.endsWith("ses") ? w.slice(0, -2) : (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w); }
 function lev(a, b) {
   const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
@@ -2612,7 +2643,7 @@ function lev(a, b) {
   return prev[n];
 }
 function sim(q, c) {
-  q = norm(q).split(" ").map(singular).join(" "); c = norm(c).split(" ").map(singular).join(" ");
+  q = phon(norm(translit(String(q))).split(" ").map(singular).join(" ")); c = phon(norm(translit(String(c))).split(" ").map(singular).join(" "));
   if (!q || !c) return 0;
   if (q === c) return 1;
   if ((" " + c + " ").includes(" " + q + " ")) return 0.9 - Math.min(0.2, (c.length - q.length) / 60);
@@ -2641,11 +2672,22 @@ const NUMW = {zero: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4,
   ek: 1, do: 2, teen: 3, char: 4, chaar: 4, panch: 5, paanch: 5, chhe: 6, che: 6, chhah: 6, saat: 7, sat: 7, aath: 8, aat: 8, nau: 9, das: 10,
   gyarah: 11, barah: 12, pandrah: 15, bees: 20, tees: 30, chalis: 40, pachas: 50, pachaas: 50, sau: 100,
   aadha: 0.5, adha: 0.5, dedh: 1.5, dhai: 2.5, dhaai: 2.5, sawa: 1.25,
-  "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "आधा": 0.5, "डेढ़": 1.5, "ढाई": 2.5};
-const HINDI_WORDS = {"किलो": "kilo", "ग्राम": "gram", "लीटर": "litre", "प्याज": "onion", "टमाटर": "tomato", "दूध": "milk", "आलू": "potato", "पनीर": "paneer",
-  "टेबल": "table", "जोड़ो": "add", "डालो": "add", "आया": "received", "खत्म": "used"};
+  "डेढ़": 1.5, "ढाई": 2.5, "सवा": 1.25, "ग्यारह": 11, "बारह": 12, "पंद्रह": 15, "बीस": 20, "पच्चीस": 25, "तीस": 30, "चालीस": 40, "पचास": 50, "सौ": 100, "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "आधा": 0.5, "डेढ़": 1.5, "ढाई": 2.5};
+const HINDI_WORDS = {
+  "किलोग्राम": "kilo", "किलो": "kilo", "ग्राम": "gram", "लीटर": "litre", "मिलीलीटर": "ml", "पैकेट": "packet", "पीस": "piece", "दर्जन": "dozen", "नग": "piece",
+  "टेबल": "table", "टेबिल": "table", "मेज़": "table", "मेज": "table", "पार्सल": "parcel", "टेकअवे": "takeaway",
+  "आ गया": "received", "आ गई": "received", "आया": "received", "आई": "received", "आए": "received", "मिला": "received", "जमा करो": "add", "जमा": "add", "डालो": "add", "डाल दो": "add", "जोड़ो": "add", "जोड़ दो": "add", "जोड़": "add", "ऐड": "add",
+  "खराब": "wasted", "ख़राब": "wasted", "बर्बाद": "wasted", "फेंका": "wasted", "फेंक दिया": "wasted", "सड़ गया": "wasted", "इस्तेमाल": "used", "यूज़": "used", "खत्म": "used", "ख़त्म": "used", "निकाला": "used", "लगा": "used",
+  "कितना": "how much", "कितनी": "how much", "कितने": "how much", "बचा": "left", "बची": "left", "बचे": "left", "स्टॉक": "stock",
+  "बिल": "bill", "केओटी": "kot", "के ओ टी": "kot", "किचन": "kitchen", "रसोई": "kitchen", "भेजो": "send", "भेज दो": "send", "प्रिंट": "print", "निकालो": "print",
+  "नकद": "cash", "कैश": "cash", "यूपीआई": "upi", "कार्ड": "card", "पेमेंट": "payment", "भुगतान": "payment", "चुकता": "payment", "सेटल": "settle", "हो गया": "done",
+  "बिक्री": "sales", "सेल": "sales", "कमाई": "sales", "कलेक्शन": "sales", "आज": "today", "और": "and", "तथा": "and",
+  "चाय": "chai", "कॉफी": "coffee", "कॉफ़ी": "coffee", "सैंडविच": "sandwich", "बर्गर": "burger", "फ्राइज़": "fries", "फ्राइज": "fries", "मैगी": "maggi", "पाव भाजी": "pav bhaji", "पनीर": "paneer", "प्याज": "onion", "प्याज़": "onion", "टमाटर": "tomato", "दूध": "milk", "आलू": "potato", "चीनी": "sugar", "तेल": "oil", "मक्खन": "butter", "ब्रेड": "bread",
+  "स्कैन": "scan", "फोटो": "photo", "फ़ोटो": "photo"};
+const HINDI_KEYS = Object.keys(HINDI_WORDS).sort((a, b) => b.length - a.length);
 function wordsToNums(text) {
-  for (const [h, e] of Object.entries(HINDI_WORDS)) text = text.split(h).join(" " + e + " ");
+  text = text.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x966));
+  for (const h of HINDI_KEYS) text = text.split(h).join(" " + HINDI_WORDS[h] + " ");
   const toks = text.split(/\s+/).filter(Boolean), out = [];
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i], next = toks[i + 1] || "";
@@ -2677,9 +2719,15 @@ function parseQtyItem(seg) {
   return {qty: null, unit: null, name: seg};
 }
 function parseCommand(raw) {
-  let t = " " + wordsToNums(norm(raw)) + " ";
+  let t = " " + norm(translit(wordsToNums(norm(raw)))) + " ";
+  // Hindi filler words that carry no meaning for the POS
+  t = t.replace(/\b(par|pe|pr|ka|ki|ke|ko|se|men|mein|me|hai|hain|hua|hui|hue|ho|gaya|gayi|gai|gae|karo|kar|kardo|dena|dijiye|jara|zara|vala|vali|vale|bhai|ji|abhi|na)\b/g, " ").replace(/\s+/g, " ");
   t = t.replace(/(\d)\s*(kg|g|ml|l)\b/g, "$1 $2");
   const res = {raw, type: null};
+  let tbl0 = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
+  if (/\b(sales|sale|bikri|kamai|collection|galla)\b/.test(t) && !/\b(add|received)\b/.test(t)) return {...res, type: "sales"};
+  const payM = t.match(/\b(cash|upi|card|gpay|phonepe|paytm|online)\b/);
+  if (/\b(settle|payment|paid|pay|done|close bill|chukta)\b/.test(t) && payM && tbl0) return {...res, type: "settle", table: "T" + tbl0[1], mode: payM[1] === "cash" ? "cash" : payM[1] === "card" ? "card" : "upi"};
   // bill / kot commands
   let tbl = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
   const isTake = /\b(takeaway|take away|parcel|packing|pack)\b/.test(t);
@@ -2707,7 +2755,8 @@ function parseCommand(raw) {
   const segs = splitItems(body);
   let menuScore = 0, ingScore = 0, hasUnit = false;
   for (const s of segs) { const p = parseQtyItem(s); if (p.unit && p.unit !== "pcs") hasUnit = true; menuScore += bestMatch(p.name, S.menu).score; ingScore += bestMatch(p.name, S.ingredients).score; }
-  if (!orderHint && (hasUnit || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
+  const strongIn = /\b(received|receive|got|came|aaya|aayi|aaye|delivered|delivery|purchase|purchased|bought)\b/.test(t);
+  if (!orderHint && (hasUnit || (strongIn && ingScore >= 0.5 * segs.length) || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
     return {...res, type: "stock", sign: 1, reason: "Purchase", lines: stockLines(body)};
   }
   const lines = segs.map(s => { const p = parseQtyItem(s); const m = bestMatch(p.name, S.menu); const item = m.score >= 0.55 ? m.item : null;
@@ -2724,18 +2773,87 @@ function stockLines(body) {
   }).filter(l => l.heard);
 }
 
-function runCommand(raw) {
-  const c = parseCommand(raw);
+const RULE_LANGS = ["en-IN", "hi-IN"];
+function confident(c) {
+  if (["bill", "kot", "scan", "sales", "settle"].includes(c.type)) return true;
+  if (c.type === "query") return !!c.ing;
+  if (c.type === "stock") return c.lines.length > 0 && c.lines.every(l => l.ing);
+  if (c.type === "order") return c.lines.length > 0 && c.lines.every(l => l.item || l.out);
+  return false;
+}
+async function runCommand(raw) {
+  const lang = S.settings.lang || "en-IN";
+  let c = RULE_LANGS.includes(lang) || !S.settings.key ? parseCommand(raw) : {raw, type: null};
+  if (!confident(c) && S.settings.key && S.settings.ai !== false) {
+    toast("🧠 Understanding…", 8000);
+    try { c = await aiCommand(raw); } catch (e) { toast("Couldn't reach Claude: " + e.message, 4000); }
+  }
+  doCommand(c);
+}
+const T_HI = {left: "बचा है", done: "हो गया", which: "माफ़ कीजिए, कौन सा सामान?", notCaught: "माफ़ कीजिए, समझ नहीं आया", sales: (a, n) => `आज की बिक्री ${a} रुपये, ${n} बिल`};
+const T_EN = {left: "left", done: "Done", which: "Sorry, which item?", notCaught: "Sorry, I did not catch that", sales: (a, n) => `Today's sales ${a} rupees from ${n} bills`};
+const TX = () => (S.settings.lang || "en-IN") === "en-IN" ? T_EN : T_HI;
+function doCommand(c) {
+  const raw = c.raw;
   if (c.type === "query") {
-    if (!c.ing) { say("Sorry, which item?"); return showHeard(raw, "I could not find that item in stock."); }
-    const msg = `${c.ing.name}: ${fmtQty(c.ing.stock)} ${c.ing.unit} left`;
+    if (!c.ing) { say(c.say || TX().which); return showHeard(raw, "I could not find that item in stock."); }
+    const msg = `${c.ing.name}: ${fmtQty(c.ing.stock)} ${c.ing.unit} ${TX().left}`;
     say(msg); toast(msg); return;
+  }
+  if (c.type === "sales") {
+    const bills = S.orders.filter(o => o.status === "paid" && dayKey(o.paidAt) === dayKey(Date.now()));
+    const amt = Math.round(bills.reduce((a, o) => a + o.total - (o.refunds || []).reduce((x, r) => x + r.amount, 0), 0));
+    const msg = TX().sales(amt, bills.length); say(msg); toast(msg); return;
+  }
+  if (c.type === "settle") {
+    const o = openOrderFor(c.table); if (!o || !o.items.length) { say(TX().notCaught); return toast("No open bill on " + tableLabel(c.table)); }
+    curId = o.id; go("billing"); payDialog(); settleAndPrint(c.mode); say(TX().done); return;
   }
   if (c.type === "bill") { if (c.table) selectOrder(c.table); go("billing"); printBill(); return; }
   if (c.type === "kot") { if (c.table) selectOrder(c.table); go("billing"); sendKOT(); return; }
   if (c.type === "scan") { go("inventory"); scanBill(); return; }
   if (c.type === "stock") return confirmStock(c);
   if (c.type === "order") return confirmOrder(c);
+  say(TX().notCaught); showHeard(raw || "", "I didn't understand that. Try: \"5 kilo pyaz aaya\", \"table 3 do chai\", \"paneer kitna bacha\".");
+}
+// Claude turns a command in any Indian language into the same structured command
+async function aiCommand(raw) {
+  const ings = S.ingredients.map(i => `${i.name} [${i.unit}]`).join("; "), menu = S.menu.map(m => m.name).join("; ");
+  const schema = {type: "object", additionalProperties: false, required: ["action", "table", "pay_mode", "lines", "reply"], properties: {
+    action: {type: "string", enum: ["stock_in", "stock_used", "stock_wasted", "stock_query", "order", "print_bill", "send_kot", "settle", "today_sales", "scan_bill", "unknown"]},
+    table: {type: "string"}, pay_mode: {type: "string", enum: ["cash", "upi", "card", ""]},
+    lines: {type: "array", items: {type: "object", additionalProperties: false, required: ["name", "qty", "unit"], properties: {name: {type: "string"}, qty: {type: "number"}, unit: {type: "string"}}}},
+    reply: {type: "string"}}};
+  const prompt = `You turn a spoken command from staff at an Indian restaurant into a POS action. The command may be in Hindi, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, Malayalam, English or a mix, in any script.
+Stock items (name [unit]): ${ings}
+Menu dishes: ${menu}
+Rules: "name" must be copied exactly from the stock list (for stock actions) or the menu (for orders); use "" if nothing fits. "qty" is a number; "unit" is kg, g, l, ml, pcs or "" (for dishes). "table" is like "T3" for table 3, "TA" for takeaway/parcel, or "" if not said. stock_in = stock received or added, stock_used = used up, stock_wasted = spoiled or thrown away, stock_query = asking how much is left (put the item in lines). "reply" = a short confirmation of what you understood, in the same language and script the speaker used.
+Command: ${raw}`;
+  const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {"content-type": "application/json", "x-api-key": S.settings.key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"},
+    body: JSON.stringify({model: "claude-opus-5-5", max_tokens: 2000, output_config: {effort: "low", format: {type: "json_schema", schema}}, messages: [{role: "user", content: prompt}]})});
+  const j = await r.json();
+  if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+  if (j.stop_reason === "refusal") throw new Error("declined");
+  const txt = (j.content || []).filter(x => x.type === "text").map(x => x.text).join("");
+  return aiToCommand(raw, JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)));
+}
+function aiToCommand(raw, a) {
+  const findIng = n => S.ingredients.find(i => i.name.toLowerCase() === String(n).toLowerCase()) || (n && bestMatch(n, S.ingredients).score >= 0.7 ? bestMatch(n, S.ingredients).item : null);
+  const findMenu = n => S.menu.find(m => m.name.toLowerCase() === String(n).toLowerCase()) || (n && bestMatch(n, S.menu).score >= 0.7 ? bestMatch(n, S.menu).item : null);
+  const table = /^T\d+$/i.test(a.table) ? a.table.toUpperCase() : (a.table === "TA" ? "NEW_TAKEAWAY" : null);
+  const base = {raw, say: a.reply};
+  if (a.action.startsWith("stock_") && a.action !== "stock_query") {
+    const lines = (a.lines || []).map(l => { const ing = findIng(l.name); return {ing, heard: l.name, qty: ing ? Math.round(convert(+l.qty || 0, UNIT_ALIASES[String(l.unit).toLowerCase()] || null, ing.unit) * 1000) / 1000 : +l.qty}; });
+    return {...base, type: "stock", sign: a.action === "stock_in" ? 1 : -1, reason: a.action === "stock_wasted" ? "Wastage" : a.action === "stock_in" ? "Purchase" : "Used", lines};
+  }
+  if (a.action === "stock_query") return {...base, type: "query", ing: findIng((a.lines[0] || {}).name)};
+  if (a.action === "order") return {...base, type: "order", table, lines: (a.lines || []).map(l => { const m = findMenu(l.name), q = +l.qty || 1; return {qty: q, heard: l.name, item: m && canMake(m, q) ? m : null, out: m && !canMake(m, q) ? m : null}; })};
+  if (a.action === "print_bill") return {...base, type: "bill", table};
+  if (a.action === "send_kot") return {...base, type: "kot", table};
+  if (a.action === "settle") return {...base, type: table && table !== "NEW_TAKEAWAY" && a.pay_mode ? "settle" : null, table, mode: a.pay_mode};
+  if (a.action === "today_sales") return {...base, type: "sales"};
+  if (a.action === "scan_bill") return {...base, type: "scan"};
+  return {...base, type: null};
 }
 function showHeard(raw, msg) { openOv(`<div id="heard">"${esc(raw)}"</div><p>${esc(msg)}</p><div class="row"><button onclick="closeOv()">OK</button></div>`); }
 
@@ -2746,7 +2864,7 @@ function confirmStock(c) {
     for (const l of ok) changeStock(l.ing, c.sign * l.qty, c.reason + " (voice)");
     save(); renderAll();
     const msg = ok.map(l => `${c.sign > 0 ? "+" : "−"}${fmtQty(l.qty)} ${l.ing.unit} ${l.ing.name}`).join(", ");
-    toast("Stock updated: " + msg); say("Done. " + ok.map(l => `${l.ing.name} now ${fmtQty(l.ing.stock)} ${l.ing.unit}`).join(", "));
+    toast("Stock updated: " + msg); say(c.say || (TX().done + ". " + ok.map(l => `${l.ing.name} ${fmtQty(l.ing.stock)} ${l.ing.unit}`).join(", ")));
     closeOv();
   };
   if (S.settings.auto && ok.length === c.lines.length) return apply();
@@ -2768,7 +2886,7 @@ function confirmOrder(c) {
     for (const l of ok) addItem(o, l.item, l.qty);
     save(); go("billing"); renderAll(); closeOv();
     toast(`Added to ${tableLabel(o.table)}: ` + ok.map(l => `${l.qty} × ${l.item.name}`).join(", "));
-    say(`Added ${ok.map(l => l.qty + " " + l.item.name).join(", ")}`);
+    say(c.say || `${TX().done}. ${ok.map(l => l.qty + " " + l.item.name).join(", ")}`);
   };
   if (S.settings.auto && ok.length === c.lines.length) return apply();
   window._pending = apply;
@@ -3385,13 +3503,13 @@ function download(name, text, type) { const a = document.createElement("a"); a.h
 
 // ---------- settings ----------
 function renderSettings() {
-  const s = S.settings;
+  const s = S.settings; if ($("#micLang")) $("#micLang").value = s.lang || "en-IN";
   $("#s_name").value = s.name; $("#s_gstin").value = s.gstin; $("#s_address").value = s.address; $("#s_upi").value = s.upi; $("#s_tables").value = s.tables;
-  $("#s_incl").value = s.incl ? "1" : "0"; $("#s_lang").value = s.lang; $("#s_auto").checked = !!s.auto; $("#s_qrbill").checked = !!s.qrbill; $("#s_key").value = s.key || ""; $("#s_pin").value = s.pin || "";
+  $("#s_incl").value = s.incl ? "1" : "0"; $("#s_lang").value = s.lang; $("#s_auto").checked = !!s.auto; $("#s_qrbill").checked = !!s.qrbill; $("#s_key").value = s.key || ""; $("#s_pin").value = s.pin || ""; $("#s_ai").checked = s.ai !== false;
 }
 $("#saveSettings").onclick = () => {
   Object.assign(S.settings, {name: $("#s_name").value.trim(), gstin: $("#s_gstin").value.trim(), address: $("#s_address").value.trim(), upi: $("#s_upi").value.trim(),
-    tables: Math.max(0, Math.min(60, +$("#s_tables").value || 0)), incl: $("#s_incl").value === "1", lang: $("#s_lang").value, auto: $("#s_auto").checked, qrbill: $("#s_qrbill").checked, key: $("#s_key").value.trim(), pin: $("#s_pin").value.trim()});
+    tables: Math.max(0, Math.min(60, +$("#s_tables").value || 0)), incl: $("#s_incl").value === "1", lang: $("#s_lang").value, auto: $("#s_auto").checked, qrbill: $("#s_qrbill").checked, key: $("#s_key").value.trim(), pin: $("#s_pin").value.trim(), ai: $("#s_ai").checked});
   save(); renderAll(); toast("Saved");
 };
 $("#backupBtn").onclick = () => download(`bolpos-backup-${dayKey(Date.now())}.json`, JSON.stringify(S), "application/json");
@@ -3499,6 +3617,8 @@ function go(v) {
 }
 $("#nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
 $("#micBtn").onclick = startMic;
+$("#micLang").value = S.settings.lang || "en-IN";
+$("#micLang").onchange = e => { S.settings.lang = e.target.value; save(); renderSettings(); if (!RULE_LANGS.includes(e.target.value) && !S.settings.key) toast("Add a Claude API key in Settings to use this language", 4000); };
 function renderAll() { renderBilling(); renderKitchen(); renderPrep(); renderInventory(); renderExpiry(); renderMenu(); renderKhata(); renderReports(); renderSettings(); }
 $("#repDate").value = dayKey(Date.now());
 const DISPLAY = ["#token", "#customer"].includes(location.hash) ? location.hash.slice(1) : null;

@@ -31,6 +31,8 @@ A restaurant billing app for one Indian cafe or QSR. Staff can run stock by voic
 | Second screens | Token display and customer display (bill + UPI QR). Open them from Settings on a second monitor of the same computer |
 | Reports | Day net sales, bills, avg bill, cash/UPI/card/khata split, refunds, GST, item-wise sales, wastage, stock variance, shifts, CSV export |
 
+**Indian languages.** Pick the language next to 🎤. Hindi works with or without an API key, whether spoken as Hinglish or in Devanagari: "पांच किलो प्याज आया", "टेबल 3 पर दो मसाला चाय", "पनीर कितना बचा है", "आज की सेल कितनी हुई", "टेबल 3 कैश से पेमेंट हो गया". Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada and Malayalam go through Claude, so they need the API key. Claude also steps in when Hindi or English isn't understood. Replies are spoken in the chosen language.
+
 You can also type any voice command in the billing search box and press Enter.
 
 ## Decisions taken for the pilot
