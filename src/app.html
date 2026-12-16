@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#c2410c">
+<title>BolPOS - restaurant billing</title>
+<style>
+:root{--brand:#c2410c;--brand2:#fff7ed;--ink:#1c1917;--mute:#78716c;--line:#e7e5e4;--ok:#15803d;--bad:#b91c1c;--bg:#fafaf9}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);font-size:15px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px}
+button.p{background:var(--brand);color:#fff;border-color:var(--brand)}
+button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}
+button.bad{color:var(--bad)}
+button:disabled{opacity:.5;cursor:default}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header .logo{font-weight:800;color:var(--brand);margin-right:8px}
+nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+nav button{border:none;background:none;padding:8px 10px;color:var(--mute)}
+nav button.on{color:var(--brand);background:var(--brand2);font-weight:600}
+#micBtn{border-radius:999px;width:48px;height:48px;padding:0;font-size:22px;background:var(--brand);color:#fff;border:none;flex:none}
+#micBtn.live{animation:pulse 1s infinite;background:var(--bad)}
+@keyframes pulse{50%{transform:scale(1.1)}}
+main{padding:12px}
+.view{display:none}.view.on{display:block}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 10px}
+h3{font-size:15px;margin:12px 0 6px}
+.mute{color:var(--mute);font-size:13px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#f5f5f4}
+.tag.low{background:#fee2e2;color:var(--bad)}
+.tag.okk{background:#dcfce7;color:var(--ok)}
+/* billing */
+.bill{display:grid;grid-template-columns:1fr 380px;gap:12px}
+@media(max-width:900px){.bill{grid-template-columns:1fr}}
+.tables{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tables button{min-width:64px}
+.tables button.busy{background:#fef3c7;border-color:#f59e0b}
+.tables button.sel{outline:3px solid var(--brand)}
+.cats{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.cats button.on{background:var(--brand2);border-color:var(--brand);color:var(--brand)}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.items button{text-align:left;padding:10px;min-height:64px}
+.items button b{display:block;font-weight:600}
+.cart table td{padding:5px 4px}
+.qty{display:inline-flex;align-items:center;gap:4px}
+.qty button{padding:2px 9px}
+.tot{font-size:22px;font-weight:800}
+.kotmark{font-size:11px;color:var(--ok)}
+/* overlays */
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:center;justify-content:center;z-index:20;padding:12px}
+.ov.on{display:flex}
+.box{background:#fff;border-radius:14px;padding:16px;max-width:640px;width:100%;max-height:90vh;overflow:auto}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:30;max-width:90vw}
+#heard{font-style:italic;color:var(--mute);margin-bottom:8px}
+.kots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.kot{background:#fff;border:2px solid #f59e0b;border-radius:10px;padding:10px}
+.kot.done{opacity:.45;border-color:var(--line)}
+.big{font-size:28px;font-weight:800}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+.qr{text-align:center}.qr img{width:220px;height:220px;image-rendering:pixelated}
+#printArea{display:none}
+@media print{
+  body *{visibility:hidden}
+  #printArea,#printArea *{visibility:visible}
+  #printArea{display:block;position:absolute;left:0;top:0;width:72mm;font-family:monospace;font-size:12px;color:#000}
+  #printArea table td{border:none;padding:1px 0}
+  #printArea .c{text-align:center}
+  #printArea hr{border:none;border-top:1px dashed #000}
+  #printArea img{width:110px;height:110px}
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">BolPOS</span>
+  <nav id="nav">
+    <button data-v="billing" class="on">Billing</button>
+    <button data-v="kitchen">Kitchen</button>
+    <button data-v="inventory">Stock</button>
+    <button data-v="menu">Menu</button>
+    <button data-v="reports">Reports</button>
+    <button data-v="settings">Settings</button>
+  </nav>
+  <button id="micBtn" title="Speak a command">🎤</button>
+</header>
+
+<main>
+<!-- BILLING -->
+<section id="v-billing" class="view on">
+  <div class="bill">
+    <div>
+      <div class="tables" id="tables"></div>
+      <div class="row"><input id="itemSearch" class="grow" placeholder="Search item (or type a command and press Enter)"></div>
+      <div class="cats" id="cats"></div>
+      <div class="items" id="items"></div>
+    </div>
+    <div class="card cart" id="cart"></div>
+  </div>
+</section>
+
+<!-- KITCHEN -->
+<section id="v-kitchen" class="view">
+  <div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Kitchen orders (KOT)</h2><label class="mute"><input type="checkbox" id="showDone"> show done</label></div>
+  <div class="kots" id="kots"></div>
+</section>
+
+<!-- INVENTORY -->
+<section id="v-inventory" class="view">
+  <div class="card">
+    <div class="row"><h2 class="grow" style="margin:0">Stock</h2>
+      <button class="p" id="scanBtn">📷 Scan supplier bill</button>
+      <button id="addIngBtn">+ Ingredient</button>
+    </div>
+    <p class="mute">Tip: tap 🎤 and say "add 5 kg onions", "received 10 litre milk", "2 kg tomato wasted" or "how much paneer". Stock goes down by itself when a bill is settled, using each dish's recipe.</p>
+    <table id="ingTable"></table>
+  </div>
+  <div class="card"><h2>Stock history</h2><table id="logTable"></table></div>
+</section>
+
+<!-- MENU -->
+<section id="v-menu" class="view">
+  <div class="card">
+    <div class="row"><h2 class="grow" style="margin:0">Menu</h2>
+      <button id="importMenuBtn">Paste menu (CSV)</button>
+      <button class="p" id="addItemBtn">+ Item</button>
+    </div>
+    <p class="mute">Add a recipe to each dish (how much of each ingredient one plate uses) so stock deducts on its own.</p>
+    <table id="menuTable"></table>
+  </div>
+</section>
+
+<!-- REPORTS -->
+<section id="v-reports" class="view">
+  <div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Reports</h2>
+    <input type="date" id="repDate"><button id="csvBtn">Export bills CSV</button></div>
+  <div class="stats" id="stats"></div>
+  <div class="card"><h2>Item-wise sales</h2><table id="itemSales"></table></div>
+  <div class="card"><h2>Bills</h2><table id="billList"></table></div>
+</section>
+
+<!-- SETTINGS -->
+<section id="v-settings" class="view">
+  <div class="card">
+    <h2>Restaurant</h2>
+    <div class="row"><label class="grow">Name<br><input id="s_name" style="width:100%"></label><label class="grow">GSTIN<br><input id="s_gstin" style="width:100%"></label></div>
+    <label>Address<br><input id="s_address" style="width:100%"></label>
+    <div class="row" style="margin-top:8px">
+      <label class="grow">UPI ID (for QR)<br><input id="s_upi" placeholder="cafe@okaxis" style="width:100%"></label>
+      <label>Tables<br><input id="s_tables" type="number" min="0" max="60" style="width:90px"></label>
+      <label>Prices include GST?<br><select id="s_incl"><option value="0">No, add GST</option><option value="1">Yes</option></select></label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label>Voice language<br><select id="s_lang"><option value="en-IN">English / Hinglish (India)</option><option value="hi-IN">Hindi</option></select></label>
+      <label><br><input type="checkbox" id="s_auto"> Apply voice commands without asking</label>
+      <label><br><input type="checkbox" id="s_qrbill"> Print UPI QR on bill</label>
+    </div>
+    <h3>Bill scanning</h3>
+    <label>Claude API key (stays on this device)<br><input id="s_key" type="password" placeholder="sk-ant-..." style="width:100%"></label>
+    <p class="mute">Used only to read photos of supplier bills. Get a key at console.anthropic.com.</p>
+    <div class="row"><button class="p" id="saveSettings">Save</button></div>
+  </div>
+  <div class="card">
+    <h2>Data</h2>
+    <p class="mute">All data lives in this browser. Download a backup every day.</p>
+    <div class="row"><button id="backupBtn">Download backup</button><label class="row"><span>Restore:</span><input type="file" id="restoreFile" accept=".json"></label><button class="bad" id="resetBtn">Reset to demo data</button></div>
+  </div>
+</section>
+</main>
+
+<!-- overlays -->
+<div class="ov" id="ov"><div class="box" id="ovBox"></div></div>
+<div id="toast"></div>
+<div id="printArea"></div>
+
+<script>
+/*QRLIB*/
+</script>
+<script>
+"use strict";
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid = () => Math.random().toString(36).slice(2, 9);
+const r2 = n => Math.round(n * 100) / 100;
+const rs = n => "₹" + (Math.round(n * 100) / 100).toLocaleString("en-IN", {minimumFractionDigits: 0, maximumFractionDigits: 2});
+const fmtQty = n => String(Math.round(n * 1000) / 1000);
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const timeStr = t => new Date(t).toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit"});
+function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", ms); }
+function say(text) { try { const u = new SpeechSynthesisUtterance(text); u.lang = S.settings.lang || "en-IN"; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {} }
+
+// ---------- data ----------
+const KEY = "bolpos_v1";
+function demoData() {
+  const ing = (name, unit, stock, low, aliases = "") => ({id: uid(), name, unit, stock, low, aliases});
+  const I = [
+    ing("Onion", "kg", 8, 3, "pyaz pyaaz kanda onions"), ing("Tomato", "kg", 6, 2, "tamatar tomatoes"),
+    ing("Paneer", "kg", 3, 1, "cottage cheese"), ing("Milk", "l", 12, 5, "doodh"),
+    ing("Coffee powder", "kg", 1, 0.3, "coffee"), ing("Tea leaves", "kg", 1, 0.3, "chai patti tea"),
+    ing("Sugar", "kg", 5, 1, "cheeni chini"), ing("Bread", "pcs", 40, 10, "bread slices"),
+    ing("Butter", "kg", 1.5, 0.5, "makhan"), ing("Potato", "kg", 10, 3, "aloo aaloo potatoes"),
+    ing("Cheese slice", "pcs", 50, 15, "cheese"), ing("Maggi noodles", "pcs", 30, 10, "maggi noodles"),
+    ing("Burger bun", "pcs", 24, 8, "bun buns"), ing("Oil", "l", 10, 3, "tel cooking oil"),
+    ing("Ice cream", "l", 4, 1, "icecream"),
+  ];
+  const id = n => I.find(x => x.name === n).id;
+  const item = (name, cat, price, recipe, aliases = "") => ({id: uid(), name, cat, price, gst: 5, aliases, recipe: recipe.map(([n, q]) => ({ing: id(n), qty: q}))});
+  const M = [
+    item("Masala Chai", "Beverages", 30, [["Milk", 0.1], ["Tea leaves", 0.005], ["Sugar", 0.01]], "chai tea"),
+    item("Hot Coffee", "Beverages", 60, [["Milk", 0.15], ["Coffee powder", 0.008], ["Sugar", 0.01]], "coffee"),
+    item("Cold Coffee", "Beverages", 110, [["Milk", 0.2], ["Coffee powder", 0.01], ["Sugar", 0.02], ["Ice cream", 0.05]], "cold coffee"),
+    item("Fresh Lime Soda", "Beverages", 70, [["Sugar", 0.02]], "lime soda nimbu soda"),
+    item("Veg Sandwich", "Snacks", 90, [["Bread", 2], ["Butter", 0.01], ["Tomato", 0.03], ["Onion", 0.02], ["Potato", 0.05]], "sandwich"),
+    item("Cheese Grilled Sandwich", "Snacks", 130, [["Bread", 2], ["Butter", 0.015], ["Cheese slice", 2], ["Tomato", 0.03], ["Onion", 0.02]], "cheese sandwich grilled"),
+    item("Paneer Tikka Sandwich", "Snacks", 150, [["Bread", 2], ["Butter", 0.015], ["Paneer", 0.06], ["Onion", 0.02]], "paneer sandwich"),
+    item("French Fries", "Snacks", 100, [["Potato", 0.2], ["Oil", 0.05]], "fries"),
+    item("Veg Burger", "Snacks", 120, [["Burger bun", 1], ["Potato", 0.1], ["Cheese slice", 1], ["Onion", 0.02], ["Tomato", 0.02], ["Oil", 0.03]], "burger"),
+    item("Masala Maggi", "Snacks", 80, [["Maggi noodles", 1], ["Onion", 0.02], ["Tomato", 0.02]], "maggi"),
+    item("Cheese Maggi", "Snacks", 100, [["Maggi noodles", 1], ["Cheese slice", 1], ["Onion", 0.02]], ""),
+    item("Paneer Tikka", "Mains", 220, [["Paneer", 0.2], ["Onion", 0.05], ["Oil", 0.02]], "paneer tikka"),
+    item("Pav Bhaji", "Mains", 140, [["Potato", 0.15], ["Tomato", 0.08], ["Onion", 0.05], ["Butter", 0.03], ["Bread", 2]], "pav bhaji bhaji pav"),
+    item("Brownie with Ice Cream", "Desserts", 150, [["Ice cream", 0.08]], "brownie"),
+  ];
+  return {
+    settings: {name: "Chai & Bites Cafe", address: "Shop 4, Main Road", gstin: "", upi: "", tables: 8, incl: false, lang: "en-IN", auto: false, qrbill: true, key: ""},
+    ingredients: I, menu: M, orders: [], log: [], kots: [], purchases: [], counters: {bill: 0, kot: 0},
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+if (!S || !S.menu) S = demoData();
+function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+const ingById = id => S.ingredients.find(i => i.id === id);
+const menuById = id => S.menu.find(m => m.id === id);
+
+// ---------- units ----------
+const UNIT_ALIASES = {kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", kilogram: "kg", kilograms: "kg", kilogramme: "kg",
+  g: "g", gm: "g", gms: "g", gram: "g", grams: "g", gramme: "g",
+  l: "l", lt: "l", ltr: "l", ltrs: "l", litre: "l", litres: "l", liter: "l", liters: "l",
+  ml: "ml", mls: "ml", millilitre: "ml", milliliter: "ml",
+  pcs: "pcs", pc: "pcs", piece: "pcs", pieces: "pcs", nos: "pcs", packet: "pcs", packets: "pcs", pkt: "pcs", pkts: "pcs", pack: "pcs", packs: "pcs",
+  dozen: "dozen"};
+function convert(qty, from, to) {
+  if (!from || from === to) return qty;
+  if (from === "dozen") return convert(qty * 12, "pcs", to);
+  if (from === "g" && to === "kg") return qty / 1000;
+  if (from === "kg" && to === "g") return qty * 1000;
+  if (from === "ml" && to === "l") return qty / 1000;
+  if (from === "l" && to === "ml") return qty * 1000;
+  return qty; // incompatible units: trust the number
+}
+
+// ---------- fuzzy matching ----------
+function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9ऀ-ॿ ]/g, " ").replace(/\s+/g, " ").trim(); }
+function singular(w) { return w.length > 3 && w.endsWith("es") && !w.endsWith("ses") ? w.slice(0, -2) : (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w); }
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+function sim(q, c) {
+  q = norm(q).split(" ").map(singular).join(" "); c = norm(c).split(" ").map(singular).join(" ");
+  if (!q || !c) return 0;
+  if (q === c) return 1;
+  if ((" " + c + " ").includes(" " + q + " ")) return 0.9 - Math.min(0.2, (c.length - q.length) / 60);
+  if ((" " + q + " ").includes(" " + c + " ")) return 0.82;
+  const qt = q.split(" "), ct = c.split(" ");
+  let hit = 0; for (const t of qt) if (ct.some(x => x === t || (t.length > 3 && lev(t, x) <= 1))) hit++;
+  const tok = (hit / qt.length) * 0.85 + (hit / ct.length) * 0.1;
+  const ed = 1 - lev(q, c) / Math.max(q.length, c.length);
+  return Math.max(tok, ed * 0.85);
+}
+function bestMatch(q, list) {
+  let best = null, score = 0;
+  for (const x of list) {
+    let s = sim(q, x.name);
+    if (x.aliases) { s = Math.max(s, sim(q, x.aliases) * 0.9); for (const a of x.aliases.split(/\s*[,;]\s*|\s+/)) if (a) s = Math.max(s, sim(q, a) * 0.92); }
+    if (s > score) { score = s; best = x; }
+  }
+  return {item: best, score};
+}
+
+// ---------- voice / text command parser ----------
+const NUMW = {zero: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+  thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100,
+  half: 0.5, quarter: 0.25,
+  ek: 1, do: 2, teen: 3, char: 4, chaar: 4, panch: 5, paanch: 5, chhe: 6, che: 6, chhah: 6, saat: 7, sat: 7, aath: 8, aat: 8, nau: 9, das: 10,
+  gyarah: 11, barah: 12, pandrah: 15, bees: 20, tees: 30, chalis: 40, pachas: 50, pachaas: 50, sau: 100,
+  aadha: 0.5, adha: 0.5, dedh: 1.5, dhai: 2.5, dhaai: 2.5, sawa: 1.25,
+  "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "आधा": 0.5, "डेढ़": 1.5, "ढाई": 2.5};
+const HINDI_WORDS = {"किलो": "kilo", "ग्राम": "gram", "लीटर": "litre", "प्याज": "onion", "टमाटर": "tomato", "दूध": "milk", "आलू": "potato", "पनीर": "paneer",
+  "टेबल": "table", "जोड़ो": "add", "डालो": "add", "आया": "received", "खत्म": "used"};
+function wordsToNums(text) {
+  for (const [h, e] of Object.entries(HINDI_WORDS)) text = text.split(h).join(" " + e + " ");
+  const toks = text.split(/\s+/).filter(Boolean), out = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i], next = toks[i + 1] || "";
+    if (t in NUMW) {
+      // "to"/"too"/"for"/"do" only count as numbers when followed by something that looks like a quantity target
+      if (["to", "too", "for", "do", "sat", "che"].includes(t) && (!next || /^(the|a|me|my|you|it|is|and)$/.test(next))) { out.push(t); continue; }
+      let v = NUMW[t];
+      if (next === "hundred" || next === "sau") { v *= 100; i++; }
+      else if (v >= 20 && v < 100 && v % 10 === 0 && toks[i+1] in NUMW && NUMW[toks[i+1]] < 10 && NUMW[toks[i+1]] >= 1) { v += NUMW[toks[i+1]]; i++; }
+      if (["and", "aur"].includes(toks[i+1]) && ["half", "aadha"].includes(toks[i+2])) { v += 0.5; i += 2; }
+      out.push(String(v));
+    } else if (t === "a" || t === "an") {
+      out.push(/^(kg|kilo|litre|liter|dozen|packet|piece)/.test(next) ? "1" : t);
+    } else out.push(t);
+  }
+  return out.join(" ");
+}
+function splitItems(text) {
+  return text.split(/\s*(?:,|\band\b|\baur\b|&|\bplus\b|\bthen\b)\s*/).map(s => s.trim()).filter(Boolean);
+}
+// parses "5 kg onions", "onion 5 kg", "2 paneer tikka", "paneer tikka" -> {qty, unit, name}
+function parseQtyItem(seg) {
+  seg = seg.replace(/\b(of|ka|ki|ke|the|please|plz)\b/g, " ").replace(/\s+/g, " ").trim();
+  const unitRe = "(" + Object.keys(UNIT_ALIASES).sort((a, b) => b.length - a.length).join("|") + ")";
+  let m = seg.match(new RegExp("^(\\d+(?:\\.\\d+)?)\\s*" + unitRe + "?\\b\\s*(.*)$"));
+  if (m) return {qty: parseFloat(m[1]), unit: m[2] ? UNIT_ALIASES[m[2]] : null, name: m[3].trim()};
+  m = seg.match(new RegExp("^(.*?)\\s+(\\d+(?:\\.\\d+)?)\\s*" + unitRe + "?$"));
+  if (m) return {qty: parseFloat(m[2]), unit: m[3] ? UNIT_ALIASES[m[3]] : null, name: m[1].trim()};
+  return {qty: null, unit: null, name: seg};
+}
+function parseCommand(raw) {
+  let t = " " + wordsToNums(norm(raw)) + " ";
+  t = t.replace(/(\d)\s*(kg|g|ml|l)\b/g, "$1 $2");
+  const res = {raw, type: null};
+  // bill / kot commands
+  let tbl = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
+  const isTake = /\b(takeaway|take away|parcel|packing|pack)\b/.test(t);
+  if (/\b(print|generate|nikalo|banao|make|show)?\s*bill\b/.test(t) && !/\b(supplier|scan|photo)\b/.test(t) && (tbl || /\b(print|this|current)\b/.test(t))) {
+    return {...res, type: "bill", table: tbl ? "T" + tbl[1] : null};
+  }
+  if (/\b(send|print|bhejo)?\s*(kot|k o t|kitchen order)\b/.test(t)) return {...res, type: "kot", table: tbl ? "T" + tbl[1] : null};
+  if (/\b(scan|photo)\b.*\bbill\b/.test(t)) return {...res, type: "scan"};
+  // stock query
+  if (/\b(how much|how many|kitna|kitni|kitne|stock of|check stock|stock check|left|bacha|bachi)\b/.test(t)) {
+    const name = t.replace(/\b(how much|how many|kitna|kitni|kitne|stock of|check stock|stock check|stock|is|are|left|bacha|bachi|hai|there|we|have|do|in|of|the)\b/g, " ").trim();
+    const m = bestMatch(name, S.ingredients);
+    return {...res, type: "query", ing: m.score > 0.5 ? m.item : null, name};
+  }
+  // stock out (used / wasted)
+  const outRe = /\b(used|use|wasted|waste|wastage|spoiled|spoilt|expired|kharab|khatam|minus|remove|reduce|less|nikala|gira)\b/;
+  const inRe = /\b(add|added|received|receive|got|came|aaya|aayi|aaye|stock in|purchase|purchased|bought|plus|jodo|daalo|dalo|delivered|delivery|naya)\b/;
+  const orderHint = tbl || isTake || /\b(order|serve|lagao|laga do|chahiye)\b/.test(t);
+  if (outRe.test(t) && !orderHint) {
+    const body = t.replace(outRe, " ").replace(/\b(stock|from|in|for|today|aaj|ho gaya|gaya|gayi|hai|ka|ki|ke)\b/g, " ");
+    return {...res, type: "stock", sign: -1, reason: /\b(waste|wasted|wastage|spoiled|spoilt|expired|kharab|gira)\b/.test(t) ? "Wastage" : "Used", lines: stockLines(body)};
+  }
+  // order or stock in: decide by what the words match better
+  const body = t.replace(inRe, " ").replace(/\b(?:table|tabel|tebal)\s*(?:number|no)?\s*\d+\b/, " ").replace(/\b(takeaway|take away|parcel|packing|pack|order|serve|lagao|laga do|chahiye|to|in|on|for|stock|new)\b/g, " ");
+  const segs = splitItems(body);
+  let menuScore = 0, ingScore = 0, hasUnit = false;
+  for (const s of segs) { const p = parseQtyItem(s); if (p.unit && p.unit !== "pcs") hasUnit = true; menuScore += bestMatch(p.name, S.menu).score; ingScore += bestMatch(p.name, S.ingredients).score; }
+  if (!orderHint && (hasUnit || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
+    return {...res, type: "stock", sign: 1, reason: "Purchase", lines: stockLines(body)};
+  }
+  const lines = segs.map(s => { const p = parseQtyItem(s); const m = bestMatch(p.name, S.menu); return {qty: p.qty || 1, heard: p.name, item: m.score >= 0.55 ? m.item : null}; });
+  return {...res, type: "order", table: tbl ? "T" + tbl[1] : (isTake ? "NEW_TAKEAWAY" : null), lines};
+}
+function stockLines(body) {
+  return splitItems(body).map(s => {
+    const p = parseQtyItem(s); const m = bestMatch(p.name, S.ingredients);
+    const ing = m.score >= 0.55 ? m.item : null;
+    let qty = p.qty == null ? 1 : p.qty;
+    if (ing) qty = convert(qty, p.unit, ing.unit);
+    return {ing, heard: p.name, qty: Math.round(qty * 1000) / 1000, unit: p.unit};
+  }).filter(l => l.heard);
+}
+
+function runCommand(raw) {
+  const c = parseCommand(raw);
+  if (c.type === "query") {
+    if (!c.ing) { say("Sorry, which item?"); return showHeard(raw, "I could not find that item in stock."); }
+    const msg = `${c.ing.name}: ${fmtQty(c.ing.stock)} ${c.ing.unit} left`;
+    say(msg); toast(msg); return;
+  }
+  if (c.type === "bill") { if (c.table) selectOrder(c.table); go("billing"); printBill(); return; }
+  if (c.type === "kot") { if (c.table) selectOrder(c.table); go("billing"); sendKOT(); return; }
+  if (c.type === "scan") { go("inventory"); scanBill(); return; }
+  if (c.type === "stock") return confirmStock(c);
+  if (c.type === "order") return confirmOrder(c);
+}
+function showHeard(raw, msg) { openOv(`<div id="heard">"${esc(raw)}"</div><p>${esc(msg)}</p><div class="row"><button onclick="closeOv()">OK</button></div>`); }
+
+function confirmStock(c) {
+  const ok = c.lines.filter(l => l.ing && l.qty > 0);
+  if (!ok.length) { say("Sorry, I did not catch the item"); return showHeard(c.raw, "I could not match any stock item. Try: \"add 5 kg onions\"."); }
+  const apply = () => {
+    for (const l of ok) changeStock(l.ing, c.sign * l.qty, c.reason + " (voice)");
+    save(); renderAll();
+    const msg = ok.map(l => `${c.sign > 0 ? "+" : "−"}${fmtQty(l.qty)} ${l.ing.unit} ${l.ing.name}`).join(", ");
+    toast("Stock updated: " + msg); say("Done. " + ok.map(l => `${l.ing.name} now ${fmtQty(l.ing.stock)} ${l.ing.unit}`).join(", "));
+    closeOv();
+  };
+  if (S.settings.auto && ok.length === c.lines.length) return apply();
+  window._pending = apply;
+  openOv(`<div id="heard">"${esc(c.raw)}"</div><h2>${c.sign > 0 ? "Add to stock" : "Remove from stock (" + esc(c.reason) + ")"}</h2>
+    <table>${c.lines.map(l => l.ing ? `<tr><td>${esc(l.ing.name)}</td><td class="n">${c.sign > 0 ? "+" : "−"}${fmtQty(l.qty)} ${esc(l.ing.unit)}</td><td class="mute">now ${fmtQty(l.ing.stock)} → ${fmtQty(l.ing.stock + c.sign * l.qty)}</td></tr>`
+      : `<tr><td colspan="3" style="color:var(--bad)">Not found: "${esc(l.heard)}" (skipped)</td></tr>`).join("")}</table>
+    <div class="row" style="margin-top:12px"><button class="ok" onclick="_pending()">Confirm</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function confirmOrder(c) {
+  const ok = c.lines.filter(l => l.item);
+  if (!ok.length) { say("Sorry, I did not catch the dish"); return showHeard(c.raw, "I could not match any menu item."); }
+  let target = c.table === "NEW_TAKEAWAY" ? null : (c.table || (cur() ? cur().table : null));
+  if (!target && c.table !== "NEW_TAKEAWAY") target = null;
+  const label = c.table === "NEW_TAKEAWAY" ? "New takeaway" : (target ? tableLabel(target) : "New takeaway");
+  const apply = () => {
+    if (c.table === "NEW_TAKEAWAY" || !target) newTakeaway(); else selectOrder(target);
+    const o = cur();
+    for (const l of ok) addItem(o, l.item, l.qty);
+    save(); go("billing"); renderAll(); closeOv();
+    toast(`Added to ${tableLabel(o.table)}: ` + ok.map(l => `${l.qty} × ${l.item.name}`).join(", "));
+    say(`Added ${ok.map(l => l.qty + " " + l.item.name).join(", ")}`);
+  };
+  if (S.settings.auto && ok.length === c.lines.length) return apply();
+  window._pending = apply;
+  openOv(`<div id="heard">"${esc(c.raw)}"</div><h2>Add to order: ${esc(label)}</h2>
+    <table>${c.lines.map(l => l.item ? `<tr><td>${l.qty} ×</td><td>${esc(l.item.name)}</td><td class="n">${rs(l.item.price * l.qty)}</td></tr>`
+      : `<tr><td colspan="3" style="color:var(--bad)">Not on menu: "${esc(l.heard)}" (skipped)</td></tr>`).join("")}</table>
+    <div class="row" style="margin-top:12px"><button class="ok" onclick="_pending()">Confirm</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+
+// ---------- speech recognition ----------
+let rec = null, listening = false;
+function startMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast("Voice needs Chrome on Android or desktop. You can type commands in the search box instead.", 4500); $("#itemSearch").focus(); return; }
+  if (listening) { rec && rec.stop(); return; }
+  rec = new SR(); rec.lang = S.settings.lang || "en-IN"; rec.interimResults = true; rec.maxAlternatives = 1;
+  let finalText = "";
+  rec.onstart = () => { listening = true; $("#micBtn").classList.add("live"); toast("Listening…", 8000); };
+  rec.onresult = e => { let txt = ""; for (const r of e.results) txt += r[0].transcript; finalText = txt; toast("🎤 " + txt, 8000); };
+  rec.onerror = e => { toast(e.error === "not-allowed" ? "Microphone permission blocked. Allow it in the browser." : "Voice error: " + e.error, 4000); };
+  rec.onend = () => { listening = false; $("#micBtn").classList.remove("live"); if (finalText.trim()) runCommand(finalText); else toast("Didn't hear anything", 1500); };
+  rec.start();
+}
+
+// ---------- stock ----------
+function changeStock(ing, delta, reason) {
+  ing.stock = Math.round((ing.stock + delta) * 1000) / 1000;
+  S.log.unshift({t: Date.now(), ing: ing.id, delta: Math.round(delta * 1000) / 1000, reason, after: ing.stock});
+  if (S.log.length > 3000) S.log.length = 3000;
+}
+
+// ---------- orders ----------
+let curId = null, curCat = "All";
+const cur = () => S.orders.find(o => o.id === curId && o.status === "open");
+const openOrderFor = table => S.orders.find(o => o.status === "open" && o.table === table);
+const tableLabel = t => t.startsWith("T") ? "Table " + t.slice(1) : "Takeaway " + t.slice(2);
+function selectOrder(table) {
+  let o = openOrderFor(table);
+  if (!o) { o = {id: uid(), table, items: [], status: "open", created: Date.now(), discount: 0}; S.orders.push(o); }
+  curId = o.id; save(); renderBilling();
+}
+function newTakeaway() {
+  const n = S.orders.filter(o => o.table.startsWith("TA")).length + 1;
+  const o = {id: uid(), table: "TA" + n, items: [], status: "open", created: Date.now(), discount: 0};
+  S.orders.push(o); curId = o.id; save(); renderBilling();
+}
+function addItem(o, m, qty = 1) {
+  const line = o.items.find(l => l.mid === m.id && !l.kot);
+  if (line) line.qty += qty; else o.items.push({mid: m.id, name: m.name, price: m.price, gst: m.gst, qty, kot: 0});
+}
+function setQty(i, d) {
+  const o = cur(); if (!o) return; const l = o.items[i];
+  l.qty += d; if (l.qty <= 0) o.items.splice(i, 1);
+  save(); renderBilling();
+}
+function totals(o) {
+  const incl = S.settings.incl; let sub = 0, tax = 0;
+  for (const l of o.items) {
+    const line = l.price * l.qty;
+    if (incl) { const base = line / (1 + l.gst / 100); sub += base; tax += line - base; } else { sub += line; tax += line * l.gst / 100; }
+  }
+  const disc = sub * (o.discount || 0) / 100;
+  tax = tax * (1 - (o.discount || 0) / 100);
+  const raw = sub - disc + tax, grand = Math.round(raw);
+  return {sub: r2(sub), disc: r2(disc), cgst: r2(tax / 2), sgst: r2(tax / 2), round: r2(grand - raw), grand};
+}
+function sendKOT() {
+  const o = cur(); if (!o) return toast("Pick a table first");
+  const fresh = o.items.filter(l => !l.kot);
+  if (!fresh.length) return toast("Nothing new to send to kitchen");
+  const no = ++S.counters.kot;
+  for (const l of fresh) l.kot = no;
+  const kot = {no, oid: o.id, table: o.table, t: Date.now(), items: fresh.map(l => ({name: l.name, qty: l.qty})), done: false};
+  S.kots.unshift(kot); if (S.kots.length > 500) S.kots.length = 500;
+  save(); renderAll();
+  printHTML(`<div class="c"><b>KOT #${no}</b><br>${esc(tableLabel(o.table))} · ${timeStr(kot.t)}</div><hr>
+    <table>${kot.items.map(i => `<tr><td style="font-size:15px"><b>${i.qty} × ${esc(i.name)}</b></td></tr>`).join("")}</table><hr>`);
+  toast("KOT #" + no + " sent");
+}
+function upiLink(amount, note) {
+  const s = S.settings; if (!s.upi) return null;
+  return `upi://pay?pa=${encodeURIComponent(s.upi)}&pn=${encodeURIComponent(s.name)}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(note)}`;
+}
+function qrImg(text, cell = 4) { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createDataURL(cell, 2); }
+function billHTML(o, billNo) {
+  const s = S.settings, T = totals(o);
+  const link = upiLink(T.grand, "Bill " + (billNo || ""));
+  return `<div class="c"><b style="font-size:14px">${esc(s.name)}</b><br>${esc(s.address)}${s.gstin ? "<br>GSTIN: " + esc(s.gstin) : ""}</div><hr>
+  <div>${billNo ? "Bill #" + billNo : "Draft bill"} · ${esc(tableLabel(o.table))}<br>${new Date(o.paidAt || Date.now()).toLocaleString("en-IN")}</div><hr>
+  <table>${o.items.map(l => `<tr><td>${esc(l.name)}<br>${l.qty} × ${l.price}</td><td style="text-align:right">${(l.qty * l.price).toFixed(2)}</td></tr>`).join("")}</table><hr>
+  <table><tr><td>Subtotal${s.incl ? " (excl. GST)" : ""}</td><td style="text-align:right">${T.sub.toFixed(2)}</td></tr>
+  ${T.disc ? `<tr><td>Discount ${o.discount}%</td><td style="text-align:right">-${T.disc.toFixed(2)}</td></tr>` : ""}
+  <tr><td>CGST</td><td style="text-align:right">${T.cgst.toFixed(2)}</td></tr><tr><td>SGST</td><td style="text-align:right">${T.sgst.toFixed(2)}</td></tr>
+  ${T.round ? `<tr><td>Round off</td><td style="text-align:right">${T.round.toFixed(2)}</td></tr>` : ""}
+  <tr><td><b>TOTAL</b></td><td style="text-align:right"><b>₹${T.grand.toFixed(2)}</b></td></tr></table><hr>
+  ${o.pay ? `<div>Paid by ${esc(o.pay.toUpperCase())}</div>` : ""}
+  ${link && s.qrbill && !o.pay ? `<div class="c">Scan to pay (UPI)<br><img src="${qrImg(link, 3)}"></div>` : ""}
+  <div class="c">Thank you! Visit again</div>`;
+}
+function printBill() {
+  const o = cur(); if (!o || !o.items.length) return toast("Nothing to bill");
+  if (o.items.some(l => !l.kot)) sendKOT();
+  printHTML(billHTML(o));
+}
+function printHTML(html) {
+  $("#printArea").innerHTML = html;
+  setTimeout(() => { try { window.print(); } catch (e) {} }, 50);
+}
+function settle(mode) {
+  const o = cur(); if (!o || !o.items.length) return;
+  if (o.items.some(l => !l.kot)) { const no = ++S.counters.kot; for (const l of o.items) if (!l.kot) l.kot = no;
+    S.kots.unshift({no, oid: o.id, table: o.table, t: Date.now(), items: o.items.filter(l => l.kot === no).map(l => ({name: l.name, qty: l.qty})), done: false}); }
+  const T = totals(o);
+  o.status = "paid"; o.pay = mode; o.paidAt = Date.now(); o.billNo = ++S.counters.bill; o.total = T.grand; o.tot = T;
+  // auto stock deduction from recipes
+  const use = {};
+  for (const l of o.items) { const m = menuById(l.mid); if (!m) continue; for (const r of m.recipe || []) use[r.ing] = (use[r.ing] || 0) + r.qty * l.qty; }
+  for (const [id, q] of Object.entries(use)) { const ing = ingById(id); if (ing) changeStock(ing, -q, "Bill #" + o.billNo); }
+  for (const k of S.kots) if (k.oid === o.id) k.done = true;
+  curId = null; save(); closeOv(); renderAll();
+  const low = Object.keys(use).map(ingById).filter(i => i && i.stock <= i.low);
+  toast(`Bill #${o.billNo} settled · ${rs(T.grand)} ${mode.toUpperCase()}` + (low.length ? ` · Low stock: ${low.map(i => i.name).join(", ")}` : ""), 4000);
+  return o;
+}
+function payDialog() {
+  const o = cur(); if (!o || !o.items.length) return toast("Nothing to bill");
+  const T = totals(o), link = upiLink(T.grand, "Table " + o.table);
+  openOv(`<h2>Settle ${esc(tableLabel(o.table))} · <span class="tot">${rs(T.grand)}</span></h2>
+    <div class="row" style="margin:10px 0"><button class="ok" onclick="settleAndPrint('cash')">💵 Cash</button><button class="ok" onclick="settleAndPrint('upi')">📱 UPI received</button><button class="ok" onclick="settleAndPrint('card')">💳 Card</button><button onclick="closeOv()">Back</button></div>
+    ${link ? `<div class="qr"><img src="${qrImg(link, 6)}" alt="UPI QR"><div class="mute">Customer scans with any UPI app · ${esc(S.settings.upi)}</div></div>` : `<p class="mute">Add your UPI ID in Settings to show a payment QR here.</p>`}
+    <label class="row" style="margin-top:10px"><input type="checkbox" id="printAfter" checked> Print bill after settling</label>`);
+}
+function settleAndPrint(mode) {
+  const p = $("#printAfter") && $("#printAfter").checked;
+  const o = settle(mode); if (o && p) printHTML(billHTML(o, o.billNo));
+}
+
+// ---------- overlay ----------
+function openOv(html) { $("#ovBox").innerHTML = html; $("#ov").classList.add("on"); }
+function closeOv() { $("#ov").classList.remove("on"); }
+$("#ov").addEventListener("click", e => { if (e.target.id === "ov") closeOv(); });
+
+// ---------- render: billing ----------
+function renderBilling() {
+  const n = +S.settings.tables || 0, open = S.orders.filter(o => o.status === "open");
+  let h = "";
+  for (let i = 1; i <= n; i++) { const t = "T" + i, o = openOrderFor(t), busy = o && o.items.length;
+    h += `<button class="${busy ? "busy" : ""} ${cur() && cur().table === t ? "sel" : ""}" onclick="selectOrder('${t}')">T${i}${busy ? "<br><small>" + rs(totals(o).grand) + "</small>" : ""}</button>`; }
+  for (const o of open.filter(o => o.table.startsWith("TA"))) h += `<button class="busy ${curId === o.id ? "sel" : ""}" onclick="curId='${o.id}';renderBilling()">${esc(tableLabel(o.table))}</button>`;
+  h += `<button onclick="newTakeaway()">+ Takeaway</button>`;
+  $("#tables").innerHTML = h;
+  const cats = ["All", ...new Set(S.menu.map(m => m.cat || "Other"))];
+  $("#cats").innerHTML = cats.map(c => `<button class="${c === curCat ? "on" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`).join("");
+  const q = $("#itemSearch").value.trim();
+  let list = S.menu.filter(m => curCat === "All" || (m.cat || "Other") === curCat);
+  if (q) list = list.map(m => ({m, s: Math.max(sim(q, m.name), m.name.toLowerCase().includes(q.toLowerCase()) ? 0.95 : 0)})).filter(x => x.s > 0.45).sort((a, b) => b.s - a.s).map(x => x.m);
+  $("#items").innerHTML = list.map(m => `<button data-mid="${m.id}"><b>${esc(m.name)}</b><span class="mute">${rs(m.price)}</span></button>`).join("") || `<p class="mute">No items. ${q ? "Press Enter to run it as a voice-style command." : ""}</p>`;
+  renderCart();
+}
+function renderCart() {
+  const o = cur();
+  if (!o) { $("#cart").innerHTML = `<h2>No table selected</h2><p class="mute">Tap a table or "+ Takeaway", or tap 🎤 and say "table 3, 2 masala chai and 1 veg sandwich".</p>`; return; }
+  const T = totals(o);
+  $("#cart").innerHTML = `<div class="row"><h2 class="grow" style="margin:0">${esc(tableLabel(o.table))}</h2>${o.items.length ? "" : `<button class="bad" onclick="cancelOrder()">Close</button>`}</div>
+   <table>${o.items.map((l, i) => `<tr><td>${esc(l.name)} ${l.kot ? `<div class="kotmark">KOT #${l.kot}</div>` : ""}</td>
+     <td><span class="qty"><button onclick="setQty(${i},-1)">−</button>${l.qty}<button onclick="setQty(${i},1)">+</button></span></td><td class="n">${rs(l.qty * l.price)}</td></tr>`).join("") || `<tr><td class="mute">Add items from the menu</td></tr>`}</table>
+   <div class="row" style="margin-top:8px"><span class="mute grow">Discount %</span><input type="number" min="0" max="100" value="${o.discount || 0}" style="width:70px" onchange="cur().discount=Math.max(0,Math.min(100,+this.value||0));save();renderCart()"></div>
+   <table style="margin-top:6px"><tr><td class="mute">Subtotal</td><td class="n">${rs(T.sub)}</td></tr>${T.disc ? `<tr><td class="mute">Discount</td><td class="n">−${rs(T.disc)}</td></tr>` : ""}
+   <tr><td class="mute">GST (CGST+SGST)</td><td class="n">${rs(T.cgst + T.sgst)}</td></tr><tr><td><b>Total</b></td><td class="n tot">${rs(T.grand)}</td></tr></table>
+   <div class="row" style="margin-top:10px"><button onclick="sendKOT()" ${o.items.some(l => !l.kot) ? "" : "disabled"}>🧾 Send KOT</button><button onclick="printBill()" ${o.items.length ? "" : "disabled"}>🖨 Print bill</button><button class="p grow" onclick="payDialog()" ${o.items.length ? "" : "disabled"}>Settle ₹</button></div>`;
+}
+function cancelOrder() { const o = cur(); if (o) { o.status = "cancelled"; curId = null; save(); renderBilling(); } }
+$("#cats").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { curCat = b.dataset.cat; renderBilling(); } });
+$("#items").addEventListener("click", e => {
+  const b = e.target.closest("button[data-mid]"); if (!b) return;
+  if (!cur()) newTakeaway();
+  addItem(cur(), menuById(b.dataset.mid)); save(); renderBilling();
+});
+$("#itemSearch").addEventListener("input", renderBilling);
+$("#itemSearch").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return; const v = e.target.value.trim(); if (!v) return;
+  const exact = S.menu.filter(m => m.name.toLowerCase().includes(v.toLowerCase()));
+  if (exact.length === 1 && !/\d/.test(v)) { if (!cur()) newTakeaway(); addItem(cur(), exact[0]); save(); }
+  else runCommand(v);
+  e.target.value = ""; renderBilling();
+});
+
+// ---------- render: kitchen ----------
+function renderKitchen() {
+  const show = $("#showDone").checked;
+  const list = S.kots.filter(k => show || !k.done).slice(0, 60);
+  $("#kots").innerHTML = list.map(k => `<div class="kot ${k.done ? "done" : ""}"><div class="row"><b class="grow">KOT #${k.no} · ${esc(tableLabel(k.table))}</b><span class="mute">${timeStr(k.t)}</span></div>
+    <ul style="padding-left:18px;margin:8px 0">${k.items.map(i => `<li><b>${i.qty}</b> × ${esc(i.name)}</li>`).join("")}</ul>
+    ${k.done ? "" : `<button class="ok" onclick="kotDone(${k.no})">Ready</button>`}</div>`).join("") || `<p class="mute">No pending kitchen orders.</p>`;
+}
+function kotDone(no) { const k = S.kots.find(k => k.no === no); if (k) k.done = true; save(); renderKitchen(); }
+$("#showDone").addEventListener("change", renderKitchen);
+
+// ---------- render: inventory ----------
+function renderInventory() {
+  const list = [...S.ingredients].sort((a, b) => (a.stock / (a.low || 1)) - (b.stock / (b.low || 1)));
+  $("#ingTable").innerHTML = `<tr><th>Item</th><th class="n">In stock</th><th class="n">Alert below</th><th>Status</th><th></th></tr>` + list.map(i => `<tr>
+    <td>${esc(i.name)}<div class="mute">${esc(i.aliases || "")}</div></td><td class="n"><b>${fmtQty(i.stock)}</b> ${esc(i.unit)}</td><td class="n">${fmtQty(i.low)} ${esc(i.unit)}</td>
+    <td>${i.stock <= i.low ? `<span class="tag low">Low, reorder</span>` : `<span class="tag okk">OK</span>`}</td>
+    <td class="n"><button onclick="stockAdjust('${i.id}')">± Adjust</button> <button onclick="editIng('${i.id}')">Edit</button></td></tr>`).join("");
+  $("#logTable").innerHTML = `<tr><th>When</th><th>Item</th><th class="n">Change</th><th class="n">After</th><th>Why</th></tr>` + S.log.slice(0, 40).map(l => { const i = ingById(l.ing);
+    return `<tr><td class="mute">${new Date(l.t).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</td><td>${esc(i ? i.name : "?")}</td>
+    <td class="n" style="color:${l.delta < 0 ? "var(--bad)" : "var(--ok)"}">${l.delta > 0 ? "+" : ""}${fmtQty(l.delta)} ${esc(i ? i.unit : "")}</td><td class="n">${fmtQty(l.after)}</td><td>${esc(l.reason)}</td></tr>`; }).join("");
+}
+function editIng(id) {
+  const i = id ? ingById(id) : {name: "", unit: "kg", stock: 0, low: 0, aliases: ""};
+  openOv(`<h2>${id ? "Edit" : "New"} ingredient</h2>
+   <div class="row"><label class="grow">Name<br><input id="e_name" value="${esc(i.name)}" style="width:100%"></label>
+   <label>Unit<br><select id="e_unit">${["kg", "g", "l", "ml", "pcs"].map(u => `<option ${u === i.unit ? "selected" : ""}>${u}</option>`).join("")}</select></label></div>
+   <div class="row" style="margin-top:8px">${id ? "" : `<label>Opening stock<br><input id="e_stock" type="number" step="any" value="0" style="width:110px"></label>`}
+   <label>Alert below<br><input id="e_low" type="number" step="any" value="${i.low}" style="width:110px"></label></div>
+   <label style="display:block;margin-top:8px">Other names staff say (Hindi, short forms)<br><input id="e_alias" value="${esc(i.aliases || "")}" placeholder="pyaz kanda" style="width:100%"></label>
+   <div class="row" style="margin-top:12px"><button class="p" onclick="saveIng('${id || ""}')">Save</button><button onclick="closeOv()">Cancel</button>${id ? `<button class="bad" onclick="delIng('${id}')">Delete</button>` : ""}</div>`);
+}
+function saveIng(id) {
+  const name = $("#e_name").value.trim(); if (!name) return toast("Name needed");
+  let i = id ? ingById(id) : null;
+  if (!i) { i = {id: uid(), stock: 0}; S.ingredients.push(i); const st = parseFloat($("#e_stock").value) || 0; if (st) { i.name = name; i.unit = $("#e_unit").value; changeStock(i, st, "Opening stock"); } }
+  Object.assign(i, {name, unit: $("#e_unit").value, low: parseFloat($("#e_low").value) || 0, aliases: $("#e_alias").value.trim()});
+  save(); closeOv(); renderAll();
+}
+function delIng(id) { S.ingredients = S.ingredients.filter(i => i.id !== id); for (const m of S.menu) m.recipe = (m.recipe || []).filter(r => r.ing !== id); save(); closeOv(); renderAll(); }
+function stockAdjust(id) {
+  const i = ingById(id);
+  openOv(`<h2>Adjust ${esc(i.name)}</h2><p class="mute">Now ${fmtQty(i.stock)} ${esc(i.unit)}</p>
+   <div class="row"><select id="a_type"><option value="1">Received (+)</option><option value="-1">Used / wasted (−)</option><option value="0">Set exact count</option></select>
+   <input id="a_qty" type="number" step="any" style="width:120px" placeholder="qty"> ${esc(i.unit)}</div>
+   <div class="row" style="margin-top:12px"><button class="p" onclick="doAdjust('${id}')">Save</button><button onclick="closeOv()">Cancel</button></div>`);
+  setTimeout(() => $("#a_qty").focus(), 50);
+}
+function doAdjust(id) {
+  const i = ingById(id), t = +$("#a_type").value, q = parseFloat($("#a_qty").value); if (isNaN(q)) return;
+  if (t === 0) changeStock(i, q - i.stock, "Stock count"); else changeStock(i, t * q, t > 0 ? "Purchase" : "Used/wastage");
+  save(); closeOv(); renderAll();
+}
+$("#addIngBtn").onclick = () => editIng(null);
+
+// ---------- supplier bill scan ----------
+function scanBill() {
+  openOv(`<h2>Scan supplier bill</h2>
+   <p class="mute">Take a clear photo of the bill. Items are read automatically and matched to your stock. You check them before anything is added.</p>
+   <input type="file" id="billFile" accept="image/*" capture="environment">
+   <div id="scanStatus" class="mute" style="margin-top:10px"></div>
+   <div class="row" style="margin-top:12px"><button onclick="reviewPurchase({supplier:'',items:[]})">Enter manually instead</button><button onclick="closeOv()">Cancel</button></div>`);
+  $("#billFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!S.settings.key) { $("#scanStatus").innerHTML = `Add your Claude API key in Settings first, or use "Enter manually".`; return; }
+    $("#scanStatus").textContent = "Reading the bill… (about 10–20 seconds)";
+    try { const data = await readBillImage(f); reviewPurchase(data); }
+    catch (err) { $("#scanStatus").innerHTML = `<span style="color:var(--bad)">Could not read the bill: ${esc(err.message)}</span>`; }
+  };
+}
+function shrinkImage(file, max = 1600) {
+  return new Promise((res, rej) => {
+    const img = new Image(); img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      res(c.toDataURL("image/jpeg", 0.85).split(",")[1]); URL.revokeObjectURL(img.src);
+    }; img.onerror = () => rej(new Error("not an image")); img.src = URL.createObjectURL(file);
+  });
+}
+async function readBillImage(file) {
+  const b64 = await shrinkImage(file);
+  const names = S.ingredients.map(i => `${i.name} (${i.unit})`).join(", ");
+  const schema = {type: "object", additionalProperties: false, required: ["supplier", "items"], properties: {
+    supplier: {type: "string"}, items: {type: "array", items: {type: "object", additionalProperties: false, required: ["name", "match", "qty", "unit", "amount"],
+      properties: {name: {type: "string"}, match: {type: "string"}, qty: {type: "number"}, unit: {type: "string"}, amount: {type: "number"}}}}}};
+  const body = {
+    model: "claude-opus-5-5", max_tokens: 4000, output_config: {effort: "low", format: {type: "json_schema", schema}},
+    messages: [{role: "user", content: [
+      {type: "image", source: {type: "base64", media_type: "image/jpeg", data: b64}},
+      {type: "text", text: `This is a photo of a supplier bill for an Indian restaurant. List every purchased line item.
+For each: name as printed, qty as a number, unit (kg, g, l, ml or pcs), and line amount in rupees (0 if not shown).
+"match" must be the exact name of the closest item from this stock list, or "" if none fits: ${names}.
+Hindi/regional names count (e.g. pyaz = Onion). supplier = shop name on the bill, or "".`}]}]};
+  const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {
+    "content-type": "application/json", "x-api-key": S.settings.key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"}, body: JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+  if (j.stop_reason === "refusal") throw new Error("the request was declined");
+  const txt = (j.content || []).filter(c => c.type === "text").map(c => c.text).join("");
+  const data = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1));
+  return data;
+}
+function reviewPurchase(data) {
+  window._pur = {supplier: data.supplier || "", rows: (data.items || []).map(it => {
+    let ing = S.ingredients.find(i => i.name.toLowerCase() === String(it.match || "").toLowerCase()) || null;
+    if (!ing) { const m = bestMatch(it.name, S.ingredients); if (m.score >= 0.6) ing = m.item; }
+    const unit = UNIT_ALIASES[String(it.unit || "").toLowerCase()] || null;
+    return {name: it.name, ing: ing ? ing.id : "", qty: ing ? r2(convert(+it.qty || 0, unit, ing.unit) * 1000) / 1000 : (+it.qty || 0), amount: +it.amount || 0};
+  })};
+  if (!_pur.rows.length) _pur.rows.push({name: "", ing: "", qty: 0, amount: 0});
+  drawPurchase();
+}
+function drawPurchase() {
+  const opts = id => `<option value="">— skip —</option>` + S.ingredients.map(i => `<option value="${i.id}" ${i.id === id ? "selected" : ""}>${esc(i.name)} (${esc(i.unit)})</option>`).join("");
+  openOv(`<h2>Check and add to stock</h2>
+   <label>Supplier <input id="p_sup" value="${esc(_pur.supplier)}"></label>
+   <table style="margin-top:8px"><tr><th>On bill</th><th>Stock item</th><th>Qty</th><th class="n">₹</th></tr>
+   ${_pur.rows.map((r, k) => `<tr><td><input value="${esc(r.name)}" onchange="_pur.rows[${k}].name=this.value" style="width:120px"></td>
+     <td><select onchange="_pur.rows[${k}].ing=this.value">${opts(r.ing)}</select></td>
+     <td><input type="number" step="any" value="${r.qty}" style="width:80px" onchange="_pur.rows[${k}].qty=+this.value"></td>
+     <td class="n"><input type="number" step="any" value="${r.amount}" style="width:80px" onchange="_pur.rows[${k}].amount=+this.value"></td></tr>`).join("")}</table>
+   <div class="row" style="margin-top:12px"><button onclick="_pur.supplier=$('#p_sup').value;_pur.rows.push({name:'',ing:'',qty:0,amount:0});drawPurchase()">+ Row</button>
+   <span class="grow"></span><button class="ok" onclick="savePurchase()">Add to stock</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function savePurchase() {
+  const sup = $("#p_sup").value.trim(); let n = 0, amt = 0;
+  for (const r of _pur.rows) { const i = ingById(r.ing); if (!i || !(r.qty > 0)) continue; changeStock(i, r.qty, "Supplier bill" + (sup ? ": " + sup : "")); n++; amt += r.amount || 0; }
+  S.purchases.unshift({t: Date.now(), supplier: sup, rows: _pur.rows, amount: amt});
+  save(); closeOv(); renderAll(); toast(`${n} items added to stock` + (amt ? ` · bill ${rs(amt)}` : ""));
+}
+$("#scanBtn").onclick = scanBill;
+
+// ---------- render: menu ----------
+function renderMenu() {
+  $("#menuTable").innerHTML = `<tr><th>Item</th><th>Category</th><th class="n">Price</th><th class="n">GST</th><th>Recipe</th><th class="n">Food cost</th><th></th></tr>` + S.menu.map(m => {
+    return `<tr><td>${esc(m.name)}</td><td>${esc(m.cat)}</td><td class="n">${rs(m.price)}</td><td class="n">${m.gst}%</td>
+    <td class="mute">${(m.recipe || []).map(r => { const i = ingById(r.ing); return i ? `${fmtQty(r.qty)} ${i.unit} ${esc(i.name)}` : ""; }).filter(Boolean).join(", ") || `<span class="tag low">no recipe</span>`}</td>
+    <td class="n mute">${costOf(m)}</td><td class="n"><button onclick="editItem('${m.id}')">Edit</button></td></tr>`; }).join("");
+}
+function costOf(m) {
+  // average purchase price per unit from scanned bills
+  let total = 0, known = true;
+  for (const r of m.recipe || []) { const p = unitPrice(r.ing); if (p == null) { known = false; continue; } total += p * r.qty; }
+  return (m.recipe || []).length && known ? rs(total) + ` (${Math.round(total / m.price * 100)}%)` : "–";
+}
+function unitPrice(ingId) {
+  let q = 0, a = 0; for (const p of S.purchases) for (const r of p.rows) if (r.ing === ingId && r.qty > 0 && r.amount > 0) { q += r.qty; a += r.amount; }
+  return q ? a / q : null;
+}
+function editItem(id) {
+  const m = id ? menuById(id) : {name: "", cat: "", price: 0, gst: 5, aliases: "", recipe: []};
+  window._rec = JSON.parse(JSON.stringify(m.recipe || []));
+  const cats = [...new Set(S.menu.map(x => x.cat))];
+  openOv(`<h2>${id ? "Edit" : "New"} menu item</h2>
+   <div class="row"><label class="grow">Name<br><input id="m_name" value="${esc(m.name)}" style="width:100%"></label>
+   <label>Category<br><input id="m_cat" list="catlist" value="${esc(m.cat)}" style="width:140px"><datalist id="catlist">${cats.map(c => `<option>${esc(c)}</option>`).join("")}</datalist></label></div>
+   <div class="row" style="margin-top:8px"><label>Price ₹<br><input id="m_price" type="number" step="any" value="${m.price}" style="width:100px"></label>
+   <label>GST %<br><select id="m_gst">${[0, 5, 12, 18].map(g => `<option ${g == m.gst ? "selected" : ""}>${g}</option>`).join("")}</select></label>
+   <label class="grow">Other names staff say<br><input id="m_alias" value="${esc(m.aliases || "")}" style="width:100%"></label></div>
+   <h3>Recipe (per plate)</h3><div id="recRows"></div>
+   <button onclick="_rec.push({ing:(S.ingredients[0]||{}).id,qty:0});drawRec()">+ Ingredient</button>
+   <div class="row" style="margin-top:12px"><button class="p" onclick="saveItem('${id || ""}')">Save</button><button onclick="closeOv()">Cancel</button>${id ? `<button class="bad" onclick="delItem('${id}')">Delete</button>` : ""}</div>`);
+  drawRec();
+}
+function drawRec() {
+  $("#recRows").innerHTML = `<table>${_rec.map((r, k) => `<tr><td><select onchange="_rec[${k}].ing=this.value;drawRec()">${S.ingredients.map(i => `<option value="${i.id}" ${i.id === r.ing ? "selected" : ""}>${esc(i.name)}</option>`).join("")}</select></td>
+   <td><input type="number" step="any" value="${r.qty}" style="width:90px" onchange="_rec[${k}].qty=+this.value"> ${esc((ingById(r.ing) || {}).unit || "")}</td>
+   <td><button class="bad" onclick="_rec.splice(${k},1);drawRec()">✕</button></td></tr>`).join("")}</table>`;
+}
+function saveItem(id) {
+  const name = $("#m_name").value.trim(); if (!name) return toast("Name needed");
+  let m = id ? menuById(id) : null; if (!m) { m = {id: uid()}; S.menu.push(m); }
+  Object.assign(m, {name, cat: $("#m_cat").value.trim() || "Other", price: parseFloat($("#m_price").value) || 0, gst: +$("#m_gst").value, aliases: $("#m_alias").value.trim(), recipe: _rec.filter(r => r.ing && r.qty > 0)});
+  save(); closeOv(); renderAll();
+}
+function delItem(id) { S.menu = S.menu.filter(m => m.id !== id); save(); closeOv(); renderAll(); }
+$("#addItemBtn").onclick = () => editItem(null);
+$("#importMenuBtn").onclick = () => openOv(`<h2>Paste menu</h2><p class="mute">One item per line: <code>name, price, category, gst%</code> (copy from Excel works too). Existing items with the same name get their price updated.</p>
+  <textarea id="csvIn" rows="10" style="width:100%" placeholder="Masala Dosa, 90, South Indian, 5"></textarea>
+  <div class="row" style="margin-top:10px"><button class="p" onclick="importMenu()">Import</button><button onclick="closeOv()">Cancel</button></div>`);
+function importMenu() {
+  let n = 0;
+  for (const line of $("#csvIn").value.split(/\r?\n/)) {
+    const p = line.split(/\t|,/).map(s => s.trim()); if (!p[0] || isNaN(parseFloat(p[1]))) continue;
+    let m = S.menu.find(x => x.name.toLowerCase() === p[0].toLowerCase());
+    if (!m) { m = {id: uid(), name: p[0], recipe: [], aliases: ""}; S.menu.push(m); }
+    Object.assign(m, {price: parseFloat(p[1]), cat: p[2] || m.cat || "Other", gst: p[3] !== undefined && p[3] !== "" ? parseFloat(p[3]) : (m.gst ?? 5)}); n++;
+  }
+  save(); closeOv(); renderAll(); toast(n + " items imported");
+}
+
+// ---------- render: reports ----------
+function renderReports() {
+  const d = $("#repDate").value || dayKey(Date.now());
+  const bills = S.orders.filter(o => o.status === "paid" && dayKey(o.paidAt) === d).sort((a, b) => b.paidAt - a.paidAt);
+  const sum = bills.reduce((a, o) => a + o.total, 0), by = {cash: 0, upi: 0, card: 0};
+  for (const o of bills) by[o.pay] = (by[o.pay] || 0) + o.total;
+  const tax = bills.reduce((a, o) => a + (o.tot ? o.tot.cgst + o.tot.sgst : 0), 0);
+  const low = S.ingredients.filter(i => i.stock <= i.low);
+  $("#stats").innerHTML = [["Sales", rs(sum)], ["Bills", bills.length], ["Avg bill", rs(bills.length ? sum / bills.length : 0)], ["Cash", rs(by.cash)], ["UPI", rs(by.upi)], ["Card", rs(by.card)], ["GST collected", rs(tax)], ["Low stock items", low.length]]
+    .map(([k, v]) => `<div class="stat"><div class="mute">${k}</div><div class="big">${v}</div></div>`).join("");
+  const items = {};
+  for (const o of bills) for (const l of o.items) { items[l.name] = items[l.name] || {q: 0, a: 0}; items[l.name].q += l.qty; items[l.name].a += l.qty * l.price; }
+  $("#itemSales").innerHTML = `<tr><th>Item</th><th class="n">Qty</th><th class="n">Amount</th></tr>` + Object.entries(items).sort((a, b) => b[1].a - a[1].a).map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${v.q}</td><td class="n">${rs(v.a)}</td></tr>`).join("");
+  $("#billList").innerHTML = `<tr><th>Bill</th><th>Time</th><th>Table</th><th>Paid by</th><th class="n">Total</th><th></th></tr>` + bills.map(o => `<tr><td>#${o.billNo}</td><td>${timeStr(o.paidAt)}</td><td>${esc(tableLabel(o.table))}</td><td>${esc(o.pay.toUpperCase())}</td><td class="n">${rs(o.total)}</td><td class="n"><button onclick="reprint('${o.id}')">Reprint</button></td></tr>`).join("");
+}
+function reprint(id) { const o = S.orders.find(o => o.id === id); printHTML(billHTML(o, o.billNo)); }
+$("#repDate").onchange = renderReports;
+$("#csvBtn").onclick = () => {
+  const rows = [["bill_no", "date", "time", "table", "items", "subtotal", "discount", "cgst", "sgst", "total", "paid_by"]];
+  for (const o of S.orders.filter(o => o.status === "paid")) rows.push([o.billNo, dayKey(o.paidAt), timeStr(o.paidAt), tableLabel(o.table), o.items.map(l => l.qty + "x " + l.name).join("; "), o.tot.sub, o.tot.disc, o.tot.cgst, o.tot.sgst, o.total, o.pay]);
+  download("bills.csv", rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"), "text/csv");
+};
+function download(name, text, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); }
+
+// ---------- settings ----------
+function renderSettings() {
+  const s = S.settings;
+  $("#s_name").value = s.name; $("#s_gstin").value = s.gstin; $("#s_address").value = s.address; $("#s_upi").value = s.upi; $("#s_tables").value = s.tables;
+  $("#s_incl").value = s.incl ? "1" : "0"; $("#s_lang").value = s.lang; $("#s_auto").checked = !!s.auto; $("#s_qrbill").checked = !!s.qrbill; $("#s_key").value = s.key || "";
+}
+$("#saveSettings").onclick = () => {
+  Object.assign(S.settings, {name: $("#s_name").value.trim(), gstin: $("#s_gstin").value.trim(), address: $("#s_address").value.trim(), upi: $("#s_upi").value.trim(),
+    tables: Math.max(0, Math.min(60, +$("#s_tables").value || 0)), incl: $("#s_incl").value === "1", lang: $("#s_lang").value, auto: $("#s_auto").checked, qrbill: $("#s_qrbill").checked, key: $("#s_key").value.trim()});
+  save(); renderAll(); toast("Saved");
+};
+$("#backupBtn").onclick = () => download(`bolpos-backup-${dayKey(Date.now())}.json`, JSON.stringify(S), "application/json");
+$("#restoreFile").onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.menu) throw 0; S = d; save(); renderAll(); toast("Backup restored"); }).catch(() => toast("That file is not a BolPOS backup")); };
+$("#resetBtn").onclick = () => openOv(`<h2>Reset everything?</h2><p>This deletes all bills, stock and menu changes on this device and loads demo data.</p><div class="row"><button class="bad" onclick="S=demoData();save();curId=null;closeOv();renderAll()">Yes, reset</button><button onclick="closeOv()">Cancel</button></div>`);
+
+// ---------- nav ----------
+function go(v) {
+  document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+  renderAll();
+}
+$("#nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
+$("#micBtn").onclick = startMic;
+function renderAll() { renderBilling(); renderKitchen(); renderInventory(); renderMenu(); renderReports(); renderSettings(); }
+$("#repDate").value = dayKey(Date.now());
+renderAll();
+</script>
+</body>
+</html>
