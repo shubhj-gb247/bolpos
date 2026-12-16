@@ -23,6 +23,12 @@ A restaurant billing app for one Indian cafe or QSR. Staff can run stock by voic
 | Shifts | Start with opening cash, close with counted cash, short/extra shown and saved |
 | Stock extras | Items switch off by themselves when stock runs out (or by hand), count sheet, expiry alerts from purchase dates, wastage tracking |
 | Kitchen | Today's prep list from past sales on the same weekday, with what to buy |
+| Prep items | Gravies, batters and doughs as stock items with their own recipe. "Make" uses up the raw items |
+| FIFO | Stock is tracked in batches. Use-first hints, and expiring batches are used up first |
+| Purchase orders | Drafted for everything low, grouped by last vendor, sent with one WhatsApp tap |
+| Barcode | USB/Bluetooth scanner or the phone camera (Chrome on Android). Link a pack once, then scan to add stock |
+| Kiosk | Self-order screen. Places a takeaway with a token number and sends the KOT. Staff PIN to exit |
+| Second screens | Token display and customer display (bill + UPI QR). Open them from Settings on a second monitor of the same computer |
 | Reports | Day net sales, bills, avg bill, cash/UPI/card/khata split, refunds, GST, item-wise sales, wastage, stock variance, shifts, CSV export |
 
 You can also type any voice command in the billing search box and press Enter.

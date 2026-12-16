@@ -65,6 +65,19 @@ td.n,th.n{text-align:right}
 .kot{background:#fff;border:2px solid #f59e0b;border-radius:10px;padding:10px}
 .kot.done{opacity:.45;border-color:var(--line)}
 .items button.out{opacity:.45;text-decoration:line-through}
+#kiosk,#display{display:none}
+body.kiosk header,body.kiosk main,body.display header,body.display main{display:none}
+body.kiosk #kiosk{display:grid;grid-template-columns:1fr 360px;gap:16px;padding:16px;min-height:100vh}
+@media(max-width:800px){body.kiosk #kiosk{grid-template-columns:1fr}}
+.ktiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:10px}
+.ktiles button{min-height:110px;font-size:18px;text-align:left;display:flex;flex-direction:column;justify-content:space-between}
+.kcart{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;align-self:start;position:sticky;top:16px}
+body.display #display{display:flex;min-height:100vh;padding:24px}
+.tok{display:grid;grid-template-columns:1fr 1fr;gap:24px;width:100%}
+.tok h2{font-size:32px}.tok .ready h2{color:var(--ok)}
+.nums{display:flex;flex-wrap:wrap;gap:16px}.nums span{font-size:72px;font-weight:800;background:#fff;border:2px solid var(--line);border-radius:16px;padding:8px 28px}
+.ready .nums span{border-color:var(--ok);color:var(--ok)}
+.cust{display:grid;grid-template-columns:1fr auto;gap:32px;width:100%;font-size:22px;align-items:start}.cust .qr img{width:320px;height:320px}
 .big{font-size:28px;font-weight:800}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
@@ -122,6 +135,9 @@ td.n,th.n{text-align:right}
   <div class="card">
     <div class="row"><h2 class="grow" style="margin:0">Stock</h2>
       <button class="p" id="scanBtn">📷 Scan supplier bill</button>
+      <input id="barcodeIn" placeholder="Scan barcode" style="width:150px" title="Works with a USB/Bluetooth barcode scanner, or type the number">
+      <button id="camScanBtn" style="display:none">📷 Barcode</button>
+      <button id="poBtn">Purchase orders</button>
       <button id="countBtn">Count stock</button>
       <button id="addIngBtn">+ Ingredient</button>
     </div>
@@ -190,6 +206,11 @@ td.n,th.n{text-align:right}
     <div class="row"><button class="p" id="saveSettings">Save</button></div>
   </div>
   <div class="card">
+    <h2>Screens</h2>
+    <p class="mute">Open these in a new window and drag it onto a second monitor or TV connected to this computer. They update live.</p>
+    <div class="row"><button onclick="openDisplay('token')">Token display</button><button onclick="openDisplay('customer')">Customer display (bill + UPI QR)</button><button class="p" onclick="startKiosk()">Start self-order kiosk</button></div>
+  </div>
+  <div class="card">
     <h2>Data</h2>
     <p class="mute">All data lives in this browser. Download a backup every day.</p>
     <div class="row"><button id="backupBtn">Download backup</button><label class="row"><span>Restore:</span><input type="file" id="restoreFile" accept=".json"></label><button class="bad" id="resetBtn">Reset to demo data</button></div>
@@ -198,6 +219,8 @@ td.n,th.n{text-align:right}
 </main>
 
 <!-- overlays -->
+<div id="kiosk"></div>
+<div id="display"></div>
 <div class="ov" id="ov"><div class="box" id="ovBox"></div></div>
 <div id="toast"></div>
 <div id="printArea"></div>
@@ -2558,7 +2581,7 @@ try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 if (!S || !S.menu) S = demoData();
 function fixData(d) { for (const k of ["customers", "vendors", "shifts", "counts", "purchases", "log", "kots"]) if (!Array.isArray(d[k])) d[k] = []; if (d.settings.pin === undefined) d.settings.pin = ""; return d; }
 fixData(S);
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); localStorage.setItem("bolpos_cur", typeof curId === "string" ? curId : ""); } catch (e) { toast("Could not save: storage full or blocked"); } }
 const ingById = id => S.ingredients.find(i => i.id === id);
 const menuById = id => S.menu.find(m => m.id === id);
 
@@ -2771,7 +2794,13 @@ function startMic() {
 }
 
 // ---------- stock ----------
-function changeStock(ing, delta, reason) {
+function changeStock(ing, delta, reason, batch = {}) {
+  if (!Array.isArray(ing.batches)) ing.batches = ing.stock > 0 ? [{qty: ing.stock, t: 0}] : [];
+  if (delta > 0) ing.batches.push({qty: delta, t: Date.now(), exp: batch.exp || null, cost: batch.cost || null, src: reason});
+  else { let need = -delta; // FIFO: earliest expiry first, then oldest
+    ing.batches.sort((a, b) => (a.exp || "9999") < (b.exp || "9999") ? -1 : (a.exp || "9999") > (b.exp || "9999") ? 1 : a.t - b.t);
+    for (const b of ing.batches) { if (need <= 0) break; const take = Math.min(b.qty, need); b.qty = Math.round((b.qty - take) * 1000) / 1000; need -= take; }
+    ing.batches = ing.batches.filter(b => b.qty > 0); }
   ing.stock = Math.round((ing.stock + delta) * 1000) / 1000;
   S.log.unshift({t: Date.now(), ing: ing.id, delta: Math.round(delta * 1000) / 1000, reason, after: ing.stock});
   if (S.log.length > 3000) S.log.length = 3000;
@@ -2781,14 +2810,16 @@ function changeStock(ing, delta, reason) {
 let curId = null, curCat = "All";
 const cur = () => S.orders.find(o => o.id === curId && o.status === "open");
 const openOrderFor = table => S.orders.find(o => o.status === "open" && o.table === table);
-const tableLabel = t => t.startsWith("T") ? "Table " + t.slice(1) : "Takeaway " + t.slice(2);
+const tableLabel = t => t.startsWith("TA") ? "Token " + t.slice(2) : "Table " + t.slice(1);
 function selectOrder(table) {
   let o = openOrderFor(table);
   if (!o) { o = {id: uid(), table, items: [], status: "open", created: Date.now(), discount: 0}; S.orders.push(o); }
   curId = o.id; save(); renderBilling();
 }
 function newTakeaway() {
-  const n = S.orders.filter(o => o.table.startsWith("TA")).length + 1;
+  const today = dayKey(Date.now());
+  let n = S.orders.filter(o => o.table.startsWith("TA") && dayKey(o.created) === today).length + 1;
+  while (openOrderFor("TA" + n)) n++;
   const o = {id: uid(), table: "TA" + n, items: [], status: "open", created: Date.now(), discount: 0};
   S.orders.push(o); curId = o.id; save(); renderBilling();
 }
@@ -2980,29 +3011,48 @@ $("#showDone").addEventListener("change", renderKitchen);
 function renderInventory() {
   const list = [...S.ingredients].sort((a, b) => (a.stock / (a.low || 1)) - (b.stock / (b.low || 1)));
   $("#ingTable").innerHTML = `<tr><th>Item</th><th class="n">In stock</th><th class="n">Alert below</th><th>Status</th><th></th></tr>` + list.map(i => `<tr>
-    <td>${esc(i.name)}<div class="mute">${esc(i.aliases || "")}</div></td><td class="n"><b>${fmtQty(i.stock)}</b> ${esc(i.unit)}</td><td class="n">${fmtQty(i.low)} ${esc(i.unit)}</td>
+    <td>${esc(i.name)} ${i.prep ? `<span class="tag">made in-house</span>` : ""}<div class="mute">${esc(i.aliases || "")}</div>${fifoHint(i) ? `<div class="mute" style="color:#b45309">${esc(fifoHint(i))}</div>` : ""}</td><td class="n"><b>${fmtQty(i.stock)}</b> ${esc(i.unit)}</td><td class="n">${fmtQty(i.low)} ${esc(i.unit)}</td>
     <td>${i.stock <= i.low ? `<span class="tag low">Low, reorder</span>` : `<span class="tag okk">OK</span>`}</td>
-    <td class="n"><button onclick="stockAdjust('${i.id}')">± Adjust</button> <button onclick="editIng('${i.id}')">Edit</button></td></tr>`).join("");
+    <td class="n">${i.prep ? `<button class="p" onclick="makePrep('${i.id}')">Make</button> ` : ""}<button onclick="stockAdjust('${i.id}')">± Adjust</button> <button onclick="editIng('${i.id}')">Edit</button></td></tr>`).join("");
   $("#logTable").innerHTML = `<tr><th>When</th><th>Item</th><th class="n">Change</th><th class="n">After</th><th>Why</th></tr>` + S.log.slice(0, 40).map(l => { const i = ingById(l.ing);
     return `<tr><td class="mute">${new Date(l.t).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}</td><td>${esc(i ? i.name : "?")}</td>
     <td class="n" style="color:${l.delta < 0 ? "var(--bad)" : "var(--ok)"}">${l.delta > 0 ? "+" : ""}${fmtQty(l.delta)} ${esc(i ? i.unit : "")}</td><td class="n">${fmtQty(l.after)}</td><td>${esc(l.reason)}</td></tr>`; }).join("");
 }
 function editIng(id) {
   const i = id ? ingById(id) : {name: "", unit: "kg", stock: 0, low: 0, aliases: ""};
+  window._rec = JSON.parse(JSON.stringify(i.recipe || []));
+  setTimeout(() => $("#recRows") && drawRec(), 0);
   openOv(`<h2>${id ? "Edit" : "New"} ingredient</h2>
    <div class="row"><label class="grow">Name<br><input id="e_name" value="${esc(i.name)}" style="width:100%"></label>
    <label>Unit<br><select id="e_unit">${["kg", "g", "l", "ml", "pcs"].map(u => `<option ${u === i.unit ? "selected" : ""}>${u}</option>`).join("")}</select></label></div>
    <div class="row" style="margin-top:8px">${id ? "" : `<label>Opening stock<br><input id="e_stock" type="number" step="any" value="0" style="width:110px"></label>`}
    <label>Alert below<br><input id="e_low" type="number" step="any" value="${i.low}" style="width:110px"></label></div>
    <label style="display:block;margin-top:8px">Other names staff say (Hindi, short forms)<br><input id="e_alias" value="${esc(i.aliases || "")}" placeholder="pyaz kanda" style="width:100%"></label>
+   <label style="display:block;margin-top:8px">Barcode(s) on the pack<br><input id="e_bar" value="${esc((i.barcodes || []).join(" "))}" placeholder="scan or type, space between several" style="width:100%"></label>
+   <label class="row" style="margin-top:10px"><input type="checkbox" id="e_prep" ${i.prep ? "checked" : ""} onchange="$('#prepBox').style.display=this.checked?'block':'none'"> Made in-house (gravy, batter, dough…)</label>
+   <div id="prepBox" style="display:${i.prep ? "block" : "none"}"><p class="mute">Raw items used to make 1 ${esc(i.unit)}:</p><div id="recRows"></div>
+     <button onclick="_rec.push({ing:(S.ingredients.find(x=>!x.prep)||{}).id,qty:0});drawRec()">+ Raw item</button></div>
    <div class="row" style="margin-top:12px"><button class="p" onclick="saveIng('${id || ""}')">Save</button><button onclick="closeOv()">Cancel</button>${id ? `<button class="bad" onclick="delIng('${id}')">Delete</button>` : ""}</div>`);
 }
 function saveIng(id) {
   const name = $("#e_name").value.trim(); if (!name) return toast("Name needed");
   let i = id ? ingById(id) : null;
   if (!i) { i = {id: uid(), stock: 0}; S.ingredients.push(i); const st = parseFloat($("#e_stock").value) || 0; if (st) { i.name = name; i.unit = $("#e_unit").value; changeStock(i, st, "Opening stock"); } }
-  Object.assign(i, {name, unit: $("#e_unit").value, low: parseFloat($("#e_low").value) || 0, aliases: $("#e_alias").value.trim()});
+  Object.assign(i, {name, unit: $("#e_unit").value, low: parseFloat($("#e_low").value) || 0, aliases: $("#e_alias").value.trim(),
+    barcodes: $("#e_bar").value.split(/[\s,]+/).filter(Boolean), prep: $("#e_prep").checked, recipe: $("#e_prep").checked ? _rec.filter(r => r.ing && r.ing !== i.id && r.qty > 0) : []});
   save(); closeOv(); renderAll();
+}
+function makePrep(id) {
+  const i = ingById(id);
+  openOv(`<h2>Make ${esc(i.name)}</h2><p class="mute">Uses per ${esc(i.unit)}: ${(i.recipe || []).map(r => { const x = ingById(r.ing); return x ? fmtQty(r.qty) + " " + x.unit + " " + esc(x.name) : ""; }).join(", ") || "no recipe set (Edit to add one)"}</p>
+    <label>How much did you make?<br><input id="mk_qty" type="number" step="any" style="width:120px"> ${esc(i.unit)}</label>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="doMake('${id}')">Save</button><button onclick="closeOv()">Cancel</button></div>`);
+  setTimeout(() => $("#mk_qty") && $("#mk_qty").focus(), 50);
+}
+function doMake(id) {
+  const i = ingById(id), q = parseFloat($("#mk_qty").value); if (!(q > 0)) return;
+  for (const r of i.recipe || []) { const x = ingById(r.ing); if (x) changeStock(x, -r.qty * q, "Used to make " + i.name); }
+  changeStock(i, q, "Made in-house"); save(); closeOv(); renderAll(); toast(`Made ${fmtQty(q)} ${i.unit} ${i.name}`);
 }
 function delIng(id) { S.ingredients = S.ingredients.filter(i => i.id !== id); for (const m of S.menu) m.recipe = (m.recipe || []).filter(r => r.ing !== id); save(); closeOv(); renderAll(); }
 function stockAdjust(id) {
@@ -3011,7 +3061,7 @@ function stockAdjust(id) {
    <div class="row"><select id="a_type"><option value="1">Received (+)</option><option value="-1">Used (−)</option><option value="-2">Wastage (−)</option><option value="0">Set exact count</option></select>
    <input id="a_qty" type="number" step="any" style="width:120px" placeholder="qty"> ${esc(i.unit)}</div>
    <div class="row" style="margin-top:12px"><button class="p" onclick="doAdjust('${id}')">Save</button><button onclick="closeOv()">Cancel</button></div>`);
-  setTimeout(() => $("#a_qty").focus(), 50);
+  setTimeout(() => $("#a_qty") && $("#a_qty").focus(), 50);
 }
 function doAdjust(id) {
   const i = ingById(id), t = +$("#a_type").value, q = parseFloat($("#a_qty").value); if (isNaN(q)) return;
@@ -3093,7 +3143,7 @@ function drawPurchase() {
 }
 function savePurchase() {
   const sup = $("#p_sup").value.trim(); let n = 0, amt = 0;
-  for (const r of _pur.rows) { const i = ingById(r.ing); if (!i || !(r.qty > 0)) continue; changeStock(i, r.qty, "Supplier bill" + (sup ? ": " + sup : "")); n++; amt += r.amount || 0; }
+  for (const r of _pur.rows) { const i = ingById(r.ing); if (!i || !(r.qty > 0)) continue; changeStock(i, r.qty, "Supplier bill" + (sup ? ": " + sup : ""), {exp: r.exp, cost: r.amount && r.qty ? r.amount / r.qty : null}); n++; amt += r.amount || 0; }
   S.purchases.unshift({t: Date.now(), supplier: sup, rows: _pur.rows, amount: amt});
   if (sup) { let v = S.vendors.find(v => v.name.toLowerCase() === sup.toLowerCase()); if (!v) { v = {id: uid(), name: sup, phone: "", dues: 0, payments: []}; S.vendors.push(v); } v.dues = r2(v.dues + amt); v.last = Date.now(); }
   save(); closeOv(); renderAll(); toast(`${n} items added to stock` + (amt ? ` · bill ${rs(amt)}` : ""));
@@ -3295,11 +3345,19 @@ function saveCount() {
 // ---------- expiry ----------
 function renderExpiry() {
   const today = new Date(dayKey(Date.now())).getTime(), soon = [];
-  for (const p of S.purchases) for (const r of p.rows) if (r.exp && !r.expDone && r.ing) { const days = Math.round((new Date(r.exp).getTime() - today) / 864e5); if (days <= 3) soon.push({r, days, i: ingById(r.ing)}); }
+  for (const i of S.ingredients) for (const b of i.batches || []) if (b.exp && b.qty > 0 && !b.expDone) { const days = Math.round((new Date(b.exp).getTime() - today) / 864e5); if (days <= 3) soon.push({b, days, i}); }
   soon.sort((a, b) => a.days - b.days);
-  $("#expiryBox").innerHTML = soon.length ? `<div class="card" style="border-color:#f59e0b;background:#fffbeb"><b>Expiring soon</b><table>${soon.map((x, k) => `<tr><td>${esc(x.i ? x.i.name : x.r.name)} (${fmtQty(x.r.qty)} ${esc(x.i ? x.i.unit : "")})</td>
-    <td style="color:${x.days < 0 ? "var(--bad)" : "inherit"}">${x.days < 0 ? "expired " + -x.days + " day(s) ago" : x.days === 0 ? "expires today" : "in " + x.days + " day(s)"}</td><td class="n"><button data-exp="${k}">Used / handled</button></td></tr>`).join("")}</table></div>` : "";
-  $("#expiryBox").querySelectorAll("[data-exp]").forEach(b => b.onclick = () => { soon[+b.dataset.exp].r.expDone = true; save(); renderAll(); });
+  $("#expiryBox").innerHTML = soon.length ? `<div class="card" style="border-color:#f59e0b;background:#fffbeb"><b>Expiring soon (use these first)</b><table>${soon.map((x, k) => `<tr><td>${esc(x.i.name)} (${fmtQty(x.b.qty)} ${esc(x.i.unit)})</td>
+    <td style="color:${x.days < 0 ? "var(--bad)" : "inherit"}">${x.days < 0 ? "expired " + -x.days + " day(s) ago" : x.days === 0 ? "expires today" : "in " + x.days + " day(s)"}</td>
+    <td class="n"><button data-waste="${k}">Throw away (wastage)</button> <button data-exp="${k}">Hide</button></td></tr>`).join("")}</table></div>` : "";
+  $("#expiryBox").querySelectorAll("[data-exp]").forEach(b => b.onclick = () => { soon[+b.dataset.exp].b.expDone = true; save(); renderAll(); });
+  $("#expiryBox").querySelectorAll("[data-waste]").forEach(b => b.onclick = () => { const x = soon[+b.dataset.waste]; const q = x.b.qty;
+    x.i.batches = x.i.batches.filter(y => y !== x.b); x.i.batches.unshift({...x.b, qty: q}); changeStock(x.i, -q, "Wastage (expired)"); save(); renderAll(); toast(`${fmtQty(q)} ${x.i.unit} ${x.i.name} logged as wastage`); });
+}
+function fifoHint(i) {
+  const bs = (i.batches || []).filter(b => b.qty > 0 && b.t > 0); if (bs.length < 2) return "";
+  bs.sort((a, b) => (a.exp || "9999") < (b.exp || "9999") ? -1 : (a.exp || "9999") > (b.exp || "9999") ? 1 : a.t - b.t);
+  const b = bs[0]; return `Use first: ${fmtQty(b.qty)} ${i.unit} from ${new Date(b.t).toLocaleDateString("en-IN", {day: "2-digit", month: "short"})}${b.exp ? ", expires " + new Date(b.exp).toLocaleDateString("en-IN", {day: "2-digit", month: "short"}) : ""}`;
 }
 // ---------- prep list ----------
 function renderPrep() {
@@ -3340,6 +3398,99 @@ $("#backupBtn").onclick = () => download(`bolpos-backup-${dayKey(Date.now())}.js
 $("#restoreFile").onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const d = JSON.parse(t); if (!d.menu) throw 0; S = fixData(d); save(); renderAll(); toast("Backup restored"); }).catch(() => toast("That file is not a BolPOS backup")); };
 $("#resetBtn").onclick = () => openOv(`<h2>Reset everything?</h2><p>This deletes all bills, stock and menu changes on this device and loads demo data.</p><div class="row"><button class="bad" onclick="S=demoData();save();curId=null;closeOv();renderAll()">Yes, reset</button><button onclick="closeOv()">Cancel</button></div>`);
 
+// ---------- barcode ----------
+function onBarcode(code) {
+  code = String(code).trim(); if (!code) return;
+  const i = S.ingredients.find(i => (i.barcodes || []).includes(code));
+  if (i) { go("inventory"); stockAdjust(i.id); return; }
+  openOv(`<h2>New barcode ${esc(code)}</h2><p>Which stock item is this pack?</p><select id="bc_ing">${S.ingredients.map(i => `<option value="${i.id}">${esc(i.name)} (${esc(i.unit)})</option>`).join("")}</select>
+    <div class="row" style="margin-top:12px"><button class="p" onclick="const i=ingById($('#bc_ing').value);(i.barcodes=i.barcodes||[]).push('${esc(code)}');save();stockAdjust(i.id)">Link and add stock</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+$("#barcodeIn").addEventListener("keydown", e => { if (e.key === "Enter") { onBarcode(e.target.value); e.target.value = ""; } });
+if ("BarcodeDetector" in window) $("#camScanBtn").style.display = "";
+$("#camScanBtn").onclick = async () => {
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "environment"}}); } catch (e) { return toast("Camera not available"); }
+  openOv(`<h2>Point at the barcode</h2><video id="bcVid" playsinline style="width:100%;border-radius:8px"></video><div class="row" style="margin-top:10px"><button onclick="closeOv()">Cancel</button></div>`);
+  const v = $("#bcVid"); v.srcObject = stream; await v.play();
+  const det = new BarcodeDetector(); let done = false;
+  const stop = () => { done = true; stream.getTracks().forEach(t => t.stop()); };
+  const tick = async () => { if (done) return; if (!$("#ov").classList.contains("on")) return stop();
+    try { const r = await det.detect(v); if (r.length) { stop(); closeOv(); return onBarcode(r[0].rawValue); } } catch (e) {}
+    setTimeout(tick, 250); };
+  tick();
+};
+// ---------- purchase orders ----------
+function lastVendorFor(ingId) { for (const p of S.purchases) if (p.supplier && p.rows.some(r => r.ing === ingId && r.qty > 0)) return p.supplier; return ""; }
+function draftPOs() {
+  const groups = {};
+  for (const i of S.ingredients) {
+    if (i.prep || i.stock > i.low) continue;
+    const target = Math.max(i.low * 3, i.low + 1), qty = Math.ceil((target - i.stock) * 10) / 10;
+    const v = lastVendorFor(i.id) || "No vendor yet";
+    (groups[v] = groups[v] || []).push({i, qty});
+  }
+  return groups;
+}
+$("#poBtn").onclick = () => {
+  const g = draftPOs(), names = Object.keys(g);
+  openOv(`<h2>Purchase orders</h2><p class="mute">Drafted automatically for everything at or below its alert level, sized to about 3× the alert level, grouped by the vendor you last bought it from.</p>
+   ${names.length ? names.map(n => { const v = S.vendors.find(v => v.name === n), text = `Order from ${S.settings.name}:\n` + g[n].map(x => `- ${x.i.name}: ${fmtQty(x.qty)} ${x.i.unit}`).join("\n") + "\nPlease confirm delivery time. Thank you!";
+     return `<div class="card"><div class="row"><b class="grow">${esc(n)}</b>${v && v.phone ? `<a href="${waLink(v.phone, text)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : `<span class="mute">${n === "No vendor yet" ? "" : "Add the vendor's phone in Khata to send"}</span>`}</div>
+       <ul style="margin:6px 0">${g[n].map(x => `<li>${esc(x.i.name)}: <b>${fmtQty(x.qty)} ${esc(x.i.unit)}</b> <span class="mute">(have ${fmtQty(x.i.stock)})</span></li>`).join("")}</ul></div>`; }).join("") : `<p>Nothing is low right now. 👍</p>`}
+   <div class="row"><button onclick="closeOv()">Close</button></div>`);
+};
+// ---------- kiosk ----------
+let kCart = [], kCat = "All";
+function startKiosk() { document.body.classList.add("kiosk"); kCart = []; renderKiosk(); try { document.documentElement.requestFullscreen(); } catch (e) {} }
+function exitKiosk() {
+  const go2 = () => { document.body.classList.remove("kiosk"); closeOv(); try { document.exitFullscreen(); } catch (e) {} renderAll(); };
+  if (!S.settings.pin) return go2();
+  window._kExit = go2;
+  openOv(`<h2>Staff PIN</h2><input id="k_pin" type="password" inputmode="numeric"><div class="row" style="margin-top:10px"><button class="p" onclick="$('#k_pin').value===S.settings.pin?_kExit():toast('Wrong PIN')">Exit kiosk</button><button onclick="closeOv()">Cancel</button></div>`);
+}
+function renderKiosk() {
+  const cats = ["All", ...new Set(S.menu.map(m => m.cat || "Other"))];
+  const list = S.menu.filter(m => (kCat === "All" || m.cat === kCat) && canMake(m));
+  const tot = kCart.reduce((a, l) => a + l.qty * l.m.price * (S.settings.incl ? 1 : 1 + l.m.gst / 100), 0);
+  $("#kiosk").innerHTML = `<div class="kmain"><div class="row"><h1 class="grow" style="margin:0">${esc(S.settings.name)}</h1><button class="mute" onclick="exitKiosk()" style="border:none;background:none">Staff</button></div>
+    <div class="cats">${cats.map(c => `<button class="${c === kCat ? "on" : ""}" onclick="kCat='${esc(c)}';renderKiosk()">${esc(c)}</button>`).join("")}</div>
+    <div class="ktiles">${list.map(m => `<button onclick="kAdd('${m.id}')"><b>${esc(m.name)}</b><span>${rs(m.price)}</span></button>`).join("")}</div></div>
+    <div class="kcart"><h2>Your order</h2>${kCart.length ? `<table>${kCart.map((l, k) => `<tr><td>${esc(l.m.name)}</td><td><span class="qty"><button onclick="kQty(${k},-1)">−</button>${l.qty}<button onclick="kQty(${k},1)">+</button></span></td><td class="n">${rs(l.qty * l.m.price)}</td></tr>`).join("")}</table>
+      <p class="tot">${rs(Math.round(tot))} <span class="mute" style="font-size:13px">incl. GST</span></p><button class="p" style="width:100%;padding:16px;font-size:18px" onclick="kPlace()">Place order</button>` : `<p class="mute">Tap a dish to add it.</p>`}</div>`;
+}
+function kAdd(id) { const m = menuById(id), l = kCart.find(l => l.m.id === id); if (l) l.qty++; else kCart.push({m, qty: 1}); renderKiosk(); }
+function kQty(k, d) { kCart[k].qty += d; if (kCart[k].qty <= 0) kCart.splice(k, 1); renderKiosk(); }
+function kPlace() {
+  if (!kCart.length) return;
+  const keep = curId; newTakeaway(); const o = cur(); o.kiosk = true;
+  for (const l of kCart) addItem(o, l.m, l.qty);
+  sendKOT(); const T = totals(o), link = upiLink(T.grand, "Token " + o.table.slice(2)); curId = keep; kCart = []; save();
+  $("#kiosk").innerHTML = `<div style="text-align:center;margin:auto;padding:30px"><p style="font-size:22px">Your token</p><div style="font-size:120px;font-weight:800;color:var(--brand)">${esc(o.table.slice(2))}</div>
+    <p style="font-size:20px">Total ${rs(T.grand)}. Pay at the counter${link ? " or scan:" : "."}</p>${link ? `<img src="${qrImg(link, 6)}" style="width:220px;image-rendering:pixelated">` : ""}<p class="mute">Watch the screen for your number.</p>
+    <button onclick="renderKiosk()" style="margin-top:12px">New order</button></div>`;
+  clearTimeout(kPlace.h); kPlace.h = setTimeout(() => document.body.classList.contains("kiosk") && renderKiosk(), 20000);
+}
+// ---------- second-screen displays (#token, #customer) ----------
+function openDisplay(kind) { window.open(location.href.split("#")[0] + "#" + kind, "bolpos_" + kind, "width=1000,height=700"); }
+function renderDisplay(kind) {
+  if (kind === "token") {
+    const today = dayKey(Date.now()), ta = S.orders.filter(o => o.table.startsWith("TA") && dayKey(o.created) === today && o.status !== "cancelled" && o.items.length);
+    const kotsFor = o => S.kots.filter(k => k.oid === o.id);
+    const ready = ta.filter(o => { const k = kotsFor(o); return k.length && k.every(x => x.done); }).filter(o => o.status === "open" || Date.now() - (o.paidAt || 0) < 10 * 60e3);
+    const prep = ta.filter(o => o.status === "open" && kotsFor(o).some(x => !x.done));
+    $("#display").innerHTML = `<div class="tok"><div><h2>Preparing</h2><div class="nums">${prep.map(o => `<span>${esc(o.table.slice(2))}</span>`).join("") || "–"}</div></div>
+      <div class="ready"><h2>Ready, please collect</h2><div class="nums">${ready.map(o => `<span>${esc(o.table.slice(2))}</span>`).join("") || "–"}</div></div></div>`;
+  } else {
+    let cid = null; try { cid = localStorage.getItem("bolpos_cur"); } catch (e) {}
+    const o = S.orders.find(o => o.id === cid && o.status === "open");
+    if (!o || !o.items.length) { $("#display").innerHTML = `<div style="margin:auto;text-align:center"><h1 style="font-size:48px;color:var(--brand)">${esc(S.settings.name)}</h1><p style="font-size:22px">Welcome!</p></div>`; return; }
+    const T = totals(o), link = upiLink(T.grand, "Bill " + tableLabel(o.table));
+    $("#display").innerHTML = `<div class="cust"><div><h2>${esc(tableLabel(o.table))}</h2><table>${o.items.map(l => `<tr><td>${l.qty} × ${esc(l.name)}</td><td class="n">${rs(l.qty * l.price)}</td></tr>`).join("")}
+      <tr><td>GST</td><td class="n">${rs(T.cgst + T.sgst)}</td></tr>${T.disc ? `<tr><td>Discount</td><td class="n">−${rs(T.disc)}</td></tr>` : ""}</table><div class="big" style="margin-top:12px">Total ${rs(T.grand)}</div></div>
+      ${link ? `<div class="qr"><img src="${qrImg(link, 7)}"><p>Scan with any UPI app</p></div>` : ""}</div>`;
+  }
+}
 // ---------- nav ----------
 function go(v) {
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
@@ -3350,7 +3501,13 @@ $("#nav").addEventListener("click", e => { const b = e.target.closest("button");
 $("#micBtn").onclick = startMic;
 function renderAll() { renderBilling(); renderKitchen(); renderPrep(); renderInventory(); renderExpiry(); renderMenu(); renderKhata(); renderReports(); renderSettings(); }
 $("#repDate").value = dayKey(Date.now());
-renderAll();
+const DISPLAY = ["#token", "#customer"].includes(location.hash) ? location.hash.slice(1) : null;
+if (DISPLAY) {
+  document.body.classList.add("display");
+  const refresh = () => { try { S = fixData(JSON.parse(localStorage.getItem(KEY))); } catch (e) {} renderDisplay(DISPLAY); };
+  window.addEventListener("storage", refresh); setInterval(refresh, 5000); refresh();
+} else renderAll();
+window.addEventListener("hashchange", () => { if (["#token", "#customer"].includes(location.hash) !== !!DISPLAY || (DISPLAY && location.hash !== "#" + DISPLAY)) location.reload(); });
 </script>
 </body>
 </html>
