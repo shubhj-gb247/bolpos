@@ -96,7 +96,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
 </head>
 <body>
 <header>
-  <span class="logo">BolPOS</span>
+  <span class="logo" title="Version 2026-12-17.1503">BolPOS</span>
   <nav id="nav">
     <button data-v="billing" class="on">Billing</button>
     <button data-v="kitchen">Kitchen</button>
@@ -214,7 +214,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
   </div>
   <div class="card">
     <h2>Data</h2>
-    <p class="mute">All data lives in this browser. Download a backup every day.</p>
+    <p class="mute">All data lives in this browser. Download a backup every day. App version: <b>2026-12-17.1503</b></p>
     <div class="row"><button id="backupBtn">Download backup</button><label class="row"><span>Restore:</span><input type="file" id="restoreFile" accept=".json"></label><button class="bad" id="resetBtn">Reset to demo data</button></div>
   </div>
 </section>
@@ -2921,16 +2921,30 @@ function confirmOrder(c) {
 
 // ---------- speech recognition ----------
 let rec = null, listening = false;
+// Keeps listening through short pauses (people pause between dishes) and stops 2.5 s after the last word, or on a second tap.
+function joinResults(results) {
+  const parts = [];
+  for (const r of results) {
+    const t = r[0].transcript.trim(); if (!t) continue;
+    const prev = parts[parts.length - 1];
+    // Android Chrome repeats the whole sentence so far in each new result: keep the longest, don't append
+    if (prev && t.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length - 1] = t;
+    else if (prev && prev.toLowerCase().startsWith(t.toLowerCase())) continue;
+    else parts.push(t);
+  }
+  return parts.join(" ");
+}
 function startMic() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { toast("Voice needs Chrome on Android or desktop. You can type commands in the search box instead.", 4500); $("#itemSearch").focus(); return; }
   if (listening) { rec && rec.stop(); return; }
-  rec = new SR(); rec.lang = S.settings.lang || "en-IN"; rec.interimResults = true; rec.maxAlternatives = 1;
-  let finalText = "";
-  rec.onstart = () => { listening = true; $("#micBtn").classList.add("live"); toast("Listening…", 8000); };
-  rec.onresult = e => { let txt = ""; for (const r of e.results) txt += r[0].transcript; finalText = txt; toast("🎤 " + txt, 8000); };
-  rec.onerror = e => { toast(e.error === "not-allowed" ? "Microphone permission blocked. Allow it in the browser." : "Voice error: " + e.error, 4000); };
-  rec.onend = () => { listening = false; $("#micBtn").classList.remove("live"); if (finalText.trim()) runCommand(finalText); else toast("Didn't hear anything", 1500); };
+  rec = new SR(); rec.lang = S.settings.lang || "en-IN"; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  let finalText = "", quiet = null;
+  const arm = ms => { clearTimeout(quiet); quiet = setTimeout(() => rec.stop(), ms); };
+  rec.onstart = () => { listening = true; $("#micBtn").classList.add("live"); toast("Listening… say the whole order, tap 🎤 again when done", 8000); arm(7000); };
+  rec.onresult = e => { finalText = joinResults(e.results); toast("🎤 " + finalText, 8000); arm(2500); };
+  rec.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") toast(e.error === "not-allowed" ? "Microphone permission blocked. Allow it in the browser." : "Voice error: " + e.error, 4000); };
+  rec.onend = () => { clearTimeout(quiet); listening = false; $("#micBtn").classList.remove("live"); if (finalText.trim()) runCommand(finalText); else toast("Didn't hear anything", 1500); };
   rec.start();
 }
 
