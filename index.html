@@ -2706,7 +2706,30 @@ function wordsToNums(text) {
   return out.join(" ");
 }
 function splitItems(text) {
-  return text.split(/\s*(?:,|\band\b|\baur\b|&|\bplus\b|\bthen\b)\s*/).map(s => s.trim()).filter(Boolean);
+  return text.split(/\s*(?:,|\band\b|\baur\b|&|\bplus\b|\bthen\b)\s*/).map(s => s.trim()).filter(Boolean).flatMap(numberSplit);
+}
+// "2 masala chai 1 cold coffee 3 fries" -> three items; "chai 2 coffee 1" -> two items
+function numberSplit(seg) {
+  const toks = seg.split(" ").filter(Boolean), isNum = t => /^\d+(\.\d+)?$/.test(t);
+  if (toks.filter(isNum).length < 2) return [seg];
+  const out = []; let cur = [];
+  if (isNum(toks[0])) { for (const t of toks) { if (isNum(t) && cur.length) { out.push(cur.join(" ")); cur = []; } cur.push(t); } }
+  else for (let k = 0; k < toks.length; k++) { cur.push(toks[k]); if (isNum(toks[k])) { if (UNIT_ALIASES[toks[k + 1]]) cur.push(toks[++k]); out.push(cur.join(" ")); cur = []; } }
+  if (cur.length) { if (out.length && !cur.some(isNum)) out[out.length - 1] += " " + cur.join(" "); else out.push(cur.join(" ")); }
+  return out;
+}
+// "masala chai cold coffee pav bhaji" (no numbers, no "and") -> split into names found in the list
+function segmentNames(name, list) {
+  const toks = name.split(" ").filter(Boolean);
+  if (toks.length < 2 || toks.length > 12 || bestMatch(name, list).score >= 0.85) return [name];
+  const n = toks.length, best = [{pieces: 0, sum: 0, cut: []}];
+  for (let j = 1; j <= n; j++) for (let i = 0; i < j; i++) {
+    if (!best[i]) continue; const sc = bestMatch(toks.slice(i, j).join(" "), list).score; if (sc < 0.75) continue;
+    // score per word covered, so one exact name per span beats one long fuzzy match
+    const cand = {pieces: best[i].pieces + 1, sum: best[i].sum + sc * (j - i), cut: [...best[i].cut, toks.slice(i, j).join(" ")]};
+    if (!best[j] || cand.sum > best[j].sum + 0.01 || (Math.abs(cand.sum - best[j].sum) <= 0.01 && cand.pieces < best[j].pieces)) best[j] = cand;
+  }
+  return best[n] && best[n].pieces >= 2 ? best[n].cut : [name];
 }
 // parses "5 kg onions", "onion 5 kg", "2 paneer tikka", "paneer tikka" -> {qty, unit, name}
 function parseQtyItem(seg) {
@@ -2719,7 +2742,7 @@ function parseQtyItem(seg) {
   return {qty: null, unit: null, name: seg};
 }
 function parseCommand(raw) {
-  let t = " " + norm(translit(wordsToNums(norm(raw)))) + " ";
+  let t = " " + norm(translit(wordsToNums(norm(String(raw).replace(/[,;،।|]/g, " and "))))) + " ";
   // Hindi filler words that carry no meaning for the POS
   t = t.replace(/\b(par|pe|pr|ka|ki|ke|ko|se|men|mein|me|hai|hain|hua|hui|hue|ho|gaya|gayi|gai|gae|karo|kar|kardo|dena|dijiye|jara|zara|vala|vali|vale|bhai|ji|abhi|na)\b/g, " ").replace(/\s+/g, " ");
   t = t.replace(/(\d)\s*(kg|g|ml|l)\b/g, "$1 $2");
@@ -2759,13 +2782,13 @@ function parseCommand(raw) {
   if (!orderHint && (hasUnit || (strongIn && ingScore >= 0.5 * segs.length) || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
     return {...res, type: "stock", sign: 1, reason: "Purchase", lines: stockLines(body)};
   }
-  const lines = segs.map(s => { const p = parseQtyItem(s); const m = bestMatch(p.name, S.menu); const item = m.score >= 0.55 ? m.item : null;
+  const lines = segs.flatMap(s => { const p = parseQtyItem(s); return segmentNames(p.name, S.menu).map((nm, k) => ({...p, name: nm, qty: k ? 1 : p.qty})); }).map(p => { const m = bestMatch(p.name, S.menu); const item = m.score >= 0.55 ? m.item : null;
     return {qty: p.qty || 1, heard: p.name, item: item && canMake(item, p.qty || 1) ? item : null, out: item && !canMake(item, p.qty || 1) ? item : null}; });
   return {...res, type: "order", table: tbl ? "T" + tbl[1] : (isTake ? "NEW_TAKEAWAY" : null), lines};
 }
 function stockLines(body) {
-  return splitItems(body).map(s => {
-    const p = parseQtyItem(s); const m = bestMatch(p.name, S.ingredients);
+  return splitItems(body).flatMap(s => { const p = parseQtyItem(s); return segmentNames(p.name, S.ingredients).map((nm, k) => ({...p, name: nm, qty: k ? null : p.qty, unit: k ? null : p.unit})); }).map(p => {
+    const m = bestMatch(p.name, S.ingredients);
     const ing = m.score >= 0.55 ? m.item : null;
     let qty = p.qty == null ? 1 : p.qty;
     if (ing) qty = convert(qty, p.unit, ing.unit);
