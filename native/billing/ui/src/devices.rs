@@ -67,6 +67,22 @@ pub fn Lost() -> impl IntoView {
     }
 }
 
+/// Prints what was paid on the manager's phone. Only the billing computer's own billing screen does this.
+pub fn print_for_phones(app: App) {
+    if role().is_some() {
+        return;
+    }
+    spawn_local(async move {
+        loop {
+            pause(1500).await;
+            let slips = call::<Vec<Slip>>("waiting_slips", Nothing {}).await.unwrap_or_default();
+            if !slips.is_empty() && app.state.with_untracked(|s| s.settings.auto_print && !s.settings.printer.is_empty()) {
+                printing::print(app, slips);
+            }
+        }
+    });
+}
+
 /// The kitchen screen on a computer of its own.
 #[component]
 pub fn KitchenAlone() -> impl IntoView {
@@ -181,13 +197,17 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
                     {field("Name, such as My phone", "d_name", name)}
                     <label for="d_pin">"The owner's PIN"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
                 }.into_any(),
+                Role::Manager => view! {
+                    {field("The manager's name", "d_name", name)}
+                    <label for="d_pin">"The owner's PIN, if there is one"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
+                }.into_any(),
                 _ => field("Name, such as Kitchen", "d_name", name).into_any(),
             }}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Add"</button></div>
             <details>
                 <summary>"Owner's phone from anywhere"</summary>
-                <p>"Outside the restaurant's Wi-Fi the owner's phone needs the BolPOS relay, a small program on your own online server. It passes on sealed messages that it cannot read. Staff phones work only on this Wi-Fi."</p>
+                <p>"Outside the restaurant's Wi-Fi the owner's phone needs the BolPOS relay, a small program on your own online server. It passes on sealed messages that it cannot read. Other phones work only on this Wi-Fi."</p>
                 {move || book.with(|b| b.relay.clone()).map(|(address, state)| {
                     let bad = state.is_err();
                     let text = state.map_or_else(|e| e, |up| if up { format!("Connected to {address}. Open the owner's app once on this Wi-Fi, and it works from anywhere.") } else { "Connecting…".into() });

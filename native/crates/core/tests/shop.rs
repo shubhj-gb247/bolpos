@@ -675,6 +675,7 @@ fn other_computers_may_do_only_their_part() {
     shop.remove_staff(ravi).unwrap();
     assert!(shop.device("GH78").unwrap().is_none());
     assert!(may(Role::Owner, "owner_home") && !may(Role::Owner, "save_owner_pin") && !may(Role::Till, "owner_settle") && !may(Role::Staff, "owner_home") && !may(Role::Till, "my_check"));
+    assert!(may(Role::Manager, "manager_home") && !may(Role::Manager, "owner_home") && !may(Role::Manager, "owner_settle") && !may(Role::Manager, "pay") && !may(Role::Till, "manager_paid"));
     assert!(may(Role::Kitchen, "kot_ready") && !may(Role::Kitchen, "pay") && !may(Role::Kitchen, "khata"));
     assert!(may(Role::Till, "pay") && !may(Role::Till, "import_web"));
     assert!(may(Role::Partner, "partner_order") && !may(Role::Partner, "pay") && !may(Role::Kiosk, "refund") && !may(Role::Tokens, "partner_orders"));
@@ -770,4 +771,16 @@ fn duty_and_attendance() {
     let home = shop.owner_home(0).unwrap();
     assert!(home.has_place && home.team[0].now_in && home.team[0].today == Some((0, 1440)));
     assert_eq!((home.report.spent[0].who.as_str(), shop.my_day(ravi).unwrap().spent.len()), ("Ravi", 1));
+}
+
+#[test]
+fn manager_confirms_partner_orders() {
+    let mut shop = Shop::in_memory().unwrap();
+    let items = [(shop.state().unwrap().menu[0].id, 1)];
+    let id: i64 = shop.partner_order(&items, true, None).unwrap().open.unwrap().parse().unwrap();
+    let o = shop.manager_home().unwrap().orders.into_iter().find(|o| o.id == id).unwrap();
+    // Once, and only the right amount.
+    assert!(shop.manager_paid(id, o.total + 100).is_err() && shop.manager_paid(9999, o.total).is_err());
+    assert!(!shop.manager_paid(id, o.total).unwrap().slips.is_empty());
+    assert!(shop.manager_paid(id, o.total).unwrap().slips.is_empty() && shop.manager_home().unwrap().orders.is_empty());
 }

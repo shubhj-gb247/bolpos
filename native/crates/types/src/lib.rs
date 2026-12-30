@@ -312,14 +312,16 @@ pub enum Role {
     Owner,
     /// A staff member's phone.
     Staff,
+    /// The manager's phone: the team, Partner's orders and stock, no sales.
+    Manager,
 }
 
 impl Role {
-    pub const ALL: [Role; 7] = [Role::Till, Role::Kitchen, Role::Partner, Role::Kiosk, Role::Tokens, Role::Owner, Role::Staff];
+    pub const ALL: [Role; 8] = [Role::Till, Role::Kitchen, Role::Partner, Role::Kiosk, Role::Tokens, Role::Owner, Role::Manager, Role::Staff];
 
     /// These run the phone app. The others run this same program.
     pub fn is_phone(self) -> bool {
-        matches!(self, Role::Owner | Role::Staff)
+        matches!(self, Role::Owner | Role::Manager | Role::Staff)
     }
 
     pub fn label(self) -> &'static str {
@@ -331,6 +333,7 @@ impl Role {
             Role::Tokens => "Token display",
             Role::Owner => "Owner's phone",
             Role::Staff => "Staff phone",
+            Role::Manager => "Manager's phone",
         }
     }
 }
@@ -436,6 +439,18 @@ pub struct MyDay {
     pub spent: Vec<Expense>,
     /// Goods they told about in the last days, the newest first.
     pub goods: Vec<Told>,
+}
+
+/// Everything on the manager's phone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ManagerHome {
+    pub shop: String,
+    pub time: String,
+    pub team: Vec<Person>,
+    /// Orders from Partner and the kiosk that are not paid yet.
+    pub orders: Vec<PartnerOrder>,
+    /// Without what it cost.
+    pub stock: Vec<Ingredient>,
 }
 
 /// Minutes after midnight as "9:00 am".

@@ -346,7 +346,7 @@ fn main() {
             Some(Role::Kiosk) => Some("kiosk"),
             Some(Role::Tokens) => Some("tokens"),
             Some(Role::Kitchen) => Some("kitchen"),
-            Some(Role::Till) | None | Some(Role::Owner | Role::Staff) => None,
+            Some(Role::Till) | None | Some(Role::Owner | Role::Manager | Role::Staff) => None,
         });
         match screen {
             Some("partner") => screens::second(|| view! { <partner::PartnerScreen touch=false /> }),
@@ -362,6 +362,7 @@ fn main() {
 #[component]
 fn Billing() -> impl IntoView {
     let app = App::new();
+    devices::print_for_phones(app);
 
     let cat = RwSignal::new(String::new()); // empty = all
     let cats = Memo::new(move |_| {

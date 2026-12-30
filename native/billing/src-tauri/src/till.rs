@@ -31,7 +31,7 @@ impl Till {
         }
         let shop = Shop::open(&dir.join("bolpos.db")).map_err(|e| e.to_string())?;
         let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
-        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None) });
+        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None), slips: Default::default() });
         host.serve();
         Ok(Till::Here(host))
     }
@@ -64,6 +64,8 @@ pub struct Host {
     serving: Mutex<Option<Reply<Arc<Door>>>>,
     /// The connection to the relay, for the owner's phone outside.
     remote: Mutex<Option<Remote>>,
+    /// Slips from a payment on the manager's phone. The billing screen draws and prints them.
+    slips: Mutex<Vec<Value>>,
 }
 
 impl Host {
@@ -81,6 +83,7 @@ impl Host {
         match cmd {
             // Different after every change, and after this computer was started again.
             "version" => Ok(json!(format!("{}-{}", self.started, lock(&self.shop).changes()))),
+            "waiting_slips" => Ok(json!(std::mem::take(&mut *lock(&self.slips)))),
             "printers" => Ok(json!(bolpos_printer::names())),
             // The printer stands at the billing computer. Slips go out together, so two never mix.
             "print" => {
@@ -194,6 +197,17 @@ impl Service for Visitors {
                 let mut out = self.0.run(cmd, args)?;
                 if let Some(o) = out.as_object_mut() {
                     o.remove("state");
+                }
+                Ok(out)
+            }
+            _ if known.role == Role::Manager && cmd != "version" => {
+                let mut out = self.0.run(cmd, args)?;
+                if cmd == "manager_paid" {
+                    // The phone sees neither the bills nor the slips.
+                    out.as_object_mut().map(|o| o.remove("state"));
+                    if let Some(Value::Array(s)) = out.get_mut("slips").map(Value::take) {
+                        lock(&self.0.slips).extend(s);
+                    }
                 }
                 Ok(out)
             }

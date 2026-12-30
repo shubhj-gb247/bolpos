@@ -238,6 +238,27 @@ impl Shop {
         Ok(Outcome { note: if no_bill { "भेज दिया। मालिक के हाँ कहने पर स्टॉक में जुड़ेगा" } else { "स्टॉक में जुड़ गया" }.into(), ..done })
     }
 
+    /// The team today, Partner's orders and the stock. No sales and no costs.
+    pub fn manager_home(&self) -> Result<ManagerHome> {
+        Ok(ManagerHome {
+            shop: self.state()?.settings.name,
+            time: hour(now()),
+            team: self.team(0)?,
+            orders: self.partner_orders()?.into_iter().filter(|o| !o.paid).collect(),
+            stock: self.stock()?.into_iter().map(|i| Ingredient { cost: 0, ..i }).collect(),
+        })
+    }
+
+    /// The manager has seen the money for an order from Partner. The kitchen gets it now.
+    pub fn manager_paid(&mut self, id: i64, expected: Paise) -> Result<Outcome> {
+        let Some(o) = self.partner_orders()?.into_iter().find(|o| o.id == id) else { return say("This order was cancelled") };
+        if o.paid {
+            return Ok(Outcome { note: format!("Order {} is already paid", o.key), ..Default::default() });
+        }
+        let mode = if o.how == PayMode::Upi.label() { PayMode::Upi } else { PayMode::Cash };
+        self.pay(&o.key, &[(mode, expected)], expected, None)
+    }
+
     /// The menu on the owner's phone, also what is switched off.
     pub fn owner_menu(&self) -> Result<Vec<MenuItem>> {
         Ok(self.state()?.menu)

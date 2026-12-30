@@ -1,5 +1,6 @@
 //! The phone screens of the owner (English) and the staff (Hindi). They only show and ask: every rule is on the billing computer.
 mod goods;
+mod manager;
 mod menu;
 mod owner;
 mod staff;
@@ -173,6 +174,7 @@ fn Phone() -> impl IntoView {
     move || {
         ready.get().then(|| match role.get() {
             Some(Role::Owner) => view! { <owner::Owner role /> }.into_any(),
+            Some(Role::Manager) => view! { <manager::Manager role /> }.into_any(),
             Some(_) => view! { <staff::Staff role /> }.into_any(),
             None => view! { <Connect role /> }.into_any(),
         })

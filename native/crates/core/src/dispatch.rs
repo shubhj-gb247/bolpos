@@ -106,6 +106,8 @@ impl Shop {
             owner_settle(id: i64, keep: bool) => s.owner_settle(id, keep);
             save_duty(id: i64, week: Week) => s.save_duty(id, week);
             save_place(spot: Spot) => s.save_place(spot);
+            manager_home() => s.manager_home();
+            manager_paid(id: i64, expected: Paise) => s.manager_paid(id, expected);
             owner_menu() => s.owner_menu();
             owner_off(id: i64, off: bool) => s.owner_off(id, off);
             my_day(staff: i64) => s.my_day(staff);

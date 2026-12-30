@@ -63,7 +63,7 @@ pub fn Owner(role: RwSignal<Option<Role>>) -> impl IntoView {
     view! {
         {move || page.get().eq(&0).then(|| report(app))}
         {move || page.get().eq(&1).then(|| team(app))}
-        {move || page.get().eq(&2).then(|| stock(app))}
+        {move || page.get().eq(&2).then(|| stock(Signal::derive(move || app.home.with(|h| h.as_ref().map(|h| h.stock.clone()).unwrap_or_default()))))}
         {move || page.get().eq(&3).then(|| menu::menu(app))}
         {move || page.get().eq(&4).then(|| alerts(app, role))}
         <Show when=move || app.note.with(|n| !n.0.is_empty())><p class="note" class:bad=move || app.note.with(|n| n.1) role="status">{move || app.note.get().0}</p></Show>
@@ -152,7 +152,7 @@ fn bills(app: App) -> impl IntoView {
     }
 }
 
-fn list(title: &'static str, rows: Vec<(String, String)>) -> Option<impl IntoView> {
+pub fn list(title: &'static str, rows: Vec<(String, String)>) -> Option<impl IntoView> {
     (!rows.is_empty()).then(|| view! { <section class="card rows"><h2>{title}</h2>{rows.into_iter().map(|(a, b)| view! { <div><span>{a}</span><b>{b}</b></div> }).collect_view()}</section> })
 }
 
@@ -172,11 +172,11 @@ fn bars(hours: &[Paise]) -> Option<impl IntoView + use<>> {
     Some(view! { <div class="bars" role="img" aria-label=label>{bar.collect_view()}</div> })
 }
 
-fn late(p: &Person) -> bool {
+pub fn late(p: &Person) -> bool {
     p.late > 10 && !p.now_in && p.visits.is_empty() && p.today.is_some_and(|d| d.0 + p.late < d.1)
 }
 
-fn doing(p: &Person) -> String {
+pub fn doing(p: &Person) -> String {
     match (p.visits.last(), p.today) {
         (Some(v), _) if p.now_in => format!("In since {}", v.came),
         (Some(Visit { went: Some(w), .. }), _) => format!("Left at {w}"),
@@ -194,7 +194,7 @@ fn span(m: i64) -> String {
     if m < 60 { format!("{m} min") } else { format!("{} h {} min", m / 60, m % 60) }
 }
 
-fn far(m: Option<i64>) -> String {
+pub fn far(m: Option<i64>) -> String {
     match m {
         None => "place not known".into(),
         Some(m) if m < 150 => "at the restaurant".into(),
@@ -289,8 +289,8 @@ fn team(app: App) -> impl IntoView {
     }
 }
 
-fn stock(app: App) -> impl IntoView {
-    let all = Memo::new(move |_| app.home.with(|h| h.as_ref().map(|h| h.stock.clone()).unwrap_or_default()));
+pub fn stock(now: Signal<Vec<Ingredient>>) -> impl IntoView {
+    let all = Memo::new(move |_| now.get());
     let is_low = |i: &Ingredient| i.low > 0 && i.stock <= i.low;
     let left = |i: &Ingredient| format!("{} {}", plain(i.stock, 3), i.unit);
     let low = move || all.get().into_iter().filter(is_low).collect::<Vec<_>>();
