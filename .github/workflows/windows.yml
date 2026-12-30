@@ -12,6 +12,26 @@ concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # what is already built, so only changed code is built again
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: windows-tests-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: windows-tests-
+      - name: A pretend printer that writes to a file
+        run: |
+          powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; $f = "$env:RUNNER_TEMP\printed.bin"; Start-Service Spooler; Add-PrinterDriver -Name "Generic / Text Only"; Add-PrinterPort -Name $f; Add-Printer -Name Slips -DriverName "Generic / Text Only" -PortName $f; Add-Content $env:GITHUB_ENV "BOLPOS_TEST_PRINTER=Slips`nBOLPOS_TEST_PRINTED=$f"'
+      - run: cargo test --locked
   build:
     runs-on: windows-latest
     timeout-minutes: 45
@@ -21,6 +41,13 @@ jobs:
         working-directory: native
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # what is already built, so only changed code is built again
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: windows-build-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: windows-build-
       - name: Tools
         run: |
           rustup target add wasm32-unknown-unknown
@@ -28,13 +55,11 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/trunk.zip" https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-pc-windows-msvc.zip
           (cd "$RUNNER_TEMP" && "$SYSTEMROOT/System32/tar.exe" -xf trunk.zip -C bin)
           cygpath -w "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: A pretend printer that writes to a file
-        run: |
-          powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; $f = "$env:RUNNER_TEMP\printed.bin"; Start-Service Spooler; Add-PrinterDriver -Name "Generic / Text Only"; Add-PrinterPort -Name $f; Add-Printer -Name Slips -DriverName "Generic / Text Only" -PortName $f; Add-Content $env:GITHUB_ENV "BOLPOS_TEST_PRINTER=Slips`nBOLPOS_TEST_PRINTED=$f"'
-      - run: cargo test --locked
       - name: Build the installer
         working-directory: native/billing/src-tauri
-        run: npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
+        run: |
+          rm -rf ../../target/release/bundle # an older installer from the cache
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
       - name: Name the installer after its version
         run: |
           cd target/release/bundle/nsis
