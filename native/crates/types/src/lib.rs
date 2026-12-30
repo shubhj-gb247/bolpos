@@ -41,7 +41,7 @@ pub struct Dish {
     pub recipe: Vec<(i64, i64)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ingredient {
     pub id: i64,
     pub name: String,
@@ -51,6 +51,89 @@ pub struct Ingredient {
     pub stock: i64,
     /// Warn at this level. 0 is never.
     pub low: i64,
+    /// For one kg, litre or piece. 0 when unknown.
+    pub cost: Paise,
+    /// Who sells it. 0 is nobody.
+    pub vendor: i64,
+    /// What one batch gives, for a prep item such as gravy. 0 for one that is bought.
+    pub makes: i64,
+    /// (ingredient, amount) for one batch
+    pub parts: Vec<(i64, i64)>,
+    /// Stock with an expiry date, the earliest first.
+    pub batches: Vec<Batch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Batch {
+    pub id: i64,
+    pub left: i64,
+    /// Such as "3 Jan"
+    pub expires: String,
+    /// Days until then. Below 0 is expired.
+    pub days: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BuyLine {
+    pub ing: i64,
+    pub name: String,
+    pub unit: String,
+    pub qty: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vendor {
+    pub id: i64,
+    pub name: String,
+    pub phone: String,
+    pub owed: Paise,
+    /// (time, note, amount), the newest first
+    pub entries: Vec<(String, String, Paise)>,
+    pub sells: Vec<BuyLine>,
+    /// What is running low, and how much to order.
+    pub low: Vec<BuyLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Purchase {
+    pub id: i64,
+    pub vendor: i64,
+    pub name: String,
+    pub time: String,
+    pub lines: Vec<BuyLine>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Buying {
+    pub vendors: Vec<Vendor>,
+    /// Orders that have not come in yet.
+    pub open: Vec<Purchase>,
+    /// Low, but nobody is set to sell it.
+    pub no_vendor: Vec<String>,
+}
+
+/// One line of a delivery.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Came {
+    pub ing: i64,
+    pub qty: i64,
+    /// For the whole line. 0 when unknown.
+    pub price: Paise,
+    /// YYYY-MM-DD, or empty
+    pub expires: String,
+}
+
+/// A link that opens a WhatsApp chat with the text typed in. A 10 digit number is taken as Indian.
+pub fn whatsapp(phone: &str, text: &str) -> Option<String> {
+    let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches('0');
+    let to = match digits.len() {
+        10 => format!("91{digits}"),
+        11..=15 => digits.to_owned(),
+        _ => return None,
+    };
+    let text: String = text.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    Some(format!("https://wa.me/{to}?text={text}"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -178,6 +261,8 @@ pub struct Customer {
 pub enum StockMove {
     Received,
     Wasted,
+    /// A prep item made in the kitchen.
+    Made,
     Counted,
 }
 
@@ -186,6 +271,7 @@ impl StockMove {
         match self {
             StockMove::Received => "Received",
             StockMove::Wasted => "Wasted",
+            StockMove::Made => "Made",
             StockMove::Counted => "Counted",
         }
     }
@@ -256,6 +342,8 @@ pub struct Expense {
     pub what: String,
     pub amount: Paise,
     pub mode: String,
+    /// A payment to a vendor, which stays.
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -273,6 +361,8 @@ pub struct Report {
     pub khata_back: Paise,
     pub dishes: Vec<(String, i64)>,
     pub wasted: Vec<(String, String)>,
+    /// Counted less than, or more than, the app expected.
+    pub differences: Vec<(String, String)>,
     pub spent: Vec<Expense>,
 }
 

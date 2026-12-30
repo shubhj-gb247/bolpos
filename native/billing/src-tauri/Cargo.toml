@@ -22,4 +22,5 @@ bolpos-core.workspace = true
 bolpos-printer.workspace = true
 bolpos-types.workspace = true
 bolpos-voice.workspace = true
+open = "5"
 tauri = { version = "2", features = [] }

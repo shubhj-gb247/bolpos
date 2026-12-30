@@ -44,7 +44,7 @@ impl Shop {
                     "ml" => ("L", 1.0),
                     _ => ("pc", 1000.0),
                 };
-                let mut mine = Ingredient { id: 0, name: s(&i["name"]), unit: unit.into(), stock: n(&i["stock"], times), low: n(&i["low"], times).max(0) };
+                let mut mine = Ingredient { id: 0, name: s(&i["name"]), unit: unit.into(), stock: n(&i["stock"], times), low: n(&i["low"], times).max(0), ..Default::default() };
                 if mine.name.is_empty() {
                     continue;
                 }

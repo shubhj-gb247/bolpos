@@ -1,5 +1,6 @@
 //! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
 mod bills;
+mod buy;
 mod command;
 mod import;
 mod khata;
@@ -60,7 +61,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 5 {
+        if version > 6 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -89,6 +90,10 @@ impl Shop {
         if version < 5 {
             tx.execute_batch(include_str!("v5.sql"))?;
             tx.execute_batch("PRAGMA user_version = 5")?;
+        }
+        if version < 6 {
+            tx.execute_batch(include_str!("v6.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 6")?;
         }
         tx.commit()?;
         Ok(Shop { db })

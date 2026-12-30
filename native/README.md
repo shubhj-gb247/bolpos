@@ -22,7 +22,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.5.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.6.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -35,6 +35,10 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - Khata: put a bill on a customer's name, take money back later, see the history.
 - Shift: opening cash, what the drawer should hold, and the counted cash at the end.
 - Stock: received, wasted and counted amounts, and a warning level for each ingredient. A new install starts with a sample menu and stock.
+- Expiry dates: stock can be given a "use before" date. The batch that expires first is used first, and what is close to its date is shown on top.
+- Counting the whole stock at once. The day report shows what was short or extra, in rupees when the price is known.
+- Prep items such as gravy: making a batch takes its ingredients out of stock and puts the item in.
+- Buy: vendors, orders with what is running low filled in, deliveries into stock, and what is owed. An order opens in WhatsApp with the text typed in, and the person sends it. Payments to vendors count as expenses of the day.
 - Settings can bring in a backup from the web app: menu, recipes, stock, shop details and khata balances, but not old bills.
 - Paying takes the recipe quantities out of stock and names what is running low. A dish shows "Out of stock" when open bills and stock leave too little for one more plate. Settings can turn that off. Ingredients that were never counted don't stop a dish.
 - Kitchen: tickets with waiting time and a Ready button, plates to expect today (average of the same weekday in the last 4 weeks) and what to buy for them. It is a page in this app; a second screen in the kitchen needs sync, which is not built yet.

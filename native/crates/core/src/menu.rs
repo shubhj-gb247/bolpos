@@ -55,7 +55,7 @@ impl Shop {
 
     pub fn add_ingredient(&mut self, name: &str, unit: &str) -> Result<Ingredient> {
         // Low 0 means "do not warn", because nobody has counted this one yet.
-        let mut i = Ingredient { id: 0, name: name.trim().into(), unit: unit.into(), stock: 0, low: 0 };
+        let mut i = Ingredient { id: 0, name: name.trim().into(), unit: unit.into(), ..Default::default() };
         i.id = crate::stock::put(&self.db, &i)?;
         Ok(i)
     }

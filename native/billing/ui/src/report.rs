@@ -79,10 +79,12 @@ pub fn ReportPage(app: App) -> impl IntoView {
                             {r.spent.is_empty().then(|| pairs(vec![]))}
                             {r.spent.into_iter().map(|e| view! {
                                 <p class="sum"><span>{format!("{}, {}", e.what, e.mode)}</span><span>{rupees(e.amount)}
-                                    {today.then(|| view! { <button class="link gap" aria-label=format!("Remove {}", e.what) on:click=move |_| app.act("remove_expense", Id { id: e.id }, |_| ())>"Remove"</button> })}</span></p>
+                                    {(today && !e.fixed).then(|| view! { <button class="link gap" aria-label=format!("Remove {}", e.what) on:click=move |_| app.act("remove_expense", Id { id: e.id }, |_| ())>"Remove"</button> })}</span></p>
                             }).collect_view()}
                             <h3 class="next">"Wasted"</h3>
                             {pairs(r.wasted)}
+                            <h3 class="next">"Count differences"</h3>
+                            {pairs(r.differences)}
                         </section>
                     </div>
                 }

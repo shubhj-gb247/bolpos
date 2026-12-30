@@ -1,5 +1,6 @@
 //! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
 mod bills;
+mod buy;
 mod khata;
 mod kitchen;
 mod menu;
@@ -90,7 +91,14 @@ enum Sheet {
     Receive(Customer),
     Entries(Customer),
     MoveStock(Ingredient),
-    Ingredient(Ingredient),
+    /// The ingredient, all of them, and the vendors.
+    Ingredient(Ingredient, Vec<Ingredient>, Vec<Vendor>),
+    Count(Vec<Ingredient>),
+    Vendor(Vendor),
+    Dues(Vendor),
+    /// Everything this vendor could sell, with what is low filled in.
+    Order(Vendor),
+    Delivery(Purchase),
     OpenShift,
     CloseShift(OpenShift),
     Import,
@@ -110,6 +118,7 @@ enum Page {
     Khata,
     Kitchen,
     Stock,
+    Buy,
     Menu,
     Shift,
     Report,
@@ -351,6 +360,7 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Khata><khata::KhataPage app /></Show>
         <Show when=move || app.page.get() == Page::Kitchen><kitchen::KitchenPage app /></Show>
         <Show when=move || app.page.get() == Page::Report><report::ReportPage app /></Show>
+        <Show when=move || app.page.get() == Page::Buy><buy::BuyPage app /></Show>
         <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         <SheetView app />
@@ -359,7 +369,7 @@ fn Billing() -> impl IntoView {
 
 /// The row of pages at the top of every page.
 fn nav(app: App) -> impl IntoView {
-    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report")];
+    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report")];
     view! {
         <nav>
             {pages.map(|(p, name)| view! {
@@ -462,9 +472,14 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Receive(c) => khata::receive_sheet(app, c).into_any(),
                     Sheet::Entries(c) => khata::entries_sheet(app, c).into_any(),
                     Sheet::MoveStock(i) => stock::move_sheet(app, i).into_any(),
-                    Sheet::Ingredient(i) => stock::ingredient_sheet(app, i).into_any(),
+                    Sheet::Ingredient(i, all, vendors) => stock::ingredient_sheet(app, i, all, vendors).into_any(),
                     Sheet::OpenShift => shift::open_sheet(app).into_any(),
                     Sheet::CloseShift(s) => shift::close_sheet(app, s).into_any(),
+                    Sheet::Count(all) => stock::count_sheet(app, all).into_any(),
+                    Sheet::Vendor(v) => buy::vendor_sheet(app, v).into_any(),
+                    Sheet::Dues(v) => buy::dues_sheet(app, v).into_any(),
+                    Sheet::Order(v) => buy::order_sheet(app, v).into_any(),
+                    Sheet::Delivery(p) => buy::delivery_sheet(app, p).into_any(),
                     Sheet::Expense => report::expense_sheet(app).into_any(),
                     Sheet::Printer(s, names) => printing::printer_sheet(app, s, names).into_any(),
                     Sheet::Import => import_sheet(app).into_any(),

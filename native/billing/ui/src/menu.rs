@@ -25,6 +25,51 @@ fn small(unit: &str) -> (&'static str, usize) {
     }
 }
 
+/// One row for each ingredient of a recipe: a key for the screen, the ingredient, the amount as typed.
+pub type Parts = RwSignal<Vec<(usize, RwSignal<i64>, RwSignal<String>)>>;
+type Ings = RwSignal<Vec<Ingredient>>;
+
+fn unit(ings: Ings, ing: i64) -> (&'static str, usize) {
+    ings.with(|all| all.iter().find(|i| i.id == ing).map_or(("", 0), |i| small(&i.unit)))
+}
+
+pub fn parts(recipe: &[(i64, i64)], ings: Ings) -> Parts {
+    RwSignal::new(recipe.iter().enumerate().map(|(k, (ing, qty))| (k, RwSignal::new(*ing), RwSignal::new(plain(*qty, unit(ings, *ing).1)))).collect())
+}
+
+pub fn add_part(rows: Parts, ing: i64) {
+    rows.update(|r| r.push((r.last().map_or(0, |l| l.0 + 1), RwSignal::new(ing), RwSignal::new(String::new()))));
+}
+
+pub fn read_parts(rows: Parts, ings: Ings, what: &str) -> Result<Vec<(i64, i64)>, String> {
+    let read = |(_, ing, qty): (usize, RwSignal<i64>, RwSignal<String>)| {
+        let (u, places) = unit(ings, ing.get());
+        let n = fixed(&qty.get(), places).ok_or_else(|| format!("Type how much of each ingredient {what} uses, as a {} in {u}", if places == 0 { "whole number" } else { "number" }))?;
+        Ok((ing.get(), n))
+    };
+    rows.get().into_iter().map(read).collect()
+}
+
+pub fn part_rows(rows: Parts, ings: Ings) -> impl IntoView {
+    view! {
+        <For each=move || rows.get() key=|r| r.0 let:r>
+            {
+                let (k, ing, qty) = r;
+                view! {
+                    <div class="ing">
+                        <select aria-label="Ingredient" on:change:target=move |e| ing.set(e.target().value().parse().unwrap_or(0))>
+                            {move || ings.get().into_iter().map(|i| view! { <option value=i.id.to_string() selected=i.id == ing.get_untracked()>{i.name}</option> }).collect_view()}
+                        </select>
+                        <input aria-label="Amount" inputmode="decimal" autocomplete="off" bind:value=qty />
+                        <span>{move || unit(ings, ing.get()).0}</span>
+                        <button type="button" aria-label="Remove this ingredient" on:click=move |_| rows.update(|r| r.retain(|x| x.0 != k))>"×"</button>
+                    </div>
+                }
+            }
+        </For>
+    }
+}
+
 #[component]
 pub fn MenuPage(app: App) -> impl IntoView {
     let book = RwSignal::new(MenuBook::default());
@@ -79,7 +124,6 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
     let mut cats: Vec<String> = Vec::new();
     book.dishes.iter().for_each(|d| if !cats.contains(&d.cat) { cats.push(d.cat.clone()) });
     let ings = RwSignal::new(book.ingredients);
-    let unit = move |ing: i64| ings.with(|all| all.iter().find(|i| i.id == ing).map_or(("", 0), |i| small(&i.unit)));
 
     let (name, cat, aliases) = (RwSignal::new(d.name.clone()), RwSignal::new(d.cat), RwSignal::new(d.aliases));
     let price = RwSignal::new(if id == 0 { String::new() } else { plain(d.price, 2) });
@@ -88,9 +132,8 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
     if !rates.contains(&d.gst) {
         rates.push(d.gst);
     }
-    // One row for each ingredient: a key for the screen, the ingredient, the amount as typed.
-    let rows = RwSignal::new(d.recipe.iter().enumerate().map(|(k, (ing, qty))| (k, RwSignal::new(*ing), RwSignal::new(plain(*qty, unit(*ing).1)))).collect::<Vec<_>>());
-    let add = move |ing: i64| rows.update(|r| r.push((r.last().map_or(0, |l| l.0 + 1), RwSignal::new(ing), RwSignal::new(String::new()))));
+    let rows = parts(&d.recipe, ings);
+    let add = move |ing: i64| add_part(rows, ing);
     let (making, new_name, new_unit) = (RwSignal::new(false), RwSignal::new(String::new()), RwSignal::new("kg".to_owned()));
     let make = move |_| {
         spawn_local(async move {
@@ -113,14 +156,10 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
         e.prevent_default();
         let bad = |text: String| app.note.set((text, true));
         let Some(price) = fixed(&price.get(), 2) else { return bad("Type the price as a number, such as 90".into()) };
-        let mut recipe = Vec::new();
-        for (_, ing, qty) in rows.get() {
-            let (u, places) = unit(ing.get());
-            let Some(n) = fixed(&qty.get(), places) else {
-                return bad(format!("Type how much of each ingredient one plate uses, as a {} in {u}", if places == 0 { "whole number" } else { "number" }));
-            };
-            recipe.push((ing.get(), n));
-        }
+        let recipe = match read_parts(rows, ings, "one plate") {
+            Ok(r) => r,
+            Err(e) => return bad(e),
+        };
         let dish = Dish { id, name: name.get(), cat: cat.get(), price, gst: gst.get().parse().unwrap_or(5), aliases: aliases.get(), off, recipe };
         app.act("save_dish", SaveDish { dish }, |_| ());
     };
@@ -138,21 +177,7 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
             </div>
             <label for="m_alias">"Other names staff say, with commas"<input id="m_alias" autocomplete="off" placeholder="dosa, डोसा" bind:value=aliases /></label>
             <h3>"Recipe for one plate"</h3>
-            <For each=move || rows.get() key=|r| r.0 let:r>
-                {
-                    let (k, ing, qty) = r;
-                    view! {
-                        <div class="ing">
-                            <select aria-label="Ingredient" on:change:target=move |e| ing.set(e.target().value().parse().unwrap_or(0))>
-                                {move || ings.get().into_iter().map(|i| view! { <option value=i.id.to_string() selected=i.id == ing.get_untracked()>{i.name}</option> }).collect_view()}
-                            </select>
-                            <input aria-label="Amount" inputmode="decimal" autocomplete="off" bind:value=qty />
-                            <span>{move || unit(ing.get()).0}</span>
-                            <button type="button" aria-label="Remove this ingredient" on:click=move |_| rows.update(|r| r.retain(|x| x.0 != k))>"×"</button>
-                        </div>
-                    }
-                }
-            </For>
+            {part_rows(rows, ings)}
             <Show when=move || !making.get() fallback=move || view! {
                 <div class="ing">
                     <input aria-label="New ingredient" placeholder="New ingredient" bind:value=new_name />

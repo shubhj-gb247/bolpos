@@ -113,8 +113,8 @@ fn stock(db: Db) -> Reply<Vec<Ingredient>> {
     with(db, |s| s.stock())
 }
 #[tauri::command(async)]
-fn move_stock(db: Db, id: i64, kind: StockMove, qty: i64) -> Reply<Outcome> {
-    with(db, |s| s.move_stock(id, kind, qty))
+fn move_stock(db: Db, id: i64, kind: StockMove, qty: i64, price: Paise, expires: String) -> Reply<Outcome> {
+    with(db, |s| s.move_dated(id, kind, qty, price, &expires))
 }
 #[tauri::command(async)]
 fn save_ingredient(db: Db, ingredient: Ingredient) -> Reply<Outcome> {
@@ -152,6 +152,50 @@ fn add_expense(db: Db, what: String, amount: Paise, mode: PayMode) -> Reply<Outc
 #[tauri::command(async)]
 fn remove_expense(db: Db, id: i64) -> Reply<Outcome> {
     with(db, |s| s.remove_expense(id))
+}
+
+#[tauri::command(async)]
+fn buying(db: Db) -> Reply<Buying> {
+    with(db, |s| s.buying())
+}
+#[tauri::command(async)]
+fn count_stock(db: Db, counted: Vec<(i64, i64)>) -> Reply<Outcome> {
+    with(db, |s| s.count_stock(&counted))
+}
+#[tauri::command(async)]
+fn waste_batch(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.waste_batch(id))
+}
+#[tauri::command(async)]
+fn save_vendor(db: Db, id: i64, name: String, phone: String) -> Reply<Outcome> {
+    with(db, |s| s.save_vendor(id, &name, &phone))
+}
+#[tauri::command(async)]
+fn remove_vendor(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.remove_vendor(id))
+}
+#[tauri::command(async)]
+fn order_stock(db: Db, vendor: i64, lines: Vec<(i64, i64)>) -> Reply<Outcome> {
+    with(db, |s| s.order_stock(vendor, &lines))
+}
+#[tauri::command(async)]
+fn cancel_order(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.cancel_order(id))
+}
+#[tauri::command(async)]
+fn receive_order(db: Db, id: i64, came: Vec<Came>, paid: Paise, mode: PayMode) -> Reply<Outcome> {
+    with(db, |s| s.receive_order(id, &came, paid, mode))
+}
+#[tauri::command(async)]
+fn pay_vendor(db: Db, id: i64, amount: Paise, mode: PayMode) -> Reply<Outcome> {
+    with(db, |s| s.pay_vendor(id, amount, mode))
+}
+/// Opens WhatsApp with the order typed in. The person presses send there.
+#[tauri::command(async)]
+fn send_order(db: Db, id: i64) -> Reply<()> {
+    let (phone, text) = with(db, |s| s.order_text(id))?;
+    let link = whatsapp(&phone, &text).ok_or("Add this vendor's phone number first")?;
+    open::that_detached(link).map_err(|e| format!("WhatsApp could not be opened: {e}"))
 }
 
 #[tauri::command(async)]
@@ -202,7 +246,7 @@ pub fn start() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, printers, print, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, buying, count_stock, waste_batch, save_vendor, remove_vendor, order_stock, cancel_order, receive_order, pay_vendor, send_order, printers, print, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

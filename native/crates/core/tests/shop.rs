@@ -272,7 +272,7 @@ fn stock_is_counted() {
     assert_eq!(shop.move_stock(onion.id, StockMove::Counted, 9250).unwrap().note, "Onion: now 9.25 kg");
     assert!(shop.move_stock(onion.id, StockMove::Received, 0).is_err());
     assert!(shop.remove_ingredient(onion.id).unwrap_err().to_string().contains("uses this"));
-    shop.save_ingredient(Ingredient { id: 0, name: "Ghee".into(), unit: "kg".into(), stock: 2000, low: 500 }).unwrap();
+    shop.save_ingredient(Ingredient { id: 0, name: "Ghee".into(), unit: "kg".into(), stock: 2000, low: 500, ..Default::default() }).unwrap();
     let ghee = find(&shop, "Ghee").unwrap();
     assert_eq!((ghee.stock, ghee.low), (2000, 500));
     shop.remove_ingredient(ghee.id).unwrap();
@@ -362,4 +362,101 @@ fn kitchen_and_day_report() {
     let k = shop.kitchen().unwrap();
     assert_eq!(k.expect, [("Masala Chai".into(), 2), ("Paneer Tikka".into(), 1)]);
     assert_eq!(k.buy, [("Paneer".into(), "0.15 kg".into())]);
+}
+
+fn ing(shop: &Shop, name: &str) -> Ingredient {
+    shop.stock().unwrap().into_iter().find(|i| i.name == name).unwrap()
+}
+
+#[test]
+fn oldest_stock_goes_first() {
+    let mut shop = Shop::in_memory().unwrap();
+    let day = |n: i64| (chrono::Local::now().date_naive() + chrono::Duration::days(n)).to_string();
+    let paneer = ing(&shop, "Paneer").id; // 3 kg without a date
+    let left = |shop: &Shop| ing(shop, "Paneer").batches.iter().map(|b| (b.left, b.days)).collect::<Vec<_>>();
+    shop.move_dated(paneer, StockMove::Received, 1000, 40000, &day(5)).unwrap();
+    shop.move_dated(paneer, StockMove::Received, 500, 0, &day(-1)).unwrap();
+    assert!(shop.move_dated(paneer, StockMove::Received, 500, 0, "soon").is_err());
+    assert_eq!((ing(&shop, "Paneer").stock, ing(&shop, "Paneer").cost), (4500, 40000));
+    assert_eq!(left(&shop), [(500, -1), (1000, 5)]);
+    shop.run("table 1 3 paneer tikka", "T1").unwrap(); // 600 g
+    let total = shop.state().unwrap().orders.iter().find(|o| o.key == "T1").unwrap().totals.total;
+    shop.pay("T1", &[(PayMode::Cash, total)], total, None).unwrap();
+    assert_eq!(left(&shop), [(900, 5)]);
+    let batch = ing(&shop, "Paneer").batches[0].id;
+    shop.waste_batch(batch).unwrap();
+    assert!(shop.waste_batch(batch).is_err());
+    assert_eq!((ing(&shop, "Paneer").stock, left(&shop).len()), (3000, 0));
+    // Stock below 0 eats into what comes in.
+    shop.move_stock(paneer, StockMove::Wasted, 4000).unwrap();
+    shop.move_dated(paneer, StockMove::Received, 3000, 0, &day(2)).unwrap();
+    assert_eq!(left(&shop), [(2000, 2)]);
+
+    let (onion, milk) = (ing(&shop, "Onion").id, ing(&shop, "Milk").id);
+    assert_eq!(shop.count_stock(&[(paneer, 1900), (onion, 7850), (milk, 12500)]).unwrap().note, "3 counted, 2 different. See Report");
+    assert_eq!(left(&shop), [(1900, 2)]);
+    let r = shop.report(0).unwrap();
+    assert_eq!(r.differences, [("Milk".into(), "0.5 L".into()), ("Paneer".into(), "-0.1 kg, −₹40".into())]);
+    assert_eq!(r.wasted, [("Paneer".into(), "4.9 kg, ₹1,960".into())]);
+}
+
+#[test]
+fn gravy_is_made_from_stock() {
+    let mut shop = Shop::in_memory().unwrap();
+    let (onion, tomato) = (ing(&shop, "Onion").id, ing(&shop, "Tomato").id); // 8 kg, 6 kg
+    let gravy = Ingredient { name: "Gravy".into(), unit: "kg".into(), makes: 2000, parts: vec![(onion, 1000), (tomato, 1500)], ..Default::default() };
+    assert!(shop.save_ingredient(Ingredient { parts: vec![], ..gravy.clone() }).is_err());
+    shop.save_ingredient(gravy).unwrap();
+    let mut gravy = ing(&shop, "Gravy");
+    shop.move_dated(onion, StockMove::Received, 1000, 3000, "").unwrap();
+    shop.move_dated(tomato, StockMove::Received, 1000, 4000, "").unwrap();
+    shop.move_stock(gravy.id, StockMove::Made, 4000).unwrap();
+    assert_eq!((ing(&shop, "Onion").stock, ing(&shop, "Tomato").stock, ing(&shop, "Gravy").stock), (7000, 4000, 4000));
+    assert_eq!(ing(&shop, "Gravy").cost, 4500); // (2 x 30 + 3 x 40) / 4
+    assert!(shop.move_stock(gravy.id, StockMove::Made, 6000).unwrap_err().to_string().contains("Not enough Tomato"));
+    assert_eq!(ing(&shop, "Onion").stock, 7000, "nothing is used when it fails");
+    assert!(shop.move_stock(onion, StockMove::Made, 1000).is_err());
+    assert!(shop.remove_ingredient(onion).is_err());
+    gravy.parts.push((gravy.id, 5));
+    assert!(shop.save_ingredient(gravy).unwrap_err().to_string().contains("itself"));
+}
+
+#[test]
+fn vendors_orders_and_dues() {
+    let mut shop = Shop::in_memory().unwrap();
+    shop.open_shift(100000).unwrap();
+    assert!(shop.save_vendor(0, "Gupta Dairy", "123").is_err());
+    shop.save_vendor(0, "Gupta Dairy", "98765 43210").unwrap();
+    assert!(shop.save_vendor(0, "gupta dairy", "").is_err());
+    let v = shop.buying().unwrap().vendors[0].id;
+    let (paneer, milk) = (ing(&shop, "Paneer"), ing(&shop, "Milk"));
+    shop.save_ingredient(Ingredient { vendor: v, ..paneer.clone() }).unwrap();
+    shop.move_stock(paneer.id, StockMove::Counted, 400).unwrap(); // warns at 1 kg
+    shop.move_stock(milk.id, StockMove::Counted, 400).unwrap();
+    let b = shop.buying().unwrap();
+    assert_eq!((b.vendors[0].low[0].qty, b.no_vendor), (1600, vec!["Milk".to_owned()]));
+    assert!(shop.order_stock(v, &[(paneer.id, 0)]).is_err());
+    shop.order_stock(v, &[(paneer.id, 1600), (milk.id, 5000)]).unwrap();
+    let b = shop.buying().unwrap();
+    assert!(b.vendors[0].low.is_empty() && b.no_vendor.is_empty(), "already ordered");
+    let (phone, text) = shop.order_text(b.open[0].id).unwrap();
+    assert!(text.ends_with("Order 1\nPaneer: 1.6 kg\nMilk: 5 L"), "{text}");
+    assert!(whatsapp(&phone, &text).unwrap().starts_with("https://wa.me/919876543210?text="));
+    assert!(shop.remove_vendor(v).is_err());
+
+    let came = |ing, qty, price| Came { ing, qty, price, expires: String::new() };
+    let lines = [came(paneer.id, 1500, 60000), came(milk.id, 5000, 30000)];
+    assert!(shop.receive_order(1, &lines, 100000, PayMode::Cash).is_err());
+    assert_eq!(ing(&shop, "Paneer").stock, 400);
+    assert_eq!(shop.receive_order(1, &lines, 50000, PayMode::Cash).unwrap().note, "Order 1 is in stock. Gupta Dairy is owed ₹400");
+    assert!(shop.receive_order(1, &lines, 0, PayMode::Cash).is_err(), "only once");
+    assert_eq!((ing(&shop, "Paneer").stock, ing(&shop, "Paneer").cost, ing(&shop, "Milk").cost), (1900, 40000, 6000));
+    assert!(shop.pay_vendor(v, 50000, PayMode::Cash).is_err() && shop.remove_vendor(v).is_err());
+    shop.pay_vendor(v, 40000, PayMode::Upi).unwrap();
+    assert_eq!(shop.shifts().unwrap().open.unwrap().expected, 50000);
+    let spent = shop.report(0).unwrap().spent;
+    assert_eq!(spent.iter().map(|e| e.amount).sum::<i64>(), 90000);
+    assert!(shop.remove_expense(spent[0].id).is_err());
+    shop.remove_vendor(v).unwrap();
+    assert_eq!(ing(&shop, "Paneer").vendor, 0);
 }
