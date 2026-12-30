@@ -4,6 +4,7 @@ mod buy;
 mod khata;
 mod kitchen;
 mod menu;
+mod partner;
 mod printing;
 mod report;
 mod shift;
@@ -136,6 +137,26 @@ struct App {
 }
 
 impl App {
+    fn new() -> App {
+        let app = App {
+            page: RwSignal::new(Page::Billing),
+            state: RwSignal::new(State::default()),
+            open: RwSignal::new("T1".into()),
+            note: RwSignal::new(Default::default()),
+            sheet: RwSignal::new(None),
+            busy: RwSignal::new(false),
+            voice: RwSignal::new(Voice::Missing),
+        };
+        app.watch_voice();
+        spawn_local(async move {
+            match call::<State>("state", Nothing {}).await {
+                Ok(s) => app.state.set(s),
+                Err(e) => app.note.set((e, true)),
+            }
+        });
+        app
+    }
+
     /// Keeps the microphone button up to date while something is going on.
     fn watch_voice(self) {
         spawn_local(async move {
@@ -256,27 +277,17 @@ fn main() {
     console_error_panic_hook::set_once();
     // The webview's own right-click menu (Back, Reload) has no place on a till.
     std::mem::forget(window_event_listener(leptos::ev::contextmenu, |e| e.prevent_default()));
-    leptos::mount::mount_to_body(Billing);
+    // Set by the app when it opens the customer's window.
+    if js_sys::Reflect::has(&window(), &"BOLPOS_PARTNER".into()).unwrap_or(false) {
+        leptos::mount::mount_to_body(partner::PartnerScreen);
+    } else {
+        leptos::mount::mount_to_body(Billing);
+    }
 }
 
 #[component]
 fn Billing() -> impl IntoView {
-    let app = App {
-        page: RwSignal::new(Page::Billing),
-        state: RwSignal::new(State::default()),
-        open: RwSignal::new("T1".into()),
-        note: RwSignal::new(Default::default()),
-        sheet: RwSignal::new(None),
-        busy: RwSignal::new(false),
-        voice: RwSignal::new(Voice::Missing),
-    };
-    app.watch_voice();
-    spawn_local(async move {
-        match call::<State>("state", Nothing {}).await {
-            Ok(s) => app.state.set(s),
-            Err(e) => app.note.set((e, true)),
-        }
-    });
+    let app = App::new();
 
     let cat = RwSignal::new(String::new()); // empty = all
     let cats = Memo::new(move |_| {
@@ -315,6 +326,7 @@ fn Billing() -> impl IntoView {
                         </button>
                     </form>
                 </header>
+                {partner::waiting(app)}
                 <div class="tables">
                     <For each=move || app.state.get().orders key=|o| (o.key.clone(), o.totals.total, o.unsent, o.lines.is_empty()) let:o>
                         {
@@ -623,6 +635,12 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
                     app.sheet.set(Some(Sheet::Printer(s, names)));
                 });
             }>"Printer"</button>
+            <button type="button" class="link" on:click=move |_| spawn_local(async move {
+                match call::<()>("open_partner", Nothing {}).await {
+                    Ok(()) => app.sheet.set(None),
+                    Err(e) => app.note.set((e, true)),
+                }
+            })>"Open Partner, the customer's screen"</button>
             <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Save"</button></div>

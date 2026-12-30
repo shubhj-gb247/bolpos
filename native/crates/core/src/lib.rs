@@ -7,6 +7,7 @@ mod khata;
 mod kitchen;
 mod menu;
 mod money;
+mod partner;
 mod report;
 mod seed;
 mod shift;
@@ -61,7 +62,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 6 {
+        if version > 7 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -94,6 +95,10 @@ impl Shop {
         if version < 6 {
             tx.execute_batch(include_str!("v6.sql"))?;
             tx.execute_batch("PRAGMA user_version = 6")?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("v7.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 7")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -514,6 +519,7 @@ fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
     sums.push(("Total".into(), rupees(t.total)));
     let refunded: Paise = db.query_row("SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = ? AND amount < 0", [order], |r| r.get(0))?;
     let khata: Option<String> = db.query_row("SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = ? AND k.amount > 0", [order], |r| r.get(0)).optional()?;
+    head.extend(partner::token(db, order)?);
     let mut foot = if t.total == 0 { "Nothing to pay. Thank you!".to_owned() } else { format!("Paid by {}. Thank you!", bills::paid_by(db, order)?) };
     if let Some(name) = khata {
         foot = foot.replace("Paid by Khata", &format!("On the khata of {name}"));

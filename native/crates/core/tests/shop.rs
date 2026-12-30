@@ -460,3 +460,50 @@ fn vendors_orders_and_dues() {
     shop.remove_vendor(v).unwrap();
     assert_eq!(ing(&shop, "Paneer").vendor, 0);
 }
+
+#[test]
+fn partner_takes_an_order() {
+    let mut shop = Shop::in_memory().unwrap();
+    let mut s = shop.state().unwrap().settings;
+    s.upi = "cafe@upi".into();
+    shop.save_settings(s).unwrap();
+    assert_eq!(shop.partner_hear("एक चाय देना", false, false).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("हे पार्टनर", false, false).unwrap(), Heard::Hello);
+    assert_eq!(shop.partner_hear("कैश", false, false).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("कैश", false, true).unwrap(), Heard::Cash);
+    let Heard::Order { items, .. } = shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, false).unwrap() else { panic!() };
+    let price = shop.partner_price(&items).unwrap();
+    assert_eq!((price.lines[0].name.as_str(), price.totals.total), ("Cold Drink", 4200));
+    assert!(shop.partner_orders().unwrap().is_empty(), "nothing is saved yet");
+
+    // Cash: a slip now, the kitchen only after payment.
+    let out = shop.partner_order(&items, true, None).unwrap();
+    assert!(out.slips[0].title == "Order P1" && out.slips[0].foot.starts_with("NOT PAID"));
+    let first: i64 = out.open.unwrap().parse().unwrap();
+    assert!(shop.kitchen().unwrap().waiting.is_empty());
+    let paid = shop.pay("P1", &[(PayMode::Cash, 4200)], 4200, None).unwrap();
+    assert!(paid.slips[1].head.contains(&"TOKEN P1".to_owned()));
+    let o = &shop.partner_orders().unwrap()[0];
+    assert!(o.paid && !o.ready);
+    let no = shop.kitchen().unwrap().waiting[0].no;
+    shop.kot_ready(no, true).unwrap();
+    assert!(shop.partner_orders().unwrap()[0].ready);
+    assert!(shop.partner_cancel(first).is_err());
+
+    // More for the same customer: its own payment and token. UPI needs name and number first.
+    let second: i64 = shop.partner_order(&items, false, Some(first)).unwrap().open.unwrap().parse().unwrap();
+    let o = shop.partner_orders().unwrap().pop().unwrap();
+    assert_eq!((o.key.as_str(), o.after.as_deref(), o.how.as_str()), ("P2", Some("P1"), "UPI"));
+    assert!(shop.partner_customer(second, "", "9876543210").is_err());
+    assert!(shop.partner_customer(second, "Asha", "12345").is_err());
+    assert!(shop.partner_customer(second, "Asha", "98765 43210").unwrap().is_some());
+    assert_eq!(shop.partner_orders().unwrap()[1].phone, "9876543210");
+    shop.partner_cancel(second).unwrap();
+    assert_eq!(shop.partner_orders().unwrap().len(), 1);
+
+    // What has run out is not taken.
+    let bottle = ing(&shop, "Cold drink bottle").id;
+    shop.move_stock(bottle, StockMove::Counted, 0).unwrap();
+    assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, false).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
+    assert!(shop.partner_order(&items, true, None).is_err());
+}

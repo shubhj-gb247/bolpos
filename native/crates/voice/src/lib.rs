@@ -11,6 +11,7 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         Arc, Mutex, MutexGuard,
     },
+    time::Duration,
 };
 
 const RATE: usize = 16000;
@@ -21,6 +22,9 @@ pub struct Listener {
     dir: PathBuf,
     now: Mutex<Voice>,
     stop: AtomicBool,
+    /// Partner is waiting for somebody to speak. The microphone button goes first.
+    waiting: AtomicBool,
+    wanted: AtomicBool,
     ear: Mutex<Option<Arc<OfflineRecognizer>>>,
 }
 
@@ -32,11 +36,14 @@ impl Listener {
     /// `dir` is where the voice pack is kept.
     pub fn new(dir: PathBuf) -> Listener {
         let now = if pack::complete(&dir) { Voice::Ready } else { Voice::Missing };
-        Listener { dir, now: Mutex::new(now), stop: AtomicBool::new(false), ear: Mutex::new(None) }
+        Listener { dir, now: Mutex::new(now), stop: AtomicBool::new(false), waiting: AtomicBool::new(false), wanted: AtomicBool::new(false), ear: Mutex::new(None) }
     }
 
     pub fn now(&self) -> Voice {
-        *lock(&self.now)
+        match *lock(&self.now) {
+            _ if self.waiting.load(Relaxed) => Voice::Ready,
+            now => now,
+        }
     }
 
     /// Moves from `from` to `to`, unless something else is already going on.
@@ -80,25 +87,49 @@ impl Listener {
 
     /// Records one order and returns what was said.
     pub fn listen(&self) -> Result<String, String> {
-        self.begin(Voice::Ready, Voice::Listening)?;
+        self.wanted.store(true, Relaxed);
+        for _ in 0..150 {
+            if !self.waiting.load(Relaxed) {
+                break;
+            }
+            self.stop();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let begun = self.begin(Voice::Ready, Voice::Listening);
+        self.wanted.store(false, Relaxed);
+        begun?;
+        self.hear(Some(7)).and_then(|said| said.ok_or(NOTHING.into()))
+    }
+
+    /// Waits as long as it takes for somebody to speak. None when it was stopped, or it was only noise.
+    pub fn overhear(&self) -> Result<Option<String>, String> {
+        if self.wanted.load(Relaxed) || self.begin(Voice::Ready, Voice::Listening).is_err() {
+            std::thread::sleep(Duration::from_millis(300)); // the microphone button is in use
+            return Ok(None);
+        }
+        self.waiting.store(true, Relaxed);
+        let said = self.hear(None);
+        self.waiting.store(false, Relaxed);
+        said
+    }
+
+    fn hear(&self, patience: Option<usize>) -> Result<Option<String>, String> {
         self.stop.store(false, Relaxed);
-        let said = self.record().and_then(|audio| {
+        let said = self.record(patience).and_then(|audio| {
+            let Some(audio) = audio else { return Ok(None) };
             *lock(&self.now) = Voice::Thinking;
             let ear = self.warm_up()?;
             let stream = ear.create_stream();
             stream.accept_waveform(RATE as i32, &audio);
             ear.decode(&stream);
-            match stream.get_result().map(|r| r.text.trim().to_owned()) {
-                Some(text) if !text.is_empty() => Ok(text),
-                _ => Err(NOTHING.into()),
-            }
+            Ok(stream.get_result().map(|r| r.text.trim().to_owned()).filter(|t| !t.is_empty()))
         });
         *lock(&self.now) = Voice::Ready;
         said
     }
 
-    /// Records until the person has been quiet for a moment.
-    fn record(&self) -> Result<Vec<f32>, String> {
+    /// Records until the person has been quiet for a moment. `patience` is how many seconds to wait for a first word.
+    fn record(&self, patience: Option<usize>) -> Result<Option<Vec<f32>>, String> {
         let mut config = VadModelConfig { sample_rate: RATE as i32, num_threads: 1, ..Default::default() };
         config.silero_vad = SileroVadModelConfig {
             model: Some(self.dir.join(pack::SPEECH).to_string_lossy().into_owned()),
@@ -119,13 +150,17 @@ impl Listener {
             vad.accept_waveform(&chunk);
             audio.extend(chunk);
             if started.is_none() && vad.detected() {
-                started = Some(audio.len().saturating_sub(RATE * 3 / 5)); // keep the first sound
+                started = Some(audio.len().saturating_sub(RATE)); // keep the first sound
             }
             let finished = !vad.is_empty() || self.stop.load(Relaxed);
-            if finished || audio.len() > RATE * if started.is_some() { 20 } else { 7 } {
+            let limit = if started.is_some() { Some(20) } else { patience };
+            if finished || limit.is_some_and(|s| audio.len() > RATE * s) {
                 break;
             }
+            if started.is_none() && patience.is_none() && audio.len() > RATE * 4 {
+                audio.drain(..RATE * 2); // silence so far
+            }
         }
-        Ok(audio.split_off(started.ok_or(NOTHING)?))
+        Ok(started.map(|s| audio.split_off(s)))
     }
 }

@@ -5,6 +5,7 @@
 //! sound, over the whole sentence at once. What stays strict: a number must belong to something we
 //! know, two dishes that sound equally close are refused, and extra words are reported, not hidden.
 use crate::command::{Command, Place, Spoken};
+use bolpos_types::Heard as Answer;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Word {
@@ -228,6 +229,51 @@ pub fn understand(text: &str, menu: &[Spoken]) -> Result<Heard, String> {
     let mut skipped = Vec::new();
     let command = order(&pieces, &mut skipped)?;
     Ok(Heard { command, skipped })
+}
+
+/// The words after "Hey Partner", or None when nobody called. The engine writes the English word in many ways.
+pub(crate) fn after_partner(text: &str) -> Option<String> {
+    let words = crate::command::words(text);
+    let (heard, starts) = join(&words);
+    let names: Vec<Vec<char>> = ["पार्टनर", "पाटनर", "पात्न", "पाठवर"].iter().map(|n| sounds(n)).collect();
+    let first = heard.len().min(12); // it comes at the start, after "hey" and a word or two at most
+    let mut best: Option<(f32, usize)> = None;
+    for from in 0..first {
+        for name in &names {
+            for (n, d) in distances(name, &heard[from..(from + name.len() + 3).min(heard.len())]).into_iter().enumerate().skip(4) {
+                let end = from + n;
+                if d <= 0.7 && starts.contains(&end) && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, end));
+                }
+            }
+        }
+    }
+    let end = best?.1;
+    Some(words[starts.iter().position(|s| *s == end)?..].join(" "))
+}
+
+/// A short answer while an order is on the screen.
+pub(crate) fn answer(text: &str) -> Option<Answer> {
+    let words = crate::command::words(text);
+    if words.is_empty() || words.len() > 6 {
+        return None;
+    }
+    let (heard, starts) = join(&words);
+    let has = |names: &str| {
+        names.split(',').any(|name| {
+            let name = join(&crate::command::words(name)).0;
+            starts.iter().any(|&from| distances(&name, &heard[from..]).into_iter().enumerate().skip(1).any(|(n, d)| starts.contains(&(from + n)) && d <= if name.len() <= 2 { 0.0 } else if name.len() <= 4 { 0.5 } else { 0.9 }))
+        })
+    };
+    if has("कैंसल,कैंसिल,रद्द,नहीं चाहिए") {
+        Some(Answer::Cancel)
+    } else if has("यू पी आई,upi,ऑनलाइन,फोन पे,गूगल पे,पेटीएम,क्यूआर") {
+        Some(Answer::Upi)
+    } else if has("कैश,नकद,cash,ऐश,ैश") {
+        Some(Answer::Cash)
+    } else {
+        None
+    }
 }
 
 /// "चाय" and "chai" are the same name.
@@ -481,6 +527,46 @@ mod tests {
             println!("{kind}: {right} of {all} right, {} wrong, the rest refused\n{}", wrong.len(), wrong.join("\n"));
             assert!(right as f32 >= least_right * all as f32);
             assert!(wrong.len() as f32 <= most_wrong * all as f32);
+        }
+    }
+
+    #[test]
+    fn hey_partner() {
+        // What the engine wrote for five computer voices.
+        for (heard, rest) in [
+            ("ए पार्टनर एक कोल्ड्रिंक चाहिए", "एक कोल्ड्रिंक चाहिए"),
+            ("ए पॉर््टनर ए कोल्ड ब्रिंक चाहिए", "ए कोल्ड ब्रिंक चाहिए"),
+            ("हिपार्टनर एक कोल्ड ड्रिंक चाहिए", "एक कोल्ड ड्रिंक चाहिए"),
+            ("के पाठवर", ""),
+            ("एे पार्टनर एक कोल ड्रिंक चाहिए", "एक कोल ड्रिंक चाहिए"),
+            ("हे पार्टनर", ""),
+            ("एपात्न दो समोसे और एक चाय देना", "दो समोसे और एक चाय देना"),
+            ("हेई पात् न दो समोसे", "दो समोसे"),
+            ("hey partner 2 samose", "2 samose"),
+        ] {
+            assert_eq!(after_partner(heard).as_deref(), Some(rest), "{heard}");
+        }
+        for text in include_str!("heard.tsv").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split('\t').nth(2)) {
+            assert_eq!(after_partner(text), None, "{text}");
+            assert_eq!(answer(text).filter(|a| *a != Answer::Cancel), None, "{text}");
+        }
+        for (heard, want) in [
+            ("कैश दूँगा", Some(Answer::Cash)),
+            ("कैज", Some(Answer::Cash)),
+            ("कऐश दूँगा", Some(Answer::Cash)),
+            ("ऐश दूँगा", Some(Answer::Cash)),
+            ("कैश से दूंगा", Some(Answer::Cash)),
+            ("न कद दूँगा", Some(Answer::Cash)),
+            ("cash", Some(Answer::Cash)),
+            ("यू पीआई से करूँगा", Some(Answer::Upi)),
+            ("भौन पे से", Some(Answer::Upi)),
+            ("ऑनलाइन पेमेड", Some(Answer::Upi)),
+            ("गूगल पे", Some(Answer::Upi)),
+            ("नहीं कैंसल कर दो", Some(Answer::Cancel)),
+            ("एक चाय और", None),
+            ("हाँ सही है", None),
+        ] {
+            assert_eq!(answer(heard), want, "{heard}");
         }
     }
 

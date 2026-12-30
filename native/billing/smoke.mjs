@@ -1,12 +1,15 @@
-// Opens the built Windows app and takes one typed order to payment and one spoken order.
+// Opens the built Windows app and takes one typed order to payment, one spoken order, and one through Partner.
 // node smoke.mjs <bolpos-billing.exe> <screenshot.png>   (needs playwright-core)
 import {execFileSync, spawn} from "node:child_process";
-import {existsSync} from "node:fs";
+import {copyFileSync, existsSync, writeFileSync} from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {chromium} from "playwright-core";
 
 const [exe, shot] = process.argv.slice(2);
-const said = path.resolve("crates/voice/test/order.wav"); // "table 4 par do masala chai aur ek paneer tikka", a computer voice
+const said = path.join(os.tmpdir(), "said.wav"); // what the microphone "hears", changed on the way
+const say = name => copyFileSync(path.resolve("crates/voice/test", name), said);
+say("order.wav"); // "table 4 par do masala chai aur ek paneer tikka", a computer voice
 const app = spawn(path.resolve(exe), {stdio: "inherit", env: {...process.env, BOLPOS_TEST_VOICE: said}});
 let page;
 try {
@@ -32,10 +35,29 @@ try {
   await page.getByRole("button", {name: "Speak an order"}).click();
   await page.getByText("T4: 2 × Masala Chai, 1 × Paneer Tikka").waitFor({timeout: 60000});
   await page.locator(".total", {hasText: "₹294"}).waitFor();
-  await page.screenshot({path: shot});
+
+  // A customer at Partner: "Hey Partner, do samose aur ek masala chai dena", cash, then the token.
+  await page.getByRole("button", {name: "Settings"}).click();
+  const opened = browser.contexts()[0].waitForEvent("page");
+  await page.getByRole("button", {name: /Open Partner/}).click();
+  const partner = await opened;
+  partner.setDefaultTimeout(60000);
+  say("partner.wav");
+  await partner.getByText("आपका ऑर्डर").waitFor();
+  const quiet = Buffer.alloc(16044); // half a second of nothing
+  quiet.write("RIFF", 0); quiet.writeUInt32LE(16036, 4); quiet.write("WAVEfmt ", 8); quiet.writeUInt32LE(16, 16); quiet.writeUInt16LE(1, 20); quiet.writeUInt16LE(1, 22);
+  quiet.writeUInt32LE(16000, 24); quiet.writeUInt32LE(32000, 28); quiet.writeUInt16LE(2, 32); quiet.writeUInt16LE(16, 34); quiet.write("data", 36); quiet.writeUInt32LE(16000, 40);
+  writeFileSync(said, quiet);
+  await partner.getByText("Samosa").waitFor();
+  await partner.getByRole("button", {name: "कैश", exact: true}).click();
+  await partner.getByText("काउंटर पर कैश दीजिए").waitFor();
+  await page.getByRole("button", {name: "Paid in Cash"}).click();
+  await page.getByText("TOKEN P1").waitFor();
+  await partner.locator(".token", {hasText: "P1"}).waitFor();
+  await partner.screenshot({path: shot});
   const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");
   if (!existsSync(db)) throw new Error("No database at " + db);
-  console.log("Typed order paid and saved, spoken order understood");
+  console.log("Typed order paid and saved, spoken order understood, Partner gave a token");
 } catch (e) {
   // Show what was really on the screen: the page if we reached it, otherwise the whole desktop.
   if (page) await page.screenshot({path: shot}).catch(() => {});

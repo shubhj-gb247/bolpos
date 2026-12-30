@@ -22,7 +22,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.6.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.7.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -48,6 +48,16 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - Spoken orders with the microphone button, see below.
 - Every tap is saved at once, so open orders come back after a crash or power cut. The file is `~/.local/share/in.bolpos.billing/bolpos.db`.
 
+## Partner
+The customer's screen, opened from Settings. It uses this computer's microphone and opens full screen on a second monitor when there is one.
+- It listens all the time, on this computer only, and drops everything that does not start with "Hey Partner" or follow a press of its button. The billing microphone button goes first when both want to listen.
+- The spoken order is shown with − and +, then "cash" or "UPI" is said or pressed. A slip marked NOT PAID YET is printed if a printer is chosen.
+- For UPI the name and mobile number are saved before the QR appears. The QR has the exact amount.
+- The order appears on top of the billing page with "Paid in Cash" or "UPI received". Only then does the kitchen get the ticket and the customer the token. The screen also shows which tokens are ready.
+- More dishes after that are a new order with its own payment and token.
+- It speaks its replies when the computer has a Hindi (or English) voice installed. Otherwise it shows them.
+- `crates/core/src/partner.rs` has the rules, `billing/ui/src/partner.rs` the screen.
+
 ## Voice
 - The first press downloads a 200 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
 - The engine is AI4Bharat's IndicConformer for Hindi (MIT), run by sherpa-onnx (Apache 2.0), with Silero (MIT) noticing when the person has stopped talking. It was chosen over Whisper-based Hinglish models and Shruti because it writes down what was said by sound, also for dialect words and in noise.
@@ -56,6 +66,7 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - To hear it without the app: `cargo run -p bolpos-voice --example hear -- <folder for the voice pack>`.
 
 ## Not here yet
-- Taking dishes away, paying or asking questions by voice, and a wake word.
+- Taking dishes away or asking questions by voice.
 - A manager PIN.
-- Sync with other devices, and the Partner, staff, manager and owner apps.
+- Partner on its own device, recognising staff by voice, and telling it expenses.
+- Sync with other devices, and the staff, manager and owner apps.

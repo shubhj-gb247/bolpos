@@ -112,6 +112,41 @@ pub struct Buying {
     pub no_vendor: Vec<String>,
 }
 
+/// What Partner made of the words it heard.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Heard {
+    /// People talking to each other.
+    NotMe,
+    /// "Hey Partner" and nothing more.
+    Hello,
+    /// Dishes (id, plates), names that are not available now, and words that were not understood.
+    Order { items: Vec<(i64, i64)>, out: Vec<String>, skipped: String },
+    Cash,
+    Upi,
+    Cancel,
+    Unclear,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PartnerOrder {
+    pub id: i64,
+    /// The token, such as P4.
+    pub key: String,
+    pub label: String,
+    /// Cash or UPI
+    pub how: String,
+    pub name: String,
+    pub phone: String,
+    pub items: String,
+    pub total: Paise,
+    pub time: String,
+    /// The token of the order this one was added to.
+    pub after: Option<String>,
+    pub paid: bool,
+    /// Every dish is made.
+    pub ready: bool,
+}
+
 /// One line of a delivery.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Came {
@@ -180,7 +215,7 @@ pub struct Line {
 }
 
 /// One table or takeaway. A free table has no lines.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Order {
     /// `T4` for a table, `P17` for a takeaway.
     pub key: String,

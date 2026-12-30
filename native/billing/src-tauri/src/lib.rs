@@ -212,6 +212,50 @@ fn print(printer: String, dots: usize, slips: Vec<Vec<u8>>) -> Reply<()> {
     bolpos_printer::send(&printer, &data)
 }
 
+#[tauri::command(async)]
+fn partner_hear(db: Db, text: String, called: bool, paying: bool) -> Reply<Heard> {
+    with(db, |s| s.partner_hear(&text, called, paying))
+}
+#[tauri::command(async)]
+fn partner_price(db: Db, items: Vec<(i64, i64)>) -> Reply<Order> {
+    with(db, |s| s.partner_price(&items))
+}
+#[tauri::command(async)]
+fn partner_order(db: Db, items: Vec<(i64, i64)>, cash: bool, after: Option<i64>) -> Reply<Outcome> {
+    with(db, |s| s.partner_order(&items, cash, after))
+}
+#[tauri::command(async)]
+fn partner_customer(db: Db, id: i64, name: String, phone: String) -> Reply<Option<Qr>> {
+    with(db, |s| s.partner_customer(id, &name, &phone))
+}
+#[tauri::command(async)]
+fn partner_orders(db: Db) -> Reply<Vec<PartnerOrder>> {
+    with(db, |s| s.partner_orders())
+}
+#[tauri::command(async)]
+fn partner_cancel(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.partner_cancel(id))
+}
+/// The customer's screen: full screen on a second monitor when there is one, otherwise a window.
+#[tauri::command(async)]
+fn open_partner(app: tauri::AppHandle) -> Reply<()> {
+    if let Some(w) = app.get_webview_window("partner") {
+        return w.set_focus().map_err(|e| e.to_string());
+    }
+    let main = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).map(|m| *m.position());
+    let other = app.available_monitors().unwrap_or_default().into_iter().find(|m| main.is_some_and(|p| p != *m.position()));
+    let mut w = tauri::WebviewWindowBuilder::new(&app, "partner", tauri::WebviewUrl::default())
+        .title("BolPOS Partner")
+        .initialization_script("window.BOLPOS_PARTNER = true")
+        .inner_size(1024.0, 600.0)
+        .min_inner_size(800.0, 480.0);
+    if let Some(m) = other {
+        let at = m.position().to_logical::<f64>(m.scale_factor());
+        w = w.position(at.x, at.y).fullscreen(true);
+    }
+    w.build().map(|_| ()).map_err(|e| format!("Partner could not be opened: {e}"))
+}
+
 type Ear<'a> = Shared<'a, Arc<Listener>>;
 
 #[tauri::command(async)]
@@ -226,6 +270,11 @@ fn voice_download(ear: Ear) -> Reply<()> {
 #[tauri::command(async)]
 fn listen(ear: Ear) -> Reply<String> {
     ear.listen()
+}
+/// Waits until somebody says something. None when it was interrupted.
+#[tauri::command(async)]
+fn overhear(ear: Ear) -> Reply<Option<String>> {
+    ear.overhear()
 }
 #[tauri::command(async)]
 fn listen_stop(ear: Ear) {
@@ -246,7 +295,7 @@ pub fn start() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, buying, count_stock, waste_batch, save_vendor, remove_vendor, order_stock, cancel_order, receive_order, pay_vendor, send_order, printers, print, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, buying, count_stock, waste_batch, save_vendor, remove_vendor, order_stock, cancel_order, receive_order, pay_vendor, send_order, printers, print, partner_hear, partner_price, partner_order, partner_customer, partner_orders, partner_cancel, open_partner, overhear, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }
