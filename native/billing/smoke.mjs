@@ -1,12 +1,12 @@
 // Opens the built Windows app and takes one order from start to payment.
 // node smoke.mjs <bolpos-billing.exe> <screenshot.png>   (needs playwright-core)
-import {spawn} from "node:child_process";
+import {execFileSync, spawn} from "node:child_process";
 import {existsSync} from "node:fs";
 import path from "node:path";
 import {chromium} from "playwright-core";
 
 const [exe, shot] = process.argv.slice(2);
-const app = spawn(path.resolve(exe), {env: {...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222"}});
+const app = spawn(path.resolve(exe), {env: {...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222"}, stdio: "inherit"});
 let page;
 try {
   let browser;
@@ -27,7 +27,15 @@ try {
   if (!existsSync(db)) throw new Error("No database at " + db);
   console.log("Order taken, paid and saved");
 } catch (e) {
-  await page?.screenshot({path: shot}).catch(() => {});
+  // Show what was really on the screen: the page if we reached it, otherwise the whole desktop.
+  if (page) await page.screenshot({path: shot}).catch(() => {});
+  else console.log(execFileSync("powershell", ["-NoProfile", "-Command", `
+    Get-CimInstance Win32_Process -Filter "Name like 'bolpos%' or Name like 'msedgewebview2%'" | Format-List Name, ProcessId, CommandLine | Out-String -Width 4000
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+    $i.Save('${path.resolve(shot)}')`], {encoding: "utf8"}));
   throw e;
 } finally {
   app.kill();
