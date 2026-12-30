@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pay</title><link rel="icon" href="icon.svg"><style>
+/*UICSS*/
+main{max-width:460px;margin:auto;padding:16px;text-align:center}.token{font-size:110px;font-weight:800;color:var(--ok);line-height:1.1}form{text-align:left}a.btn{display:block;background:var(--brand);color:#fff;text-decoration:none;border-radius:12px;padding:16px;font-size:20px;font-weight:600}</style></head><body>
+<main id="m"></main><div class="ov" id="ov"><div class="box" id="ovBox"></div></div><div id="toast"></div>
+<script>
+/*CORE*/
+/*UTIL*/
+/*CLIENT*/
+let o = null, last = ""; const id = location.hash.slice(1);
+function draw() {
+  const key = o.status + o.named + o.token + o.ready; if (key === last) return; last = key;
+  const items = `<div class="card" style="text-align:left"><table>${o.lines.map(l => `<tr><td>${l.qty} × ${esc(l.name)}</td><td class="n">${rs(l.qty * l.price)}</td></tr>`).join("")}<tr><td><b>कुल / Total</b></td><td class="n"><b>${rs(o.total)}</b></td></tr></table></div>`;
+  $("#m").innerHTML = `<h2>${esc(o.shop)} · #${o.no}</h2>` + (o.token ? `<p>आपका टोकन / Your token</p><div class="token">${esc(o.token)}</div><h2>${o.ready ? "✅ तैयार है / Ready" : "सर्विंग काउंटर से लीजिए"}</h2><p class="mute">Collect your order at the serving counter.</p>` + items
+    : o.status === "cancelled" ? `<p>यह ऑर्डर रद्द हो गया। / This order was cancelled.</p>` : o.link ? items + `<a class="btn" href="${esc(o.link)}">UPI से ${rs(o.total)} दें / Pay</a><p class="mute">पेमेंट के बाद इसी पेज पर टोकन आएगा।<br>Come back here after paying. Your token appears once the shop confirms the payment.</p>`
+    : items + (o.upi ? `<form class="card" onsubmit="event.preventDefault();send()"><label class="f">आपका नाम / Name<input id="cn" autocomplete="name" maxlength="60" required></label><label class="f">मोबाइल नंबर / Mobile number<input id="cp" type="tel" inputmode="numeric" autocomplete="tel" maxlength="14" required></label><p class="mute">नाम और नंबर दुकान के पास इस ऑर्डर के लिए सेव होंगे। / The shop saves your name and number for this order.</p><button class="p wide">आगे बढ़ें / Continue</button></form>` : `<p>काउंटर पर कैश दीजिए। / Please pay cash at the counter.</p>`));
+}
+const send = guard(async () => { o = await BP.api("order.customer", {id, name: $("#cn").value, phone: $("#cp").value}); draw(); });
+async function poll() { try { o = await BP.api("order.view", {id}); draw(); } catch (e) { if (!e.offline) $("#m").innerHTML = `<h2>ऑर्डर नहीं मिला / Order not found</h2>`; } }
+(async () => { await BP.init("pay"); await poll(); setInterval(poll, 3000); })();
+</script></body></html>

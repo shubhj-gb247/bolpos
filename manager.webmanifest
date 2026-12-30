@@ -1,0 +1,17 @@
+{
+ "name": "BolPOS Manager",
+ "short_name": "Manager",
+ "id": "manager.html",
+ "start_url": "manager.html",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#fafaf9",
+ "theme_color": "#c2410c",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml"
+  }
+ ]
+}

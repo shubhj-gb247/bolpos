@@ -1,0 +1,809 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#c2410c"><title>BolPOS Owner</title><link rel="icon" href="icon.svg"><link rel="manifest" href="owner.webmanifest">
+<style>
+:root{--brand:#c2410c;--brand2:#fff7ed;--ink:#1c1917;--mute:#6b6560;--line:#e7e5e4;--ok:#15803d;--bad:#b91c1c;--bg:#fafaf9}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;color:var(--ink);background:var(--bg);font-size:16px;line-height:1.4}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:10px 14px;min-height:44px}button.p{background:var(--brand);color:#fff;border-color:var(--brand)}button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}button.bad{color:var(--bad)}button:disabled{opacity:.5;cursor:default}button.wide{width:100%}button.sm{padding:4px 10px;min-height:36px;font-size:14px}
+input,select{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-width:0;min-height:44px}input[type=checkbox]{min-height:0;width:20px;height:20px}label.f{display:block;margin-bottom:10px;font-size:14px;color:var(--mute)}label.f input,label.f select{display:block;width:100%;margin-top:4px;font-size:16px;color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}h2{font-size:18px;margin:0 0 10px}h3{font-size:16px;margin:14px 0 6px}.mute{color:var(--mute);font-size:14px}.big{font-size:26px;font-weight:800}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:middle}th{font-size:13px;color:var(--mute)}td.n,th.n{text-align:right}.tag{display:inline-block;padding:1px 9px;border-radius:99px;font-size:13px;background:#f5f5f4}.tag.g{background:#dcfce7;color:#166534}.tag.r{background:#fee2e2;color:var(--bad)}.tag.y{background:#fef3c7;color:#854d0e}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20;padding:12px}.ov.on{display:flex}.box{background:#fff;border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:92vh;overflow:auto}
+#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:30;max-width:92vw}.live{animation:pulse 1s infinite;background:var(--bad)!important;color:#fff!important}@keyframes pulse{50%{opacity:.7}}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f59e0b;outline-offset:1px}
+
+body{padding-bottom:84px}header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}header b{color:var(--brand)}main{max-width:760px;margin:auto;padding:12px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);display:flex;justify-content:center;z-index:6}nav button{border:none;border-radius:0;background:none;font-size:12px;line-height:1.2;padding:6px 2px;min-height:58px;flex:1 1 0;min-width:0;max-width:120px;color:var(--mute);position:relative}nav button span{display:block;font-size:20px}nav button.on{color:var(--brand);font-weight:700}nav i{position:absolute;top:4px;right:18%;background:var(--bad);color:#fff;font-style:normal;font-size:12px;border-radius:99px;padding:0 6px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:12px}.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}video{width:100%;border-radius:10px;background:#000}.photo{max-width:100%;border-radius:10px}.duty input[type=time]{width:112px;min-height:38px;padding:4px 4px;font-size:15px}.scroll{overflow-x:auto}
+</style></head><body>
+<header><b>BolPOS</b><span class="grow" id="who"></span><button class="sm" id="langBtn"></button><button class="sm" id="outBtn" style="display:none"></button></header><main id="m"></main><nav id="nav"></nav>
+<div class="ov" id="ov"><div class="box" id="ovBox"></div></div><div id="toast"></div>
+<script>
+// BolPOS shared core: every rule about who may do what, in one place.
+// The same file runs in three spots: on the Partner device, on a cloud server (server/server.js),
+// or inside one browser for a demo without any server (src/client.js).
+(function (root) {
+"use strict";
+const DAY = 864e5, STAFF = ["staff", "manager", "owner"], BOSS = ["manager", "owner"], OWNER = ["owner"], DEVICES = ["pos", "partner", "camera"];
+class OpError extends Error { constructor(msg, code = 400) { super(msg); this.code = code; } }
+const fail = (msg, code) => { throw new OpError(msg, code); };
+const r2 = n => Math.round(n * 100) / 100;
+const str = (v, max = 200) => String(v == null ? "" : v).trim().slice(0, max);
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const phone10 = v => { let d = String(v || "").replace(/\D/g, ""); if (d.length === 12 && d.startsWith("91")) d = d.slice(2); if (d.length === 11 && d[0] === "0") d = d.slice(1); return /^[6-9]\d{9}$/.test(d) ? d : ""; };
+const vec = v => Array.isArray(v) && v.length >= 32 && v.length <= 2048 && v.every(x => typeof x === "number" && Number.isFinite(x)) ? v.map(x => Math.round(x * 1e4) / 1e4) : null;
+function cosine(a, b) { if (!a || !b || a.length !== b.length) return -1; let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return x && y ? d / Math.sqrt(x * y) : -1; }
+function metres(a, b) { const R = 6371000, r = Math.PI / 180, p = (b.lat - a.lat) * r, q = (b.lng - a.lng) * r; const h = Math.sin(p / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(q / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h))); }
+// same rounding as the billing screen, so slip, QR and bill always agree
+function orderTotal(lines, incl) { let sub = 0, tax = 0; for (const l of lines) { const x = l.price * l.qty; if (incl) { const b = x / (1 + l.gst / 100); sub += b; tax += x - b; } else { sub += x; tax += x * l.gst / 100; } } return Math.round(sub + tax); }
+
+function blank() {
+  return {v: 1, settings: {lat: null, lng: null, radius: 150, grace: 10, autoStock: true, faceDays: 30, faceMatch: 0.65, payWindow: 120, needItem: true},
+    staff: [], sessions: [], pairing: [], fails: {}, attendance: [], expenses: [], stock: [], porders: [], alerts: [], watch: [], voicelog: [], visits: [],
+    hub: {t: 0, menu: [], ingredients: [], shop: {name: "BolPOS", upi: "", incl: false}, days: {}, payments: []}, seq: {}};
+}
+
+// env: load() -> data|null, save(data), now(), id(bytes) -> hex, hash(text, salt) -> string, delClip(id), setupCode (server only), local (true = one-browser demo)
+function createCore(env) {
+  const D = Object.assign(blank(), env.load() || {});
+  D.settings = Object.assign(blank().settings, D.settings); D.hub = Object.assign(blank().hub, D.hub);
+  const now = () => env.now(), tz = (env.tzMin == null ? 330 : env.tzMin) * 60e3; // India time by default
+  const dayKey = t => new Date(t + tz).toISOString().slice(0, 10), dow = t => new Date(t + tz).getUTCDay(), minOfDay = t => { const d = new Date(t + tz); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  const next = key => { const k = key + ":" + dayKey(now()); if (D.seq.day !== dayKey(now())) D.seq = {day: dayKey(now())}; D.seq[k] = (D.seq[k] || 0) + 1; return D.seq[k]; };
+  const byId = id => D.staff.find(s => s.id === id);
+  const nameOf = id => (byId(id) || {}).name || "";
+  const pub = s => ({id: s.id, name: s.name, role: s.role, phone: s.phone, active: s.active, duty: s.duty || {}, voice: !!(s.voice && s.voice.length)});
+  const active = role => s => s.active && s.role === role;
+
+  // ---- who is calling ----
+  function whoIs(ctx) {
+    if (ctx.token) {
+      const h = env.hash(ctx.token, "session"), ses = D.sessions.find(x => x.h === h);
+      if (ses && ses.device) return {role: ses.device, device: true};
+      if (ses && now() - ses.t < 30 * DAY) { const s = byId(ses.sid); if (s && s.active) return {role: s.role, sid: s.id}; }
+    }
+    if (env.local && DEVICES.includes(ctx.dev)) return {role: ctx.dev, device: true};
+    return {role: "public"};
+  }
+  function newSession(extra) { const token = env.id(24); D.sessions.push({h: env.hash(token, "session"), t: now(), ...extra}); return token; }
+  // On a shared device the speaker is only trusted as "said to be": it is stored with how it was recognised.
+  const actor = (me, p) => me.sid ? {sid: me.sid, how: "login"} : (byId(p.sid) ? {sid: p.sid, how: p.how === "voice" ? "voice" : "picked"} : {sid: null, how: "device"});
+
+  function late(s, t) { const d = (s.duty || {})[dow(t)]; if (!d) return 0; const [h, m] = d[0].split(":").map(Number), x = minOfDay(t) - (h * 60 + m); return x > D.settings.grace ? x : 0; }
+  function place(p) {
+    const s = D.settings, lat = Number(p.lat), lng = Number(p.lng), has = p.lat != null && p.lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    if (!has) return {t: now(), at: "unknown"};
+    const o = {t: now(), lat, lng, acc: Math.round(num(p.acc))};
+    if (s.lat == null) return {...o, at: "unset"};
+    o.dist = metres(s, o); o.at = o.dist <= s.radius + Math.min(o.acc, 100) ? "shop" : "away"; return o;
+  }
+
+  // ---- "Partner verifies the bill" ----
+  function checkStock(x) {
+    const out = [], ings = D.hub.ingredients;
+    if (!x.lines.length) out.push("No items found");
+    for (const l of x.lines) {
+      const i = ings.find(i => i.id === l.ing);
+      if (!i) { out.push(`"${l.name}" is not in the stock list`); continue; }
+      if (!(l.qty > 0)) { out.push(`${i.name}: quantity missing`); continue; }
+      if (i.usual && l.qty > i.usual * 3) out.push(`${i.name}: ${l.qty} ${i.unit} is over 3 times the usual ${i.usual}`);
+      else if (!i.usual && i.low && l.qty > i.low * 20) out.push(`${i.name}: ${l.qty} ${i.unit} looks very high`);
+      if (l.amount > 0 && i.rate) { const rate = l.amount / l.qty; if (rate > i.rate * 1.4 || rate < i.rate * 0.6) out.push(`${i.name}: ₹${r2(rate)} per ${i.unit}, last time ₹${r2(i.rate)}`); }
+    }
+    const sum = r2(x.lines.reduce((a, l) => a + (l.amount || 0), 0));
+    if (x.source === "photo" && x.total > 0 && sum > 0 && (sum > x.total * 1.05 || sum < x.total * 0.75)) out.push(`Items add up to ₹${sum}, but the bill says ₹${x.total}`);
+    const key = y => y.lines.map(l => l.ing + ":" + l.qty).sort().join("|");
+    if (D.stock.some(y => y !== x && y.status !== "rejected" && now() - y.t < DAY && key(y) === key(x) && y.supplier.toLowerCase() === x.supplier.toLowerCase())) out.push("Same bill was already added in the last 24 hours");
+    return out;
+  }
+  const cleanLines = a => (Array.isArray(a) ? a : []).slice(0, 80).map(l => { const i = D.hub.ingredients.find(i => i.id === l.ing); return {name: str(l.name || (i || {}).name, 80), ing: i ? i.id : "", qty: Math.max(0, num(l.qty)), unit: i ? i.unit : str(l.unit, 10), amount: Math.max(0, num(l.amount)), exp: /^\d{4}-\d\d-\d\d$/.test(l.exp || "") ? l.exp : ""}; });
+  function addExpense(a, amount, note, mode, extra) { const e = {id: env.id(6), t: now(), sid: a.sid, how: a.how, amount: r2(amount), note, mode, ...extra}; D.expenses.push(e); return e; }
+
+  // ---- partner orders ----
+  const findOrder = id => D.porders.find(o => o.id === id) || fail("Order not found", 404);
+  const payLink = o => D.hub.shop.upi ? `upi://pay?pa=${encodeURIComponent(D.hub.shop.upi)}&pn=${encodeURIComponent(D.hub.shop.name)}&am=${o.total.toFixed(2)}&cu=INR&tr=${o.ref}&tn=${encodeURIComponent("Order " + o.no)}` : null;
+  // the UPI link leaves the server only after the customer's name and number are stored
+  const viewOrder = o => ({id: o.id, no: o.no, t: o.t, lines: o.lines, total: o.total, pay: o.pay, status: o.status, token: o.token || null, ready: !!o.ready, parentNo: o.parentNo || null, named: !!o.customer, link: o.customer && o.status === "waiting" ? payLink(o) : null, upi: !!D.hub.shop.upi, shop: D.hub.shop.name});
+  const listOrder = o => ({...viewOrder(o), customer: o.customer || null, billNo: o.billNo || null, ref: o.ref});
+
+  const alertView = a => ({id: a.id, t: a.t, kind: a.kind, note: a.note, clips: a.clips, status: a.status, seen: Object.keys(a.seen || {}), by: nameOf(a.by), decidedAt: a.decidedAt, hasFace: !!a.face, first: a.first || null});
+  function dropClips(a) { for (const c of a.clips || []) env.delClip && env.delClip(c); a.clips = []; }
+
+  function sweep() {
+    const t = now(), s = D.settings; if (D.swept && t - D.swept < 6e4) return false; D.swept = t;
+    for (const o of D.porders) if (o.status === "waiting" && t - o.t > 3 * 36e5) o.status = "cancelled";
+    for (const a of D.alerts) { // faces and clips never stay longer than they are needed
+      if (a.status === "new" && t - a.t > 7 * DAY) { a.status = "expired"; a.face = null; dropClips(a); }
+      if (a.status === "confirmed" && t - a.t > s.faceDays * DAY) { a.face = null; dropClips(a); }
+    }
+    D.watch = D.watch.filter(w => w.until > t);
+    D.porders = D.porders.filter(o => t - o.t < 60 * DAY); D.alerts = D.alerts.filter(a => t - a.t < 180 * DAY); D.visits = D.visits.filter(v => t - v.t < 60 * DAY);
+    D.voicelog = D.voicelog.filter(v => t - v.t < 60 * DAY).slice(-5000); D.stock = D.stock.filter(x => t - x.t < 400 * DAY); D.attendance = D.attendance.filter(x => t - x.in.t < 400 * DAY); D.expenses = D.expenses.filter(x => t - x.t < 400 * DAY);
+    D.sessions = D.sessions.filter(x => x.device || t - x.t < 30 * DAY); D.pairing = D.pairing.filter(x => t - x.t < 9e5);
+    for (const k of Object.keys(D.hub.days)) if (new Date(k).getTime() < t - 400 * DAY) delete D.hub.days[k];
+    return true;
+  }
+
+
+  const ops = {
+    // ---- first start and login ----
+    status: [null, (p, me) => ({ready: D.staff.some(active("owner")), role: me.role, me: me.sid ? pub(byId(me.sid)) : null, shop: D.hub.shop.name, needsCode: !!env.setupCode, local: !!env.local})],
+    "owner.create": [null, p => {
+      if (D.staff.some(active("owner"))) fail("An owner already exists", 403);
+      if (env.setupCode && String(p.code || "") !== env.setupCode) fail("Wrong setup code", 403);
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number"); if (!/^\d{6,12}$/.test(p.pin || "")) fail("Owner PIN must be at least 6 digits");
+      const salt = env.id(8), s = {id: env.id(6), name, phone: ph, role: "owner", active: true, duty: {}, salt, pin: env.hash(p.pin, salt)}; D.staff.push(s);
+      return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    login: [null, p => {
+      const ph = phone10(p.phone), key = ph || "bad", f = D.fails[key] || {n: 0, t: 0};
+      if (f.n >= 5 && now() - f.t < 9e5) fail("Too many wrong tries. Wait 15 minutes.", 429);
+      const s = D.staff.find(s => s.active && s.phone === ph && ph);
+      if (!s || env.hash(String(p.pin || ""), s.salt) !== s.pin) { D.fails[key] = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; if (Object.keys(D.fails).length > 2000) D.fails = {}; throw Object.assign(new OpError("Wrong number or PIN", 401), {keep: true}); }
+      if (p.app && p.app !== s.role) fail(`This is the ${p.app} app. Your account is for the ${s.role} app.`, 403);
+      delete D.fails[key]; return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    logout: [null, (p, me, ctx) => { const h = ctx.token && env.hash(ctx.token, "session"); D.sessions = D.sessions.filter(x => x.h !== h); return {}; }],
+    "device.pair": [null, p => {
+      const f = D.fails.pair || {n: 0, t: 0}; if (f.n >= 10 && now() - f.t < 9e5) fail("Too many wrong codes. Wait 15 minutes.", 429);
+      const x = D.pairing.find(x => x.code === String(p.code || "").toUpperCase().trim() && now() - x.t < 9e5);
+      if (!x) { D.fails.pair = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; throw Object.assign(new OpError("Wrong or expired code", 401), {keep: true}); }
+      D.pairing = D.pairing.filter(y => y !== x); return {token: newSession({device: x.kind, id: env.id(4)}), kind: x.kind};
+    }],
+    "device.code": [OWNER, p => { if (!DEVICES.includes(p.kind)) fail("Unknown device"); const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", h = env.id(8); let code = ""; for (let i = 0; i < 8; i++) code += A[parseInt(h.substr(i * 2, 2), 16) % 32]; D.pairing.push({code, kind: p.kind, t: now()}); return {code}; }],
+    "device.list": [OWNER, () => D.sessions.filter(x => x.device).map(x => ({id: x.id, kind: x.device, t: x.t}))],
+    "device.remove": [OWNER, p => { D.sessions = D.sessions.filter(x => !(x.device && x.id === p.id)); return {}; }],
+
+    // ---- people ----
+    "staff.list": [[...BOSS, "pos"], () => D.staff.filter(s => s.active).map(pub)],
+    "staff.save": [OWNER, (p, me) => {
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number");
+      if (!STAFF.includes(p.role)) fail("Pick a role"); if (D.staff.some(s => s.active && s.phone === ph && s.id !== p.id)) fail("That number is already used");
+      let s = p.id && byId(p.id); if (p.id && !s) fail("Not found", 404);
+      if (!s && !p.pin) fail("Set a PIN"); if (p.pin && !(p.role === "owner" ? /^\d{6,12}$/ : /^\d{4,12}$/).test(p.pin)) fail(p.role === "owner" ? "Owner PIN must be at least 6 digits" : "PIN must be at least 4 digits");
+      if (s && s.id === me.sid && p.role !== "owner") fail("You can't remove your own owner access");
+      if (!s) { s = {id: env.id(6), active: true, duty: {}}; D.staff.push(s); }
+      if (s.role && s.role !== p.role) D.sessions = D.sessions.filter(x => x.sid !== s.id);
+      Object.assign(s, {name, phone: ph, role: p.role});
+      if (p.pin) { s.salt = env.id(8); s.pin = env.hash(p.pin, s.salt); D.sessions = D.sessions.filter(x => x.sid !== s.id || s.id === me.sid); }
+      if (p.duty && typeof p.duty === "object") { s.duty = {}; for (let d = 0; d < 7; d++) { const x = p.duty[d]; if (Array.isArray(x) && x.every(y => /^([01]\d|2[0-3]):[0-5]\d$/.test(y)) && x.length === 2) s.duty[d] = x; } }
+      return pub(s);
+    }],
+    "staff.remove": [OWNER, (p, me) => { const s = byId(p.id) || fail("Not found", 404); if (s.id === me.sid) fail("You can't remove yourself"); s.active = false; s.voice = null; D.sessions = D.sessions.filter(x => x.sid !== s.id); return {}; }],
+
+    // ---- voice identity ----
+    "voice.enroll": [[...STAFF, "pos"], (p, me) => {
+      const id = me.role === "staff" ? me.sid : (p.sid || me.sid), s = byId(id) || fail("Pick a staff member"); if (!p.consent) fail("The staff member has to agree first");
+      const v = (Array.isArray(p.voice) ? p.voice : []).map(vec); if (v.length < 2 || v.some(x => !x)) fail("Record the sentences again"); s.voice = v.slice(0, 6); s.voiceAt = now(); return pub(s);
+    }],
+    "voice.forget": [STAFF, (p, me) => { const s = byId(me.role === "staff" ? me.sid : (p.sid || me.sid)) || fail("Not found", 404); s.voice = null; return pub(s); }],
+    "voice.who": [["pos", "partner"], p => { // best match has to clear the bar and beat the next person
+      const v = vec(p.voice); if (!v) return {sid: null, score: 0}; const all = D.staff.filter(s => s.active && s.voice && s.voice.length).map(s => ({s, score: s.voice.map(x => cosine(v, x)).sort((a, b) => b - a).slice(0, 2).reduce((a, x, _, l) => a + x / l.length, 0)})).sort((a, b) => b.score - a.score);
+      const a = all[0], b = all[1]; if (!a) return {sid: null, score: 0, none: true}; const ok = a.score >= 0.5 && (!b || a.score - b.score >= 0.06); return {sid: ok ? a.s.id : null, name: ok ? a.s.name : "", score: r2(a.score)};
+    }],
+    "voice.log": [["pos", "partner", ...STAFF], (p, me) => { const a = actor(me, p); D.voicelog.push({t: now(), sid: a.sid, how: a.how, score: r2(num(p.score)), text: str(p.text, 300), at: me.role}); return {}; }],
+    "voice.list": [BOSS, p => D.voicelog.slice(-300).reverse().map(v => ({...v, name: nameOf(v.sid)}))],
+
+    // ---- attendance ----
+    "att.me": [STAFF, (p, me) => { const s = byId(me.sid), mine = D.attendance.filter(a => a.sid === me.sid).slice(-31).reverse(); return {duty: s.duty || {}, open: mine.find(a => !a.out) || null, list: mine, today: dow(now())}; }],
+    "att.in": [STAFF, (p, me) => { if (D.attendance.some(a => a.sid === me.sid && !a.out)) fail("You are already checked in"); const s = byId(me.sid), a = {id: env.id(6), sid: me.sid, in: place(p), out: null}; a.late = late(s, a.in.t); D.attendance.push(a); return a; }],
+    "att.out": [STAFF, (p, me) => { const a = D.attendance.find(a => a.sid === me.sid && !a.out) || fail("You are not checked in"); a.out = place(p); a.mins = Math.round((a.out.t - a.in.t) / 6e4); return a; }],
+    "att.day": [BOSS, p => { const day = p.day || dayKey(now()), d = new Date(day + "T00:00:00Z").getUTCDay(), today = day === dayKey(now()); return D.staff.filter(s => s.active || D.attendance.some(a => a.sid === s.id && dayKey(a.in.t) === day)).filter(s => s.role !== "owner").map(s => { const list = D.attendance.filter(a => a.sid === s.id && dayKey(a.in.t) === day), duty = (s.duty || {})[d] || null; return {id: s.id, name: s.name, role: s.role, duty, list, missing: !list.length && !!duty && (!today || minOfDay(now()) > +duty[0].slice(0, 2) * 60 + +duty[0].slice(3) + D.settings.grace)}; }); }],
+
+    // ---- cash spent ----
+    "exp.add": [[...STAFF, "pos", "partner"], (p, me) => { const a = actor(me, p), amt = num(p.amount), note = str(p.note, 120); if (!(amt > 0) || amt > 1e6) fail("Enter the amount"); if (!note) fail("Say what it was for"); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403); return addExpense(a, amt, note, ["cash", "upi", "bank"].includes(p.mode) ? p.mode : "cash", {src: p.src === "voice" ? "voice" : "typed"}); }],
+    "exp.list": [[...STAFF, "pos"], (p, me) => { const day = p.day || dayKey(now()); return D.expenses.filter(e => dayKey(e.t) === day && (me.role !== "staff" || e.sid === me.sid)).map(e => ({...e, name: nameOf(e.sid)})).reverse(); }],
+    "exp.cancel": [STAFF, (p, me) => { const e = D.expenses.find(e => e.id === p.id) || fail("Not found", 404); if (me.role === "staff" && (e.sid !== me.sid || now() - e.t > 6e5)) fail("Ask the manager to cancel this", 403); e.void = true; e.voidBy = me.sid; return {}; }],
+
+    // ---- goods received ----
+    "stock.items": [[...STAFF, "partner"], () => D.hub.ingredients.map(({id, name, unit, aliases, stock, low}) => ({id, name, unit, aliases, stock, low}))],
+    "stock.submit": [[...STAFF, "partner"], (p, me) => {
+      const a = actor(me, p); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403);
+      const x = {id: env.id(6), t: now(), sid: a.sid, how: a.how, source: ["photo", "voice", "typed"].includes(p.source) ? p.source : "typed", supplier: str(p.supplier, 80), lines: cleanLines(p.lines), total: Math.max(0, num(p.total)), photo: /^[a-f0-9]{8,64}$/.test(p.photo || "") ? p.photo : "", cash: !!p.cash};
+      x.amount = r2(x.lines.reduce((s, l) => s + l.amount, 0)) || x.total; x.checks = checkStock(x); if (!x.lines.length) fail("Add at least one item");
+      if (x.cash && !(x.amount > 0)) fail("Enter the amount paid in cash");
+      x.status = !x.checks.length && D.settings.autoStock ? "approved" : "review"; D.stock.push(x);
+      if (x.cash) x.exp = addExpense(a, x.amount, "Stock: " + x.lines.map(l => l.name).join(", ").slice(0, 100), "cash", {src: x.source, stock: x.id}).id;
+      return {id: x.id, status: x.status, checks: x.checks};
+    }],
+    "stock.list": [[...STAFF, "pos"], (p, me) => D.stock.filter(x => me.role !== "staff" || x.sid === me.sid).slice(-60).reverse().map(x => ({...x, name: nameOf(x.sid)}))],
+    "stock.decide": [[...BOSS], (p, me) => { const x = D.stock.find(x => x.id === p.id) || fail("Not found", 404); if (x.status !== "review") fail("Already decided");
+      if (p.ok) { const ls = p.lines ? cleanLines(p.lines) : x.lines; if (!ls.some(l => l.ing && l.qty > 0)) fail("Match at least one item to the stock list"); x.lines = ls; x.amount = r2(ls.reduce((s, l) => s + l.amount, 0)) || x.total; x.status = "approved"; const e = D.expenses.find(e => e.id === x.exp); if (e) e.amount = x.amount; }
+      else { x.status = "rejected"; x.why = str(p.why, 120); const e = D.expenses.find(e => e.id === x.exp); if (e) { e.void = true; e.voidBy = me.sid; } }
+      x.by = me.sid; return {status: x.status}; }],
+
+    // ---- customer orders at the Partner ----
+    "partner.menu": [["partner"], () => ({shop: D.hub.shop, menu: D.hub.menu, t: D.hub.t, voices: D.staff.some(s => s.active && s.voice && s.voice.length)})],
+    "order.new": [["partner"], p => {
+      const lines = []; for (const l of (Array.isArray(p.lines) ? p.lines : []).slice(0, 40)) { const m = D.hub.menu.find(m => m.id === l.mid), q = Math.floor(num(l.qty)); if (!m || !(q > 0) || q > 99) fail("Something in the order is not on the menu"); if (m.off) fail(m.name + " is not available"); lines.push({mid: m.id, name: m.name, price: m.price, gst: m.gst, qty: q}); } // prices always come from the menu
+      if (!lines.length) fail("The order is empty"); const par = p.parent && D.porders.find(o => o.id === p.parent);
+      const o = {id: env.id(12), no: next("order"), t: now(), lines, total: orderTotal(lines, D.hub.shop.incl), pay: null, customer: null, ref: "BP" + env.id(8).toUpperCase(), status: "waiting", parentNo: par ? par.no : null}; D.porders.push(o); return viewOrder(o);
+    }],
+    "order.view": [null, p => viewOrder(findOrder(p.id))], // the id is a 96-bit secret printed only on that customer's slip
+    "order.cash": [["partner"], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); o.pay = "cash"; return viewOrder(o); }],
+    "order.customer": [null, p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); const name = str(p.name, 60), ph = phone10(p.phone); if (name.length < 2) fail("Enter your name"); if (!ph) fail("Enter a 10-digit mobile number"); if (!D.hub.shop.upi) fail("Online payment is not set up here. Please pay cash."); o.customer = {name, phone: ph, t: now()}; o.pay = "online"; return viewOrder(o); }],
+    "order.mine": [["partner"], () => D.porders.filter(o => dayKey(o.t) === dayKey(now()) && o.status !== "cancelled").slice(-20).map(viewOrder)],
+    "order.list": [["pos", ...BOSS], () => D.porders.filter(o => now() - o.t < DAY).map(listOrder).reverse()],
+    "order.paid": [["pos", ...BOSS], (p, me) => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); if (!["cash", "upi"].includes(p.mode)) fail("Cash or UPI?"); if (p.mode === "upi" && !o.customer) fail("Customer has not entered name and number yet"); o.pay = p.mode === "cash" ? "cash" : "online"; o.mode = p.mode; o.status = "paid"; o.paidAt = now(); o.paidBy = me.sid || "pos"; o.token = "P" + next("token"); return listOrder(o); }],
+    "order.cancel": [["pos", "partner", ...BOSS], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("Already paid. Use refund on the bill."); o.status = "cancelled"; return {}; }],
+    "order.ready": [["pos"], p => { const o = findOrder(p.id); o.ready = true; return {}; }],
+
+    // ---- the billing screen (one per shop) is the only writer of bills and stock ----
+    "hub.push": [["pos"], p => {
+      const h = D.hub; h.t = now();
+      if (p.shop) h.shop = {name: str(p.shop.name, 80), upi: str(p.shop.upi, 80), incl: !!p.shop.incl};
+      if (Array.isArray(p.menu)) h.menu = p.menu.slice(0, 2000).map(m => ({id: str(m.id, 40), name: str(m.name, 80), cat: str(m.cat, 40), price: Math.max(0, num(m.price)), gst: num(m.gst), aliases: str(m.aliases, 200), off: !!m.off, recipe: []}));
+      if (Array.isArray(p.ingredients)) h.ingredients = p.ingredients.slice(0, 3000).map(i => ({id: str(i.id, 40), name: str(i.name, 80), unit: str(i.unit, 10), aliases: str(i.aliases, 200), stock: num(i.stock), low: num(i.low), rate: num(i.rate), usual: num(i.usual)}));
+      if (p.days) for (const k of Object.keys(p.days)) if (/^\d{4}-\d\d-\d\d$/.test(k)) h.days[k] = p.days[k];
+      if (Array.isArray(p.payments)) h.payments = p.payments.slice(0, 300).map(x => ({t: num(x.t), billNo: num(x.billNo)}));
+      return {};
+    }],
+    "hub.pull": [["pos"], () => ({stock: D.stock.filter(x => x.status === "approved").map(x => ({...x, name: nameOf(x.sid)})), orders: D.porders.filter(o => o.status === "paid").map(o => ({...listOrder(o), mode: o.mode, paidAt: o.paidAt})), waiting: D.porders.filter(o => o.status === "waiting").map(listOrder),
+      expenses: D.expenses.filter(e => !e.void && now() - e.t < 45 * DAY).map(({id, t, amount, note, mode, sid}) => ({id, t, amount, note, mode, name: nameOf(sid)})), alerts: D.alerts.filter(a => a.status === "new").length, review: D.stock.filter(x => x.status === "review").length, voices: D.staff.filter(s => s.active && s.voice && s.voice.length).length})],
+    "hub.ack": [["pos"], p => { for (const id of p.stock || []) { const x = D.stock.find(x => x.id === id); if (x && x.status === "approved") x.status = "added"; } for (const x of p.orders || []) { const o = D.porders.find(o => o.id === x.id); if (o && o.status === "paid") { o.status = "done"; o.billNo = num(x.billNo); } } return {}; }],
+
+    // ---- camera ----
+    "cam.sync": [["camera"], () => { const s = D.settings; return {payWindow: s.payWindow, needItem: s.needItem, watching: D.watch.length, shop: D.hub.shop.name, now: now(), payments: D.hub.payments.filter(x => now() - x.t < 36e5).map(x => x.t), hub: D.hub.t}; }],
+    "cam.visit": [["camera"], p => { D.visits.push({t: now(), secs: num(p.secs), paid: !!p.paid}); return {}; }],
+    "cam.face": [["camera"], p => { const f = vec(p.face); if (!f) return {match: null}; let best = null, sc = 0; for (const w of D.watch) { const c = cosine(f, w.face); if (c > sc) { sc = c; best = w; } } if (!best || sc < D.settings.faceMatch) return {match: null, score: r2(sc)}; const quiet = best.last && now() - best.last < 6e5; if (!quiet) best.last = now(); return {match: best.id, score: r2(sc), quiet: !!quiet}; }],
+    "cam.alert": [["camera"], p => {
+      if (!["unpaid", "repeat"].includes(p.kind)) fail("Unknown alert"); const clips = (Array.isArray(p.clips) ? p.clips : []).filter(c => /^[a-f0-9]{8,64}$/.test(c)).slice(0, 6); if (!clips.length) fail("An alert needs a video clip");
+      const w = p.kind === "repeat" && D.watch.find(w => w.id === p.match); if (p.kind === "repeat" && !w) fail("Not on the watch list");
+      const a = {id: env.id(6), t: now(), kind: p.kind, note: str(p.note, 200), clips, face: p.kind === "unpaid" ? vec(p.face) : null, status: "new", seen: {}, first: w ? w.t : null, watch: w ? w.id : null}; D.alerts.push(a); return {id: a.id};
+    }],
+    "alert.list": [[...STAFF, "pos"], () => D.alerts.slice(-60).reverse().map(alertView)],
+    "alert.seen": [STAFF, (p, me) => { const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); a.seen[me.sid] = now(); return {}; }],
+    "alert.decide": [BOSS, (p, me) => {
+      const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); if (a.status !== "new") fail("Already decided"); if (!a.seen[me.sid]) fail("Watch the clip first");
+      a.by = me.sid; a.decidedAt = now(); a.status = p.ok ? "confirmed" : "dismissed";
+      if (p.ok && a.kind === "unpaid" && a.face) D.watch.push({id: env.id(6), alert: a.id, face: a.face, t: a.t, until: now() + D.settings.faceDays * DAY});
+      if (!p.ok) { dropClips(a); if (a.kind === "repeat" && p.wrongPerson) D.watch = D.watch.filter(w => w.id !== a.watch); }
+      a.face = null; return {status: a.status, watching: D.watch.length};
+    }],
+    "watch.list": [OWNER, () => D.watch.map(w => ({id: w.id, t: w.t, until: w.until, alert: w.alert}))],
+    "watch.remove": [OWNER, p => { D.watch = D.watch.filter(w => w.id !== p.id); return {}; }],
+
+    // ---- reports and settings ----
+    report: [BOSS, p => {
+      const day = /^\d{4}-\d\d-\d\d$/.test(p.day || "") ? p.day : dayKey(now()), on = t => dayKey(t) === day, h = D.hub.days[day] || {sales: 0, bills: 0, cash: 0, upi: 0, card: 0, credit: 0, refunds: 0, items: [], waste: [], wasteValue: 0};
+      const exp = D.expenses.filter(e => !e.void && on(e.t)).map(e => ({...e, name: nameOf(e.sid)})), spent = r2(exp.reduce((a, e) => a + e.amount, 0)), v = D.visits.filter(v => on(v.t));
+      return {day, ...h, expenses: exp, spent, left: r2(h.sales - spent), visits: v.length, visitsPaid: v.filter(x => x.paid).length, alerts: D.alerts.filter(a => on(a.t)).length, stock: D.stock.filter(x => on(x.t)).length, hubAt: D.hub.t, review: D.stock.filter(x => x.status === "review").length, newAlerts: D.alerts.filter(a => a.status === "new").length};
+    }],
+    "set.get": [OWNER, () => ({...D.settings})],
+    "set.save": [OWNER, p => { const s = D.settings, lim = (k, a, b) => { if (p[k] != null) s[k] = Math.min(b, Math.max(a, num(p[k]))); }; if (p.lat != null && Math.abs(num(p.lat)) <= 90 && Math.abs(num(p.lng)) <= 180) { s.lat = num(p.lat); s.lng = num(p.lng); } lim("radius", 30, 2000); lim("grace", 0, 120); lim("faceDays", 1, 90); lim("payWindow", 15, 900); if (p.autoStock != null) s.autoStock = !!p.autoStock; if (p.needItem != null) s.needItem = !!p.needItem; return {...s}; }],
+  };
+
+  const READ = new Set(["status", "device.list", "staff.list", "voice.who", "voice.list", "att.me", "att.day", "exp.list", "stock.items", "stock.list", "partner.menu", "order.view", "order.mine", "order.list", "hub.pull", "cam.sync", "alert.list", "watch.list", "report", "set.get"]);
+  // Who may store or open a file (photos of bills, camera clips)
+  const canClip = (ctx, write) => { const r = whoIs(ctx).role; return write ? [...STAFF, "camera"].includes(r) : STAFF.includes(r); };
+  function clipFor(ctx, id) { const me = whoIs(ctx); if (!STAFF.includes(me.role)) return false; if (D.alerts.some(a => a.clips.includes(id))) return true; return D.stock.some(x => x.photo === id && (me.role !== "staff" || x.sid === me.sid)); }
+  function call(op, p, ctx = {}) {
+    const def = Object.prototype.hasOwnProperty.call(ops, op) && ops[op]; if (!def) fail("Unknown request", 404);
+    const me = whoIs(ctx); if (def[0] && !def[0].includes(me.role)) fail(me.role === "public" ? "Please sign in" : "Not allowed for " + me.role, me.role === "public" ? 401 : 403);
+    const swept = sweep();
+    try { const out = def[1](p || {}, me, ctx); if (swept || !READ.has(op)) env.save(D); return out === undefined ? {} : JSON.parse(JSON.stringify(out)); }
+    catch (e) { if (e.keep) env.save(D); throw e; }
+  }
+  return {call, role: ctx => whoIs(ctx).role, canClip, clipFor, data: D};
+}
+
+// ---- what we ask Claude (used by the server, or by the browser in the one-device demo) ----
+function aiRequest(kind, a) {
+  const obj = (props) => ({type: "object", additionalProperties: false, required: Object.keys(props), properties: props}), S = {type: "string"}, N = {type: "number"};
+  if (kind === "bill") return {schema: obj({supplier: S, total: N, items: {type: "array", items: obj({name: S, match: S, qty: N, unit: S, amount: N})}}), content: [
+    {type: "image", source: {type: "base64", media_type: "image/jpeg", data: a.image}},
+    {type: "text", text: `This is a photo of a supplier bill for an Indian restaurant. List every purchased line item.
+For each: name as printed, qty as a number, unit (kg, g, l, ml or pcs), and line amount in rupees (0 if not shown).
+"match" must be the exact name of the closest item from this stock list, or "" if none fits: ${a.items.map(i => `${i.name} (${i.unit})`).join(", ")}.
+Hindi/regional names count (e.g. pyaz = Onion). supplier = shop name on the bill, or "". total = grand total printed on the bill, or 0.`}]};
+  if (kind === "command") return {schema: obj({action: {type: "string", enum: ["stock_in", "stock_used", "stock_wasted", "stock_query", "expense", "order", "print_bill", "send_kot", "settle", "today_sales", "scan_bill", "unknown"]}, table: S, pay_mode: {type: "string", enum: ["cash", "upi", "card", ""]}, amount: N, note: S, lines: {type: "array", items: obj({name: S, qty: N, unit: S})}, reply: S}), content: [{type: "text", text:
+    `You turn a spoken command from ${a.customer ? "a customer ordering" : "staff"} at an Indian restaurant into a POS action. It may be in Hindi, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, Malayalam, English or a mix, in any script.
+Stock items (name [unit]): ${a.items.map(i => `${i.name} [${i.unit}]`).join("; ")}
+Menu dishes: ${a.menu.join("; ")}
+Rules: "name" must be copied exactly from the stock list (for stock actions) or the menu (for orders); use "" if nothing fits. "qty" is a number; "unit" is kg, g, l, ml, pcs or "" (for dishes). "table" is like "T3" for table 3, "TA" for takeaway/parcel, or "" if not said. stock_in = stock received or added, stock_used = used up, stock_wasted = spoiled or thrown away, stock_query = asking how much is left (put the item in lines). expense = money spent (milk, LPG, repairs): put rupees in "amount" and what it was for in "note"; otherwise amount 0 and note "". "reply" = a short confirmation of what you understood, in the same language and script the speaker used.${a.customer ? ' Only "order" or "unknown" are allowed.' : ""}
+Spoken: ${a.text}`}]};
+  throw new OpError("Unknown request");
+}
+const api = {createCore, OpError, aiRequest, cosine, metres, orderTotal, phone10, STAFF, DEVICES};
+if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BolCore = api;
+})(typeof self !== "undefined" ? self : globalThis);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const rs = n => (n < 0 ? "−₹" : "₹") + Math.abs(Math.round((n || 0) * 100) / 100).toLocaleString("en-IN", {maximumFractionDigits: 2});
+const fmtQty = n => String(Math.round(n * 1000) / 1000);
+const timeStr = t => new Date(t).toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit"});
+const dayStr = t => new Date(t).toLocaleDateString("en-IN", {day: "2-digit", month: "short"});
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+function toast(m, ms = 3000) { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", ms); }
+function openOv(h) { $("#ovBox").innerHTML = h; $("#ov").classList.add("on"); }
+function closeOv() { $("#ov").classList.remove("on"); $("#ovBox").innerHTML = ""; }
+const qrImg = (text, cell = 6) => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createDataURL(cell, 8); };
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, 4500); } };
+// A screen (billing, Partner, camera) is paired once with a code made in the owner app.
+function pairScreen(name) { return new Promise(res => { openOv(`<h2>Pair this ${esc(name)}</h2><p class="mute">Open the owner app, go to Settings, press "Add a device" and pick ${esc(name)}. Type the code here.</p><input id="pairCode" autocomplete="off" autocapitalize="characters" style="width:100%;font-size:24px;letter-spacing:4px" maxlength="8"><p id="pairErr" style="color:var(--bad)"></p><button class="p wide" id="pairGo">Pair</button>`); $("#pairGo").onclick = async () => { try { const r = await BP.api("device.pair", {code: $("#pairCode").value}); BP.setToken(r.token); closeOv(); res(); } catch (e) { $("#pairErr").textContent = e.message; } }; }); }
+async function startDevice(kind, name) {
+  await BP.init(kind);
+  if (BP.mode === "server") { const p = await (await fetch("api/ping")).json(); BP.serverAI = p.ai; BP.localModels = p.models; BP.camModels = p.camModels; BP.cctv = p.camera; const s = await BP.api("status"); if (s.role !== kind) await pairScreen(name); }
+}
+
+// Talks to the shared core: over the network when this page comes from a BolPOS server, otherwise inside this browser (demo on one device).
+const BP = (() => {
+  const LS = "bolpos_core"; let mode = "local", kind = "", tokenKey = "";
+  const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  // Demo mode only: keeps PINs from being readable at a glance. Real protection needs the server, which uses scrypt.
+  const weak = (t, s) => { let a = 0x811c9dc5, b = 5381; for (const c of s + "|" + t) { a = Math.imul(a ^ c.charCodeAt(0), 16777619); b = Math.imul(b, 33) ^ c.charCodeAt(0); } return (a >>> 0).toString(16) + (b >>> 0).toString(16); };
+  const localCore = () => BolCore.createCore({local: true, load: () => { try { return JSON.parse(get(LS)); } catch (e) { return null; } }, save: d => { try { localStorage.setItem(LS, JSON.stringify(d)); } catch (e) { throw new Error("This browser's storage is full"); } }, now: () => Date.now(), id: hex, hash: weak, delClip: id => idb("readwrite", s => s.delete(id)).catch(() => {})});
+  function idb(m, fn) { return new Promise((res, rej) => { const r = indexedDB.open("bolpos_clips", 1); r.onupgradeneeded = () => r.result.createObjectStore("c"); r.onerror = () => rej(r.error); r.onsuccess = () => { const t = r.result.transaction("c", m), q = fn(t.objectStore("c")); t.oncomplete = () => { r.result.close(); res(q && q.result); }; t.onerror = () => rej(t.error); }; }); }
+  const token = () => get(tokenKey), setToken = t => put(tokenKey, t);
+  async function init(k) {
+    kind = k;
+    try { const r = await fetch("api/ping", {cache: "no-store"}); const j = r.ok && await r.json(); if (j && j.bolpos) mode = "server"; } catch (e) {}
+    tokenKey = "bolpos_token_" + mode + "_" + k; return mode;
+  }
+  async function api(op, p = {}) {
+    if (mode === "local") return localCore().call(op, p, {token: token(), dev: kind});
+    let r; try { r = await fetch("api/op", {method: "POST", headers: {"content-type": "application/json", ...(token() ? {authorization: "Bearer " + token()} : {})}, body: JSON.stringify({op, p})}); } catch (e) { throw Object.assign(new Error("No connection to the server"), {offline: true}); }
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || "Server error " + r.status), {code: r.status}); return j;
+  }
+  async function putClip(blob) {
+    if (mode === "local") { const id = hex(12); await idb("readwrite", s => s.put(blob, id)); return id; }
+    const r = await fetch("api/clip", {method: "POST", headers: {"content-type": blob.type || "application/octet-stream", authorization: "Bearer " + token()}, body: blob}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Upload failed"); return j.id;
+  }
+  async function getClip(id) {
+    if (mode === "local") { const b = await idb("readonly", s => s.get(id)); if (!b) throw new Error("Clip not found"); return URL.createObjectURL(b); }
+    const r = await fetch("api/clip/" + id, {headers: {authorization: "Bearer " + token()}}); if (!r.ok) throw new Error("Clip not found"); return URL.createObjectURL(await r.blob());
+  }
+  // Reading bills and understanding other languages. On a server the key stays on the server.
+  const aiKey = () => { try { return JSON.parse(get("bolpos_v1")).settings.key || ""; } catch (e) { return ""; } };
+  const aiReady = () => mode === "server" ? BP.serverAI : !!aiKey();
+  async function ai(what, a) {
+    if (mode === "server") { const r = await fetch("api/ai", {method: "POST", headers: {"content-type": "application/json", authorization: "Bearer " + token()}, body: JSON.stringify({kind: what, a})}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Could not reach the assistant"); return j; }
+    if (!aiKey()) throw new Error("Add your Claude API key in the billing screen's Settings first");
+    const q = BolCore.aiRequest(what, a);
+    const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {"content-type": "application/json", "x-api-key": aiKey(), "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"},
+      body: JSON.stringify({model: "claude-opus-5-5", max_tokens: 8000, output_config: {effort: "low", format: {type: "json_schema", schema: q.schema}}, messages: [{role: "user", content: q.content}]})});
+    const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || "HTTP " + r.status); if (j.stop_reason !== "end_turn") throw new Error("could not finish reading");
+    return JSON.parse((j.content || []).filter(c => c.type === "text").map(c => c.text).join(""));
+  }
+  function shrink(file, max = 1600) {
+    return new Promise((res, rej) => { const img = new Image(); img.onerror = () => rej(new Error("That is not a photo")); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); c.toBlob(b => res(b), "image/jpeg", 0.85); }; img.src = URL.createObjectURL(file); });
+  }
+  const b64 = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result.split(",")[1]); f.readAsDataURL(blob); });
+  function here() { return new Promise(res => { if (!navigator.geolocation) return res({}); navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy}), () => res({}), {enableHighAccuracy: true, timeout: 12000, maximumAge: 15000}); }); }
+
+  // ---- speech to text ----
+  const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Android Chrome repeats the whole sentence in each new result: keep the longest, don't append
+  function join(results) { const parts = []; for (const r of results) { const t = r[0].transcript.trim(); if (!t) continue; const prev = parts[parts.length - 1]; if (prev && t.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length - 1] = t; else if (prev && prev.toLowerCase().startsWith(t.toLowerCase())) continue; else parts.push(t); } return parts.join(" "); }
+  // one spoken sentence; stops after a pause. Returns a stop() function.
+  function listen({lang, onPart, onEnd, first = 7000, gap = 2200}) {
+    const R = SR(); if (!R) { onEnd("", "nospeech"); return () => {}; }
+    const rec = new R(); rec.lang = lang || "hi-IN"; rec.interimResults = true; rec.continuous = true; let text = "", err = "", q; const arm = ms => { clearTimeout(q); q = setTimeout(() => rec.stop(), ms); };
+    rec.onstart = () => arm(first); rec.onresult = e => { text = join(e.results); onPart && onPart(text); arm(gap); }; rec.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") err = e.error; }; rec.onend = () => { clearTimeout(q); onEnd(text.trim(), err); };
+    try { rec.start(); } catch (e) { onEnd("", "busy"); } return () => { try { rec.stop(); } catch (e) {} };
+  }
+  let talking = 0; const quiet = [];
+  function say(text, lang = "hi-IN") { return new Promise(res => { let done = false; const end = () => { if (!done) { done = true; talking--; res(); } }; talking++; try { const u = new SpeechSynthesisUtterance(text); u.lang = lang; const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-") === lang); if (v) u.voice = v; u.onend = u.onerror = end; speechSynthesis.cancel(); speechSynthesis.speak(u); setTimeout(end, 1500 + text.length * 110); } catch (e) { end(); } }); }
+
+  // ---- who is speaking: CAM++ speaker model, runs on the device ----
+  const MODELS = () => mode === "server" && BP.localModels ? {wasm: "models/speaker-embedding.wasm", spk: "models/campplus.onnx"} : {wasm: "https://cdn.jsdelivr.net/npm/@sherpaw/speaker-identification@0.3.0/dist/prebuilt/speaker-embedding.wasm", spk: "https://huggingface.co/moeru-ai/sherpaw-campplus-zh-en-advanced/resolve/5fc23543ac94200ae77514cf1c40596c5d70f6e8/install/bin/wasm/preload.data"};
+  let ext = null;
+  async function cached(url) { try { const c = await caches.open("bolpos-models"); let r = await c.match(url); if (!r) { r = await fetch(url); if (!r.ok) throw new Error("model " + r.status); await c.put(url, r.clone()); } return new Uint8Array(await r.arrayBuffer()); } catch (e) { const r = await fetch(url); if (!r.ok) throw new Error("Could not load the voice model"); return new Uint8Array(await r.arrayBuffer()); } }
+  const voiceModel = () => ext || (ext = (async () => { const u = MODELS(), [m, wasm, spk] = await Promise.all([import("./vendor/speaker.mjs"), cached(u.wasm), cached(u.spk)]); return m.makeExtractor(wasm, spk); })().catch(e => { ext = null; throw e; }));
+  // keeps only the parts of a recording where someone speaks
+  function trim(x, rate) { const n = Math.round(rate * 0.03), e = []; for (let i = 0; i + n <= x.length; i += n) { let s = 0; for (let j = i; j < i + n; j++) s += x[j] * x[j]; e.push(Math.sqrt(s / n)); } const top = [...e].sort((a, b) => b - a)[Math.floor(e.length * 0.1)] || 0, out = new Float32Array(x.length); let k = 0; e.forEach((v, i) => { if (v > Math.max(0.004, top * 0.12)) { out.set(x.subarray(i * n, i * n + n), k); k += n; } }); return out.slice(0, k); }
+  async function embed(samples, rate) { const x = trim(samples, rate); if (x.length < rate * 1) return null; return Array.from((await voiceModel()).extract(x, rate)); }
+  // records microphone sound next to speech recognition (some Android phones allow only one of the two)
+  async function record() {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: false, autoGainControl: true}}), ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0; let buf = [], len = 0; const max = ctx.sampleRate * 20;
+    node.onaudioprocess = e => { const d = new Float32Array(e.inputBuffer.getChannelData(0)); buf.push(d); len += d.length; while (len - buf[0].length > max) len -= buf.shift().length; }; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const take = () => { const o = new Float32Array(len); let k = 0; for (const b of buf) { o.set(b, k); k += b.length; } return o; };
+    return {rate: ctx.sampleRate, clear: () => { buf = []; len = 0; }, take, stop: () => { const o = take(); stream.getTracks().forEach(t => t.stop()); ctx.close(); return o; }};
+  }
+  async function who(samples, rate) { const v = await embed(samples, rate); return v ? api("voice.who", {voice: v}) : {sid: null, score: 0}; }
+  return {init, api, ai, aiReady, serverAI: false, localModels: false, putClip, getClip, shrink, b64, here, listen, join, SR, say, talking: () => talking > 0, voiceModel, embed, record, who, token, setToken, get mode() { return mode; }};
+})();
+
+</script><script>
+"use strict";
+const ROLE = "owner"; let S = {menu: [], ingredients: [], settings: {}}, me = null, tab = "", hi = localStorage.getItem("bolpos_app_lang") !== "en"; const canMake = () => true;
+// Understands spoken and typed commands in English, Hinglish and Hindi. Shared by the billing screen, the Partner and the staff apps.
+// Needs a global S = {menu, ingredients} and canMake(dish, qty).
+// ---------- units ----------
+const UNIT_ALIASES = {kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", kilogram: "kg", kilograms: "kg", kilogramme: "kg",
+  g: "g", gm: "g", gms: "g", gram: "g", grams: "g", gramme: "g",
+  l: "l", lt: "l", ltr: "l", ltrs: "l", litre: "l", litres: "l", liter: "l", liters: "l",
+  ml: "ml", mls: "ml", millilitre: "ml", milliliter: "ml",
+  pcs: "pcs", pc: "pcs", piece: "pcs", pieces: "pcs", nos: "pcs", packet: "pcs", packets: "pcs", pkt: "pcs", pkts: "pcs", pack: "pcs", packs: "pcs",
+  dozen: "dozen"};
+function convert(qty, from, to) {
+  if (!from || from === to) return qty;
+  if (from === "dozen") return convert(qty * 12, "pcs", to);
+  if (from === "g" && to === "kg") return qty / 1000;
+  if (from === "kg" && to === "g") return qty * 1000;
+  if (from === "ml" && to === "l") return qty / 1000;
+  if (from === "l" && to === "ml") return qty * 1000;
+  return qty; // incompatible units: trust the number
+}
+
+// ---------- fuzzy matching ----------
+function norm(s) { return String(s).toLowerCase().replace(/[^a-z0-9.ऀ-ॿ ]/g, " ").replace(/(?<!\d)\.|\.(?!\d)/g, " ").replace(/\s+/g, " ").trim(); }
+const DV_V = {"अ": "a", "आ": "aa", "इ": "i", "ई": "ii", "उ": "u", "ऊ": "uu", "ए": "e", "ऐ": "ai", "ओ": "o", "औ": "au", "ऋ": "ri", "ऑ": "o"};
+const DV_M = {"ा": "aa", "ि": "i", "ी": "ii", "ु": "u", "ू": "uu", "े": "e", "ै": "ai", "ो": "o", "ौ": "au", "ृ": "ri", "ॉ": "o", "ॅ": "e"};
+const DV_C = {"क": "k", "ख": "kh", "ग": "g", "घ": "gh", "ङ": "n", "च": "ch", "छ": "chh", "ज": "j", "झ": "jh", "ञ": "n", "ट": "t", "ठ": "th", "ड": "d", "ढ": "dh", "ण": "n",
+  "त": "t", "थ": "th", "द": "d", "ध": "dh", "न": "n", "प": "p", "फ": "ph", "ब": "b", "भ": "bh", "म": "m", "य": "y", "र": "r", "ल": "l", "व": "v", "श": "sh", "ष": "sh", "स": "s", "ह": "h",
+  "क़": "q", "ख़": "kh", "ग़": "g", "ज़": "z", "ड़": "r", "ढ़": "rh", "फ़": "f"};
+const NUKTA = {"ज": "z", "फ": "f", "ड": "r", "ढ": "rh", "क": "q", "ख": "kh", "ग": "g"};
+// Devanagari -> rough Latin, good enough for fuzzy matching ("प्याज" -> "pyaaj", "पनीर" -> "paniir")
+function translit(text) {
+  let out = "", pend = false, last = "";
+  const flush = () => { if (pend) out += "a"; pend = false; };
+  for (const ch of text.normalize("NFC")) {
+    if (DV_C[ch]) { flush(); out += DV_C[ch]; pend = true; last = ch; }
+    else if (ch === "़") { if (NUKTA[last]) { out = out.slice(0, out.length - DV_C[last].length) + NUKTA[last]; } }
+    else if (DV_M[ch]) { out += DV_M[ch]; pend = false; }
+    else if (ch === "्") pend = false;
+    else if (ch === "ं" || ch === "ँ") { flush(); out += "n"; }
+    else if (ch === "ः") { flush(); out += "h"; }
+    else if (DV_V[ch]) { flush(); out += DV_V[ch]; }
+    else if (ch >= "०" && ch <= "९") { flush(); out += String(ch.charCodeAt(0) - 0x966); }
+    else if (ch === "।") { flush(); out += " "; }
+    else { if (/\s/.test(ch)) pend = false; else flush(); out += ch; } // schwa deletion at word end
+  }
+  return out; // final pending schwa dropped
+}
+// collapse spelling differences between Hinglish, English and transliterated Hindi
+function phon(s) {
+  return s.replace(/aa/g, "a").replace(/ee|ii/g, "i").replace(/oo|uu/g, "u").replace(/w/g, "v").replace(/ph/g, "f").replace(/z/g, "j").replace(/chh/g, "ch")
+    .replace(/sh/g, "s").replace(/([kgtdb])h/g, "$1").replace(/q/g, "k").replace(/ay\b/g, "ai").replace(/(.)\1+/g, "$1");
+}
+function singular(w) { return w.length > 3 && w.endsWith("es") && !w.endsWith("ses") ? w.slice(0, -2) : (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w); }
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j-1] + 1, prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+function sim(q, c) {
+  q = phon(norm(translit(String(q))).split(" ").map(singular).join(" ")); c = phon(norm(translit(String(c))).split(" ").map(singular).join(" "));
+  if (!q || !c) return 0;
+  if (q === c) return 1;
+  if ((" " + c + " ").includes(" " + q + " ")) return 0.9 - Math.min(0.2, (c.length - q.length) / 60);
+  if ((" " + q + " ").includes(" " + c + " ")) return 0.82;
+  const qt = q.split(" "), ct = c.split(" ");
+  let hit = 0; for (const t of qt) if (ct.some(x => x === t || (t.length > 3 && lev(t, x) <= 1))) hit++;
+  const tok = (hit / qt.length) * 0.85 + (hit / ct.length) * 0.1;
+  const ed = 1 - lev(q, c) / Math.max(q.length, c.length);
+  return Math.max(tok, ed * 0.85);
+}
+function bestMatch(q, list) {
+  let best = null, score = 0;
+  for (const x of list) {
+    let s = sim(q, x.name);
+    if (x.aliases) { s = Math.max(s, sim(q, x.aliases) * 0.9); for (const a of x.aliases.split(/\s*[,;]\s*|\s+/)) if (a) s = Math.max(s, sim(q, a) * 0.92); }
+    if (s > score) { score = s; best = x; }
+  }
+  return {item: best, score};
+}
+
+// ---------- voice / text command parser ----------
+const NUMW = {zero: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+  thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100,
+  half: 0.5, quarter: 0.25,
+  ek: 1, do: 2, teen: 3, char: 4, chaar: 4, panch: 5, paanch: 5, chhe: 6, che: 6, chhah: 6, saat: 7, sat: 7, aath: 8, aat: 8, nau: 9, das: 10,
+  gyarah: 11, barah: 12, pandrah: 15, bees: 20, tees: 30, chalis: 40, pachas: 50, pachaas: 50, sau: 100,
+  aadha: 0.5, adha: 0.5, dedh: 1.5, dhai: 2.5, dhaai: 2.5, sawa: 1.25,
+  "डेढ़": 1.5, "ढाई": 2.5, "सवा": 1.25, "ग्यारह": 11, "बारह": 12, "पंद्रह": 15, "बीस": 20, "पच्चीस": 25, "तीस": 30, "चालीस": 40, "पचास": 50, "सौ": 100, "एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7, "आठ": 8, "नौ": 9, "दस": 10, "आधा": 0.5, "डेढ़": 1.5, "ढाई": 2.5};
+const HINDI_WORDS = {
+  "किलोग्राम": "kilo", "किलो": "kilo", "ग्राम": "gram", "लीटर": "litre", "मिलीलीटर": "ml", "पैकेट": "packet", "पीस": "piece", "दर्जन": "dozen", "नग": "piece",
+  "टेबल": "table", "टेबिल": "table", "मेज़": "table", "मेज": "table", "पार्सल": "parcel", "टेकअवे": "takeaway",
+  "आ गया": "received", "आ गई": "received", "आया": "received", "आई": "received", "आए": "received", "मिला": "received", "जमा करो": "add", "जमा": "add", "डालो": "add", "डाल दो": "add", "जोड़ो": "add", "जोड़ दो": "add", "जोड़": "add", "ऐड": "add",
+  "खराब": "wasted", "ख़राब": "wasted", "बर्बाद": "wasted", "फेंका": "wasted", "फेंक दिया": "wasted", "सड़ गया": "wasted", "इस्तेमाल": "used", "यूज़": "used", "खत्म": "used", "ख़त्म": "used", "निकाला": "used", "लगा": "used",
+  "कितना": "how much", "कितनी": "how much", "कितने": "how much", "बचा": "left", "बची": "left", "बचे": "left", "स्टॉक": "stock",
+  "बिल": "bill", "केओटी": "kot", "के ओ टी": "kot", "किचन": "kitchen", "रसोई": "kitchen", "भेजो": "send", "भेज दो": "send", "प्रिंट": "print", "निकालो": "print",
+  "नकद": "cash", "कैश": "cash", "यूपीआई": "upi", "कार्ड": "card", "पेमेंट": "payment", "भुगतान": "payment", "चुकता": "payment", "सेटल": "settle", "हो गया": "done",
+  "बिक्री": "sales", "सेल": "sales", "कमाई": "sales", "कलेक्शन": "sales", "आज": "today", "और": "and", "तथा": "and",
+  "चाय": "chai", "कॉफी": "coffee", "कॉफ़ी": "coffee", "सैंडविच": "sandwich", "बर्गर": "burger", "फ्राइज़": "fries", "फ्राइज": "fries", "मैगी": "maggi", "पाव भाजी": "pav bhaji", "पनीर": "paneer", "प्याज": "onion", "प्याज़": "onion", "टमाटर": "tomato", "दूध": "milk", "आलू": "potato", "चीनी": "sugar", "तेल": "oil", "मक्खन": "butter", "ब्रेड": "bread",
+  "चाहिए": "chahiye", "चाहिये": "chahiye", "कोल्ड ड्रिंक": "cold drink", "कोल्डड्रिंक": "cold drink", "कोल्ड": "cold", "ठंडा": "cold drink", "पानी": "water",
+  "रुपये": "rupees", "रुपए": "rupees", "रुपया": "rupees", "रूपये": "rupees", "रूपए": "rupees", "खर्चा": "kharcha", "खर्च": "kharcha", "एलपीजी": "lpg", "गैस": "gas",
+  "स्कैन": "scan", "फोटो": "photo", "फ़ोटो": "photo"};
+const HINDI_KEYS = Object.keys(HINDI_WORDS).sort((a, b) => b.length - a.length);
+function wordsToNums(text) {
+  text = text.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x966));
+  text = text.replace(/(\d+)\s*(?:hundred|sau|सौ)(?=\s|$)/g, (_, n) => n * 100).replace(/(\d+)\s*(?:thousand|hazaar|hazar|हज़ार|हजार)(?=\s|$)/g, (_, n) => n * 1000);
+  for (const h of HINDI_KEYS) text = text.split(h).join(" " + HINDI_WORDS[h] + " ");
+  const toks = text.split(/\s+/).filter(Boolean), out = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i], next = toks[i + 1] || "";
+    if (t in NUMW) {
+      // "to"/"too"/"for"/"do" only count as numbers when followed by something that looks like a quantity target
+      if (["to", "too", "for", "do", "sat", "che"].includes(t) && (!next || /^(the|a|me|my|you|it|is|and)$/.test(next))) { out.push(t); continue; }
+      let v = NUMW[t];
+      if (["hundred", "sau", "सौ"].includes(next)) { v *= 100; i++; const x = NUMW[toks[i+1]]; if (x >= 10 && x < 100 && !["to", "too", "for"].includes(toks[i+1])) { v += x; i++; } }
+      else if (["thousand", "hazaar", "hazar", "हज़ार", "हजार"].includes(next)) { v *= 1000; i++; }
+      else if (v >= 20 && v < 100 && v % 10 === 0 && toks[i+1] in NUMW && NUMW[toks[i+1]] < 10 && NUMW[toks[i+1]] >= 1) { v += NUMW[toks[i+1]]; i++; }
+      if (["and", "aur"].includes(toks[i+1]) && ["half", "aadha"].includes(toks[i+2])) { v += 0.5; i += 2; }
+      out.push(String(v));
+    } else if (t === "a" || t === "an") {
+      out.push(/^(kg|kilo|litre|liter|dozen|packet|piece)/.test(next) ? "1" : t);
+    } else out.push(t);
+  }
+  return out.join(" ");
+}
+function splitItems(text) {
+  return text.split(/\s*(?:,|\band\b|\baur\b|&|\bplus\b|\bthen\b)\s*/).map(s => s.trim()).filter(Boolean).flatMap(numberSplit);
+}
+// "2 masala chai 1 cold coffee 3 fries" -> three items; "chai 2 coffee 1" -> two items
+function numberSplit(seg) {
+  const toks = seg.split(" ").filter(Boolean), isNum = t => /^\d+(\.\d+)?$/.test(t);
+  if (toks.filter(isNum).length < 2) return [seg];
+  const out = []; let cur = [];
+  if (isNum(toks[0])) { for (const t of toks) { if (isNum(t) && cur.length) { out.push(cur.join(" ")); cur = []; } cur.push(t); } }
+  else for (let k = 0; k < toks.length; k++) { cur.push(toks[k]); if (isNum(toks[k])) { if (UNIT_ALIASES[toks[k + 1]]) cur.push(toks[++k]); out.push(cur.join(" ")); cur = []; } }
+  if (cur.length) { if (out.length && !cur.some(isNum)) out[out.length - 1] += " " + cur.join(" "); else out.push(cur.join(" ")); }
+  return out;
+}
+// "masala chai cold coffee pav bhaji" (no numbers, no "and") -> split into names found in the list
+function segmentNames(name, list) {
+  const toks = name.split(" ").filter(Boolean);
+  if (toks.length < 2 || toks.length > 12 || bestMatch(name, list).score >= 0.85) return [name];
+  const n = toks.length, best = [{pieces: 0, sum: 0, cut: []}];
+  for (let j = 1; j <= n; j++) for (let i = 0; i < j; i++) {
+    if (!best[i]) continue; const sc = bestMatch(toks.slice(i, j).join(" "), list).score; if (sc < 0.75) continue;
+    // score per word covered, so one exact name per span beats one long fuzzy match
+    const cand = {pieces: best[i].pieces + 1, sum: best[i].sum + sc * (j - i), cut: [...best[i].cut, toks.slice(i, j).join(" ")]};
+    if (!best[j] || cand.sum > best[j].sum + 0.01 || (Math.abs(cand.sum - best[j].sum) <= 0.01 && cand.pieces < best[j].pieces)) best[j] = cand;
+  }
+  return best[n] && best[n].pieces >= 2 ? best[n].cut : [name];
+}
+// parses "5 kg onions", "onion 5 kg", "2 paneer tikka", "paneer tikka" -> {qty, unit, name}
+function parseQtyItem(seg) {
+  seg = seg.replace(/\b(of|ka|ki|ke|the|please|plz)\b/g, " ").replace(/\s+/g, " ").trim();
+  const unitRe = "(" + Object.keys(UNIT_ALIASES).sort((a, b) => b.length - a.length).join("|") + ")";
+  let m = seg.match(new RegExp("^(\\d+(?:\\.\\d+)?)\\s*" + unitRe + "?\\b\\s*(.*)$"));
+  if (m) return {qty: parseFloat(m[1]), unit: m[2] ? UNIT_ALIASES[m[2]] : null, name: m[3].trim()};
+  m = seg.match(new RegExp("^(.*?)\\s+(\\d+(?:\\.\\d+)?)\\s*" + unitRe + "?$"));
+  if (m) return {qty: parseFloat(m[2]), unit: m[3] ? UNIT_ALIASES[m[3]] : null, name: m[1].trim()};
+  return {qty: null, unit: null, name: seg};
+}
+function parseCommand(raw) {
+  let t = " " + norm(translit(wordsToNums(norm(String(raw).replace(/[,;،।|]/g, " and "))))) + " ";
+  // Hindi filler words that carry no meaning for the POS
+  t = t.replace(/\b(par|pe|pr|ka|ki|ke|ko|se|men|mein|me|hai|hain|hua|hui|hue|ho|gaya|gayi|gai|gae|karo|kar|kardo|dena|dijiye|jara|zara|vala|vali|vale|bhai|ji|abhi|na)\b/g, " ").replace(/\s+/g, " ");
+  t = t.replace(/(\d)\s*(kg|g|ml|l)\b/g, "$1 $2");
+  const res = {raw, type: null};
+  let tbl0 = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
+  if (/\b(sales|sale|bikri|kamai|collection|galla)\b/.test(t) && !/\b(add|received)\b/.test(t)) return {...res, type: "sales"};
+  const payM = t.match(/\b(cash|upi|card|gpay|phonepe|paytm|online)\b/);
+  if (/\b(settle|payment|paid|pay|done|close bill|chukta)\b/.test(t) && payM && tbl0) return {...res, type: "settle", table: "T" + tbl0[1], mode: payM[1] === "cash" ? "cash" : payM[1] === "card" ? "card" : "upi"};
+  const ex = parseExpense(t); if (ex && !tbl0) return {...res, type: "expense", ...ex};
+  // bill / kot commands
+  let tbl = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
+  const isTake = /\b(takeaway|take away|parcel|packing|pack)\b/.test(t);
+  if (/\b(print|generate|nikalo|banao|make|show)?\s*bill\b/.test(t) && !/\b(supplier|scan|photo)\b/.test(t) && (tbl || /\b(print|this|current)\b/.test(t))) {
+    return {...res, type: "bill", table: tbl ? "T" + tbl[1] : null};
+  }
+  if (/\b(send|print|bhejo)?\s*(kot|k o t|kitchen order)\b/.test(t)) return {...res, type: "kot", table: tbl ? "T" + tbl[1] : null};
+  if (/\b(scan|photo)\b.*\bbill\b/.test(t)) return {...res, type: "scan"};
+  // stock query
+  if (/\b(how much|how many|kitna|kitni|kitne|stock of|check stock|stock check|left|bacha|bachi)\b/.test(t)) {
+    const name = t.replace(/\b(how much|how many|kitna|kitni|kitne|stock of|check stock|stock check|stock|is|are|left|bacha|bachi|hai|there|we|have|do|in|of|the)\b/g, " ").trim();
+    const m = bestMatch(name, S.ingredients);
+    return {...res, type: "query", ing: m.score > 0.5 ? m.item : null, name};
+  }
+  // stock out (used / wasted)
+  const outRe = /\b(used|use|wasted|waste|wastage|spoiled|spoilt|expired|kharab|khatam|minus|remove|reduce|less|nikala|gira)\b/;
+  const inRe = /\b(add|added|received|receive|got|came|aaya|aayi|aaye|stock in|purchase|purchased|bought|plus|jodo|daalo|dalo|delivered|delivery|naya)\b/;
+  const orderHint = tbl || isTake || /\b(order|serve|lagao|laga do|chahiye)\b/.test(t);
+  if (outRe.test(t) && !orderHint) {
+    const body = t.replace(outRe, " ").replace(/\b(stock|from|in|for|today|aaj|ho gaya|gaya|gayi|hai|ka|ki|ke)\b/g, " ");
+    return {...res, type: "stock", sign: -1, reason: /\b(waste|wasted|wastage|spoiled|spoilt|expired|kharab|gira)\b/.test(t) ? "Wastage" : "Used", lines: stockLines(body)};
+  }
+  // order or stock in: decide by what the words match better
+  const body = t.replace(inRe, " ").replace(/\b(?:table|tabel|tebal)\s*(?:number|no)?\s*\d+\b/, " ").replace(/\b(takeaway|take away|parcel|packing|pack|order|serve|lagao|laga do|chahiye|to|in|on|for|stock|new)\b/g, " ");
+  const segs = splitItems(body);
+  let menuScore = 0, ingScore = 0, hasUnit = false;
+  for (const s of segs) { const p = parseQtyItem(s); if (p.unit && p.unit !== "pcs") hasUnit = true; menuScore += bestMatch(p.name, S.menu).score; ingScore += bestMatch(p.name, S.ingredients).score; }
+  const strongIn = /\b(received|receive|got|came|aaya|aayi|aaye|delivered|delivery|purchase|purchased|bought)\b/.test(t);
+  if (!orderHint && (hasUnit || (strongIn && ingScore >= 0.5 * segs.length) || (inRe.test(t) && ingScore > menuScore + 0.05) || (ingScore > menuScore + 0.15))) {
+    return {...res, type: "stock", sign: 1, reason: "Purchase", lines: stockLines(body)};
+  }
+  const lines = segs.flatMap(s => { const p = parseQtyItem(s); return segmentNames(p.name, S.menu).map((nm, k) => ({...p, name: nm, qty: k ? 1 : p.qty})); }).map(p => { const m = bestMatch(p.name, S.menu); const item = m.score >= 0.55 ? m.item : null;
+    return {qty: p.qty || 1, heard: p.name, item: item && canMake(item, p.qty || 1) ? item : null, out: item && !canMake(item, p.qty || 1) ? item : null}; });
+  return {...res, type: "order", table: tbl ? "T" + tbl[1] : (isTake ? "NEW_TAKEAWAY" : null), lines};
+}
+function stockLines(body) {
+  return splitItems(body).flatMap(s => { const p = parseQtyItem(s); return segmentNames(p.name, S.ingredients).map((nm, k) => ({...p, name: nm, qty: k ? null : p.qty, unit: k ? null : p.unit})); }).map(p => {
+    const m = bestMatch(p.name, S.ingredients);
+    const ing = m.score >= 0.55 ? m.item : null;
+    let qty = p.qty == null ? 1 : p.qty;
+    if (ing) qty = convert(qty, p.unit, ing.unit);
+    return {ing, heard: p.name, qty: Math.round(qty * 1000) / 1000, unit: p.unit};
+  }).filter(l => l.heard);
+}
+
+// "doodh 200 rupaye", "LPG 1100 cash diya", "kharcha 50 auto" -> {amount, note, mode}
+function parseExpense(t) {
+  const cue = /\b(rupees?|rupay|rupaye|rupiya|rupaiya|rs|inr|kharcha|kharch|expense|spent)\b/; if (!cue.test(t)) return null;
+  const m = t.match(/\b(\d+(?:\.\d+)?)\s*(?:rupees?|rupay|rupaye|rupiya|rupaiya|rs|inr)\b/) || t.match(/\b(?:rs|inr|rupees?)\s*(\d+(?:\.\d+)?)\b/) || t.match(/\b(\d+(?:\.\d+)?)\b(?!\s*(?:kg|kilo|kilos|l|litre|litres|liter|liters|g|gram|grams|ml|pcs|piece|pieces|packet|packets|dozen|cylinder|cylinders)\b)/);
+  if (!m || !(+m[1] > 0)) return null;
+  const note = t.replace(m[0], " ").replace(cue, " ").replace(/\b(rupees?|rupay|rupaye|rs|inr|kharcha|kharch|expense|spent|cash|upi|nakad|die|diya|diye|di|liya|laya|laye|aaya|paid|payment|pay|received|add|for|on|of|to|in|the|and|aur|liye|vaste|today|aaj|i|main|maine|hum|humne)\b/g, " ").replace(/\s+/g, " ").trim();
+  return {amount: +m[1], note, mode: /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : "cash"};
+}
+// What a customer says at the Partner is always an order, never a command.
+function parseCustomer(raw) {
+  const t = String(raw).replace(/(मुझे|हमें|हमको|मुझको|दे दो|दे दीजिए|दे दीजिये|दीजिए|दीजिये|देना|प्लीज़|प्लीज|भैया|भाई|और हाँ|करना है|कर दो)/g, " ").replace(/\b(please|plz|give me|i want|i would like|i'd like|can i have|can i get|get me|mujhe|humein|hame|de do|dedo|dijiye|dena|bhaiya|ek plate|some)\b/gi, m => /plate/i.test(m) ? "1" : " ");
+  const c = parseCommand("parcel " + t + " chahiye"); if (c.type !== "order") return {raw, lines: []};
+  return {raw, lines: c.lines.filter(l => l.heard || l.item || l.out)};
+}
+
+const L = (h, e) => hi ? h : e, days = () => hi ? ["रवि", "सोम", "मंगल", "बुध", "गुरु", "शुक्र", "शनि"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const TABS = {staff: [["home", "🕘", "हाज़िरी", "Attendance"], ["stock", "📦", "नया सामान", "New stock"], ["exp", "💸", "खर्चा", "Expenses"], ["alerts", "🎥", "अलर्ट", "Alerts"], ["voice", "🎙", "मेरी आवाज़", "My voice"]],
+  manager: [["report", "📊", "आज", "Today"], ["review", "✅", "मंज़ूरी", "Approvals"], ["team", "🕘", "हाज़िरी", "Attendance"], ["alerts", "🎥", "अलर्ट", "Alerts"], ["stock", "📦", "नया सामान", "New stock"], ["exp", "💸", "खर्चा", "Expenses"]],
+  owner: [["report", "📊", "रिपोर्ट", "Report"], ["team", "🕘", "हाज़िरी", "Attendance"], ["people", "👥", "स्टाफ", "Staff"], ["review", "✅", "मंज़ूरी", "Approvals"], ["alerts", "🎥", "अलर्ट", "Alerts"], ["set", "⚙️", "सेटिंग", "Settings"]]}[ROLE];
+const roleName = r => ({staff: L("स्टाफ", "Staff"), manager: L("मैनेजर", "Manager"), owner: L("मालिक", "Owner")}[r]), hm = m => `${Math.floor(m / 60)}h ${m % 60}m`;
+const spot = p => !p ? "" : p.at === "shop" ? `<span class="tag g">${L("दुकान पर", "At shop")}</span>` : p.at === "away" ? `<span class="tag r">${p.dist > 1500 ? (p.dist / 1000).toFixed(1) + " km" : p.dist + " m"} ${L("दूर", "away")}</span>` : p.at === "unset" ? `<span class="tag">${L("दुकान की जगह सेट नहीं", "Shop location not set")}</span>` : `<span class="tag y">${L("लोकेशन नहीं मिली", "No location")}</span>`;
+const main = h => $("#m").innerHTML = h, dayPick = (id, v) => `<input type="date" id="${id}" value="${v}" max="${dayKey(Date.now())}" onchange="draw()">`;
+let day = dayKey(Date.now());
+
+// ---- sign in ----
+async function signIn() {
+  const s = await BP.api("status"); me = null; $("#nav").innerHTML = ""; $("#who").textContent = roleName(ROLE); $("#outBtn").style.display = "none";
+  if (s.role === ROLE) { me = s.me; return start(); }
+  if (!s.ready && ROLE === "owner") return main(`<div class="card"><h2>${L("मालिक का अकाउंट बनाइए", "Create the owner account")}</h2><form onsubmit="event.preventDefault();createOwner()"><label class="f">${L("नाम", "Name")}<input id="l_name" required></label><label class="f">${L("मोबाइल नंबर", "Mobile number")}<input id="l_phone" type="tel" required></label><label class="f">PIN (${L("कम से कम 6 अंक", "at least 6 digits")})<input id="l_pin" type="password" inputmode="numeric" minlength="6" required></label>${s.needsCode ? `<label class="f">${L("सेटअप कोड (सर्वर पर दिखता है)", "Setup code (shown by the server)")}<input id="l_code" required></label>` : ""}<button class="p wide">${L("बनाइए", "Create")}</button></form></div>${s.local ? demoNote() : ""}`);
+  main(`<div class="card"><h2>${roleName(ROLE)} · ${L("लॉगिन", "Sign in")}</h2>${s.ready ? `<form onsubmit="event.preventDefault();login()"><label class="f">${L("मोबाइल नंबर", "Mobile number")}<input id="l_phone" type="tel" autocomplete="username" required></label><label class="f">PIN<input id="l_pin" type="password" inputmode="numeric" autocomplete="current-password" required></label><button class="p wide">${L("लॉगिन", "Sign in")}</button></form>` : `<p>${L("पहले मालिक ऐप में अकाउंट बनाइए।", "First create an account in the owner app.")}</p><a href="owner.html">${L("मालिक ऐप", "Owner app")}</a>`}</div>${s.local ? demoNote() : ""}`);
+}
+const demoNote = () => `<p class="mute">${L("डेमो मोड: सारा डेटा सिर्फ इसी ब्राउज़र में है। अलग-अलग फ़ोन पर चलाने के लिए BolPOS सर्वर चाहिए।", "Demo mode: all data stays in this browser. To use separate phones, run the BolPOS server.")}</p>`;
+const enter = r => { BP.setToken(r.token); me = r.me; start(); };
+const createOwner = guard(async () => enter(await BP.api("owner.create", {name: $("#l_name").value, phone: $("#l_phone").value, pin: $("#l_pin").value, code: $("#l_code") ? $("#l_code").value.trim() : ""})));
+const login = guard(async () => enter(await BP.api("login", {phone: $("#l_phone").value, pin: $("#l_pin").value, app: ROLE})));
+function start() { $("#who").textContent = me.name; $("#outBtn").style.display = ""; go(TABS[0][0]); watchAlerts(); }
+function go(t) { tab = t; stopMic(); draw(); }
+function nav(badge = {}) { $("#nav").innerHTML = TABS.map(([k, i, h, e]) => `<button class="${k === tab ? "on" : ""}" onclick="go('${k}')"><span>${i}</span>${L(h, e)}${badge[k] ? `<i>${badge[k]}</i>` : ""}</button>`).join(""); }
+let badges = {}; const draw = guard(async () => { nav(badges); const t = tab; try { await V[t](); } catch (e) { if (e.code === 401) return signIn(); main(`<div class="card"><p>⚠ ${esc(e.message)}</p><button onclick="draw()">${L("फिर कोशिश करें", "Try again")}</button></div>`); } });
+
+// ---- microphone ----
+let mic = null; function stopMic() { if (mic) { mic(); mic = null; } }
+function hear(btn, box, done) { if (mic) return stopMic(); if (!BP.SR()) return toast(L("आवाज़ के लिए Chrome चाहिए। टाइप कर सकते हैं।", "Voice needs Chrome. You can type instead."), 4500); btn.classList.add("live"); mic = BP.listen({lang: hi ? "hi-IN" : "en-IN", onPart: t => box.value = t, onEnd: (t, err) => { mic = null; btn.classList.remove("live"); if (err && err !== "busy") toast(err === "not-allowed" ? L("माइक की परमिशन दीजिए", "Allow the microphone") : err); if (t) { box.value = t; done && done(t); } }}); }
+const micBox = (id, ph) => `<div class="row"><input id="${id}" class="grow" placeholder="${esc(ph)}"><button id="${id}_mic" class="p" aria-label="${L("बोलिए", "Speak")}">🎤</button></div>`;
+
+const V = {
+  // ---- staff: attendance ----
+  async home() {
+    const r = await BP.api("att.me"), d = r.duty[r.today], o = r.open, week = r.list.filter(a => a.mins && Date.now() - a.in.t < 7 * 864e5).reduce((s, a) => s + a.mins, 0);
+    main(`<div class="card" style="text-align:center"><p class="mute">${L("आज की ड्यूटी", "Today's duty")}</p><p class="big">${d ? d[0] + " – " + d[1] : L("छुट्टी / तय नहीं", "Off / not set")}</p>${o ? `<p>${L("चेक-इन", "Checked in")}: <b>${timeStr(o.in.t)}</b> ${spot(o.in)}</p>` : ""}<button class="${o ? "bad" : "ok"} wide" style="font-size:22px;padding:18px" id="attBtn">${o ? L("चेक-आउट करें", "Check out") : L("चेक-इन करें", "Check in")}</button><p class="mute">${L("आपकी लोकेशन सिर्फ बटन दबाते समय ली जाती है।", "Your location is taken only when you press the button.")}</p></div>
+    <div class="card"><h2>${L("मेरा टाइम-टेबल", "My duty times")}</h2><table>${days().map((n, k) => `<tr><td>${k === r.today ? `<b>${n}</b>` : n}</td><td class="n">${r.duty[k] ? r.duty[k][0] + " – " + r.duty[k][1] : `<span class="mute">${L("छुट्टी", "Off")}</span>`}</td></tr>`).join("")}</table></div>
+    <div class="card"><h2>${L("पिछली हाज़िरी", "Recent attendance")}</h2><p class="mute">${L("7 दिन में", "Last 7 days")}: ${hm(week)}</p>${attTable(r.list)}</div>`);
+    $("#attBtn").onclick = guard(async e => { e.target.disabled = true; e.target.textContent = L("लोकेशन देख रहे हैं…", "Getting location…"); const p = await BP.here(); try { const a = await BP.api(o ? "att.out" : "att.in", p), x = o ? a.out : a.in; toast((o ? L("चेक-आउट हो गया", "Checked out") : L("चेक-इन हो गया", "Checked in")) + (x.at === "away" ? L(" · आप दुकान से दूर हैं, मैनेजर को दिखेगा", " · you are away from the shop, the manager will see this") : x.at === "unknown" ? L(" · लोकेशन नहीं मिली", " · no location") : ""), 5000); } finally { draw(); } });
+  },
+  // ---- new goods: photo, voice or typing ----
+  async stock() {
+    S.ingredients = await BP.api("stock.items"); const list = (await BP.api("stock.list")).slice(0, 20);
+    main(`<div class="card"><h2>${L("नया सामान आया?", "New goods arrived?")}</h2>${S.ingredients.length ? "" : `<p class="tag y">${L("पहले बिलिंग स्क्रीन एक बार खोलिए, ताकि स्टॉक लिस्ट आ जाए।", "Open the billing screen once first, so the stock list arrives.")}</p>`}
+      <label class="p" style="display:block;background:var(--brand);color:#fff;border-radius:10px;padding:14px;text-align:center;cursor:pointer">📷 ${L("बिल की फोटो", "Photo of the bill")}<input type="file" id="ph" accept="image/*" capture="environment" style="display:none"></label><p class="mute" style="text-align:center">${L("या बोलिए / लिखिए", "or say it / type it")}</p>${micBox("st", L("5 किलो प्याज 200 रुपये, 10 लीटर दूध", "5 kg onion, 10 litre milk"))}<div class="row" style="margin-top:8px"><button class="grow" id="stGo">${L("देखिए", "Check")}</button><button id="stMan">${L("खुद भरें", "Fill by hand")}</button></div></div>
+      <div class="card"><h2>${L("भेजा हुआ", "Sent")}</h2>${list.map(stockRow).join("") || `<p class="mute">${L("अभी कुछ नहीं", "Nothing yet")}</p>`}</div>`);
+    const go2 = src => { const t = $("#st").value.trim(); if (!t) return; const lines = spokenStock(t); if (!lines.length) return toast(L("कोई सामान समझ नहीं आया", "Could not find any item in that")); editStock({source: src, supplier: "", total: 0, lines}); };
+    let src = "typed"; $("#st").oninput = () => src = "typed"; $("#st_mic").onclick = e => hear(e.currentTarget, $("#st"), () => { src = "voice"; go2(src); }); $("#stGo").onclick = () => go2(src); $("#stMan").onclick = () => editStock({source: "typed", supplier: "", total: 0, lines: [{name: "", ing: "", qty: 0, amount: 0}]});
+    $("#ph").onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; openOv(`<h2>📷 ${L("Partner बिल पढ़ रहा है…", "Partner is reading the bill…")}</h2><p class="mute">${L("10–20 सेकंड लगेंगे", "About 10–20 seconds")}</p>`);
+      const b = await BP.shrink(f).catch(e => { closeOv(); throw e; }); let photo = ""; try { photo = await BP.putClip(b); const d = await BP.ai("bill", {image: await BP.b64(b), items: S.ingredients}); editStock({source: "photo", photo, supplier: d.supplier, total: d.total, lines: d.items.map(it => { const i = S.ingredients.find(i => i.name.toLowerCase() === String(it.match).toLowerCase()) || (m => m.score >= .7 ? m.item : null)(bestMatch(it.name, S.ingredients)); return {name: it.name, ing: i ? i.id : "", qty: i ? Math.round(convert(it.qty, UNIT_ALIASES[String(it.unit).toLowerCase()], i.unit) * 1000) / 1000 : it.qty, amount: it.amount}; })}); }
+      catch (err) { toast(err.message, 5000); editStock({source: "photo", photo, supplier: "", total: 0, lines: [{name: "", ing: "", qty: 0, amount: 0}]}); } });
+  },
+  // ---- cash spent ----
+  async exp() {
+    const list = await BP.api("exp.list", {});
+    main(`<div class="card"><h2>${L("पैसे खर्च किए?", "Spent some money?")}</h2>${micBox("ex", L("दूध 200 रुपये, LPG 1100 रुपये", "milk 200 rupees, LPG 1100 rupees"))}<div class="row" style="margin-top:10px"><label class="f grow">${L("किस चीज़ पर", "What for")}<input id="exN"></label><label class="f" style="width:110px">₹<input id="exA" type="number" min="1" step="any" inputmode="decimal"></label><label class="f" style="width:110px">${L("कैसे", "Paid by")}<select id="exM"><option value="cash">${L("कैश", "Cash")}</option><option value="upi">UPI</option><option value="bank">Bank</option></select></label></div><button class="p wide" id="exGo">${L("रिकॉर्ड करें", "Record")}</button></div>
+      <div class="card"><h2>${L("आज", "Today")} · ${rs(list.filter(e => !e.void).reduce((a, e) => a + e.amount, 0))}</h2>${expTable(list, true)}</div>`);
+    let src = "typed"; const fill = t => { const x = parseExpense(" " + norm(translit(wordsToNums(norm(t)))) + " ") || parseExpense(" kharcha " + norm(translit(wordsToNums(norm(t)))) + " "); if (!x) return toast(L("रकम समझ नहीं आई", "I did not get the amount")); $("#exN").value = x.note; $("#exA").value = x.amount; $("#exM").value = x.mode; };
+    $("#ex_mic").onclick = e => hear(e.currentTarget, $("#ex"), t => { src = "voice"; fill(t); }); $("#ex").onchange = e => { src = "typed"; fill(e.target.value); };
+    $("#exGo").onclick = guard(async () => { await BP.api("exp.add", {note: $("#exN").value, amount: $("#exA").value, mode: $("#exM").value, src}); toast(L("रिकॉर्ड हो गया", "Recorded")); draw(); });
+  },
+  // ---- teach Partner my voice ----
+  async voice() {
+    const s = (await BP.api("status")).me; main(`<div class="card"><h2>${L("Partner को मेरी आवाज़ सिखाइए", "Teach Partner my voice")}</h2><p>${s.voice ? `<span class="tag g">${L("सेव है", "Saved")}</span>` : `<span class="tag y">${L("अभी नहीं सिखाई", "Not taught yet")}</span>`}</p><p class="mute">${L("तीन वाक्य बोलिए। Partner सिर्फ आवाज़ का एक कोड रखता है, रिकॉर्डिंग नहीं। कभी भी हटा सकते हैं।", "Say three sentences. Partner keeps only a code made from your voice, not the recording. You can remove it any time.")}</p><div class="row"><button class="p" onclick="enroll('')">${s.voice ? L("फिर से सिखाइए", "Teach again") : L("शुरू करें", "Start")}</button>${s.voice ? `<button class="bad" onclick="forgetVoice('')">${L("हटाइए", "Remove")}</button>` : ""}</div></div>`);
+  },
+  // ---- camera alerts ----
+  async alerts() {
+    const list = await BP.api("alert.list"), open = list.filter(a => a.status === "new"), old = list.filter(a => a.status !== "new").slice(0, 20), name = a => a.kind === "repeat" ? L("वही इंसान फिर आया", "Same person is back") : L("शायद बिना पेमेंट गया", "May have left without paying");
+    const row = a => `<div class="card"><div class="row"><div class="grow"><b>${a.kind === "repeat" ? "🔁" : "🛍"} ${name(a)}</b><div class="mute">${dayStr(a.t)} ${timeStr(a.t)}${a.first ? " · " + L("पहली बार", "first seen") + " " + dayStr(a.first) : ""}${a.note ? " · " + esc(a.note) : ""}</div></div>${a.status === "new" ? "" : `<span class="tag ${a.status === "confirmed" ? "r" : ""}">${{confirmed: L("सही", "Confirmed"), dismissed: L("गलत अलर्ट", "False alert"), expired: L("पुराना", "Expired")}[a.status]}</span>`}${a.clips.length ? `<button class="p sm" onclick="playAlert('${a.id}')">▶ ${L("क्लिप देखिए", "Watch clip")}</button>` : ""}</div></div>`;
+    window._alerts = list; main(`<h2>${L("कैमरा अलर्ट", "Camera alerts")}</h2><p class="mute">${L("यह सिर्फ शक है, सबूत नहीं। क्लिप देखे बिना किसी से कुछ मत कहिए।", "An alert is only a suspicion, not proof. Don't approach anyone before watching the clip.")}</p>${open.map(row).join("") || `<div class="card mute">${L("कोई नया अलर्ट नहीं", "No new alerts")}</div>`}${old.length ? `<h3>${L("पुराने", "Earlier")}</h3>` + old.map(row).join("") : ""}`);
+  },
+  // ---- approvals ----
+  async review() {
+    S.ingredients = await BP.api("stock.items"); const list = (await BP.api("stock.list")).filter(x => x.status === "review"), wait = (await BP.api("order.list")).filter(o => o.status === "waiting");
+    window._rev = list; main(`<h2>${L("सामान जिसे देखना है", "Stock to check")}</h2><p class="mute">${L("Partner ने इनमें कुछ अलग पाया।", "Partner found something unusual in these.")}</p>${list.map(x => `<div class="card">${stockRow(x)}<button class="p" onclick="reviewStock('${x.id}')">${L("देखिए", "Open")}</button></div>`).join("") || `<div class="card mute">${L("सब ठीक है", "All clear")}</div>`}
+      <h2>${L("पेमेंट बाकी", "Waiting for payment")}</h2>${wait.map(o => `<div class="card row"><div class="grow"><b>#${o.no} · ${rs(o.total)}</b><div class="mute">${o.lines.map(l => l.qty + " × " + esc(l.name)).join(", ")}${o.customer ? "<br>" + esc(o.customer.name) + " · " + esc(o.customer.phone) : ""}</div></div><button class="ok sm" onclick="paid('${o.id}','cash')">${L("कैश मिला", "Paid in cash")}</button>${o.customer ? `<button class="ok sm" onclick="paid('${o.id}','upi')">${L("UPI मिला", "UPI received")}</button>` : ""}</div>`).join("") || `<div class="card mute">${L("कोई नहीं", "None")}</div>`}`);
+  },
+  // ---- attendance of everyone ----
+  async team() {
+    day = $("#tDay") ? $("#tDay").value : day; const list = await BP.api("att.day", {day});
+    main(`<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">${L("हाज़िरी", "Attendance")}</h2>${dayPick("tDay", day)}</div>${list.map(s => `<div class="card"><div class="row"><b class="grow">${esc(s.name)} <span class="mute">${roleName(s.role)}</span></b><span class="mute">${s.duty ? s.duty.join(" – ") : L("ड्यूटी नहीं", "No duty")}</span>${s.missing ? `<span class="tag r">${L("नहीं आए", "Not in")}</span>` : ""}</div>${s.list.length ? attTable(s.list) : ""}</div>`).join("") || `<div class="card mute">${L("अभी कोई स्टाफ नहीं जोड़ा", "No staff added yet")}</div>`}`);
+  },
+  // ---- daily report ----
+  async report() {
+    day = $("#rDay") ? $("#rDay").value : day; const r = await BP.api("report", {day}), st = (k, v, c = "") => `<div class="stat"><div class="mute">${k}</div><div class="big" style="${c}">${v}</div></div>`;
+    badges = {...badges, review: r.review, alerts: r.newAlerts}; nav(badges);
+    main(`<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">${L("रोज़ की रिपोर्ट", "Daily report")}</h2>${dayPick("rDay", day)}</div>${r.hubAt ? `<p class="mute">${L("बिलिंग स्क्रीन से आखिरी अपडेट", "Last update from the billing screen")}: ${dayStr(r.hubAt)} ${timeStr(r.hubAt)}</p>` : `<p class="tag y">${L("बिलिंग स्क्रीन अभी जुड़ी नहीं है", "The billing screen has not connected yet")}</p>`}
+      <div class="stats">${st(L("बिक्री", "Sales"), rs(r.sales)) + st(L("खर्चे", "Expenses"), rs(r.spent)) + st(L("बिक्री − खर्चे", "Sales − expenses"), rs(r.left), r.left < 0 ? "color:var(--bad)" : "color:var(--ok)") + st(L("वेस्टेज", "Wastage"), r.wasteValue ? rs(r.wasteValue) : (r.waste || []).length + " " + L("आइटम", "items")) + st(L("बिल", "Bills"), r.bills) + st(L("कैश", "Cash"), rs(r.cash)) + st("UPI", rs(r.upi)) + st(L("कार्ड", "Card"), rs(r.card)) + (r.visits ? st(L("कैमरा: काउंटर पर / पेमेंट", "Camera: at counter / paid"), r.visits + " / " + r.visitsPaid) : "")}</div>
+      <div class="card"><h2>${L("खर्चे", "Expenses")}</h2>${expTable(r.expenses, true)}</div><div class="card"><h2>${L("वेस्टेज", "Wastage")}</h2><table>${(r.waste || []).map(w => `<tr><td>${esc(w.name)}</td><td class="n">${fmtQty(w.qty)} ${esc(w.unit)}</td><td class="n">${w.value ? rs(w.value) : "–"}</td></tr>`).join("") || `<tr><td class="mute">${L("कुछ नहीं", "None")}</td></tr>`}</table></div>
+      <div class="card"><h2>${L("क्या बिका", "What sold")}</h2><table>${(r.items || []).map(i => `<tr><td>${esc(i.name)}</td><td class="n">${i.qty}</td><td class="n">${rs(i.amount)}</td></tr>`).join("") || `<tr><td class="mute">${L("अभी कुछ नहीं", "Nothing yet")}</td></tr>`}</table></div><button onclick="voiceLog()">🎙 ${L("किसने क्या बोला", "Who said what")}</button>`);
+  },
+  // ---- owner: people ----
+  async people() {
+    const list = await BP.api("staff.list"); window._staff = list;
+    main(`<div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">${L("स्टाफ", "Staff")}</h2><button class="p" onclick="editPerson('')">+ ${L("जोड़ें", "Add")}</button></div>${list.map(s => `<div class="card row"><div class="grow"><b>${esc(s.name)}</b> <span class="tag">${roleName(s.role)}</span> ${s.voice ? `<span class="tag g">🎙</span>` : ""}<div class="mute">${esc(s.phone)}${Object.keys(s.duty).length ? " · " + Object.keys(s.duty).length + " " + L("दिन ड्यूटी", "duty days") : ""}</div></div><button class="sm" onclick="editPerson('${s.id}')">${L("बदलें", "Edit")}</button></div>`).join("")}<p class="mute">${L("स्टाफ staff.html और मैनेजर manager.html खोलकर अपने नंबर और PIN से लॉगिन करते हैं।", "Staff open staff.html and managers open manager.html, and sign in with their number and PIN.")}</p>`);
+  },
+  // ---- owner: settings ----
+  async set() {
+    const s = await BP.api("set.get"), dev = BP.mode === "server" ? await BP.api("device.list") : [], w = await BP.api("watch.list");
+    main(`<div class="card"><h2>${L("दुकान की लोकेशन", "Shop location")}</h2><p>${s.lat == null ? `<span class="tag y">${L("सेट नहीं है", "Not set")}</span>` : `<span class="tag g">${s.lat.toFixed(5)}, ${s.lng.toFixed(5)}</span>`}</p><button onclick="setHere()">📍 ${L("मैं अभी दुकान पर हूँ, यही सेट करो", "I'm at the shop now, use this spot")}</button><label class="f" style="margin-top:10px">${L("कितनी दूर तक ठीक है (मीटर)", "Allowed distance (metres)")}<input id="s_radius" type="number" value="${s.radius}"></label><label class="f">${L("कितने मिनट देर तक माफ", "Late after (minutes)")}<input id="s_grace" type="number" value="${s.grace}"></label></div>
+      <div class="card"><h2>${L("नया सामान", "New stock")}</h2><label class="row"><input type="checkbox" id="s_auto" ${s.autoStock ? "checked" : ""}> <span class="grow">${L("सब ठीक लगे तो Partner खुद स्टॉक में जोड़ दे", "Let Partner add stock by itself when everything looks right")}</span></label></div>
+      <div class="card"><h2>${L("कैमरा", "Camera")}</h2><label class="row" style="margin-bottom:10px"><input type="checkbox" id="s_need" ${s.needItem ? "checked" : ""}> <span class="grow">${L("तभी अलर्ट जब हाथ में सामान दिखे", "Alert only when an item is seen with the person")}</span></label><label class="f">${L("पेमेंट के लिए कितने सेकंड रुकें", "Seconds to wait for a payment")}<input id="s_win" type="number" value="${s.payWindow}"></label><label class="f">${L("कन्फर्म हुए चेहरे कितने दिन रखें", "Days to keep confirmed faces")}<input id="s_face" type="number" value="${s.faceDays}"></label>${w.length ? `<h3>${L("वॉच लिस्ट", "Watch list")}</h3><table>${w.map(x => `<tr><td>${dayStr(x.t)} ${timeStr(x.t)}</td><td class="mute">${L("तक", "until")} ${dayStr(x.until)}</td><td class="n"><button class="bad sm" onclick="unwatch('${x.id}')">${L("हटाइए", "Remove")}</button></td></tr>`).join("")}</table>` : ""}</div>
+      <button class="p wide" onclick="saveSet()">${L("सेव करें", "Save")}</button>
+      <div class="card" style="margin-top:12px"><h2>${L("स्क्रीन और डिवाइस", "Screens and devices")}</h2>${BP.mode === "server" ? `<table>${dev.map(d => `<tr><td>${{pos: L("बिलिंग स्क्रीन", "Billing screen"), partner: "Partner", camera: L("कैमरा", "Camera")}[d.kind]}</td><td class="mute">${dayStr(d.t)}</td><td class="n"><button class="bad sm" onclick="unpair('${d.id}')">${L("हटाइए", "Remove")}</button></td></tr>`).join("")}</table><p class="mute">${L("नया डिवाइस जोड़िए", "Add a device")}:</p><div class="row"><button onclick="pair('pos')">${L("बिलिंग स्क्रीन", "Billing screen")}</button><button onclick="pair('partner')">Partner</button><button onclick="pair('camera')">${L("कैमरा", "Camera")}</button></div>` : demoNote()}</div>`);
+  },
+};
+function attTable(list) { return `<div class="scroll"><table><tr><th>${L("दिन", "Day")}</th><th>${L("इन", "In")}</th><th>${L("आउट", "Out")}</th><th class="n">${L("समय", "Hours")}</th></tr>${list.map(a => `<tr><td>${dayStr(a.in.t)}</td><td>${timeStr(a.in.t)} ${spot(a.in)}${a.late ? ` <span class="tag y">${a.late} min ${L("देर", "late")}</span>` : ""}</td><td>${a.out ? timeStr(a.out.t) + " " + spot(a.out) : "–"}</td><td class="n">${a.out ? hm(a.mins) : `<span class="tag g">${L("ड्यूटी पर", "Working")}</span>`}</td></tr>`).join("")}</table></div>`; }
+const expTable = (list, act) => `<table>${list.map(e => `<tr style="${e.void ? "opacity:.5;text-decoration:line-through" : ""}"><td>${esc(e.note)}<div class="mute">${esc(e.name || L("पता नहीं", "Unknown"))} · ${timeStr(e.t)}${e.how === "voice" ? " · 🎙" : ""}</div></td><td class="mute">${esc(e.mode)}</td><td class="n"><b>${rs(e.amount)}</b></td>${act && !e.void && (ROLE !== "staff" || Date.now() - e.t < 6e5) ? `<td class="n"><button class="sm bad" aria-label="${L("हटाइए", "Cancel")}" onclick="cancelExp('${e.id}')">✕</button></td>` : "<td></td>"}</tr>`).join("") || `<tr><td class="mute">${L("कोई खर्चा नहीं", "No expenses")}</td></tr>`}</table>`;
+const cancelExp = guard(async id => { await BP.api("exp.cancel", {id}); draw(); });
+const STAT = () => ({approved: ["g", L("ठीक है, जुड़ रहा है", "Verified, adding")], added: ["g", L("स्टॉक में जुड़ गया", "Added to stock")], review: ["y", L("मैनेजर देखेंगे", "Manager will check")], rejected: ["r", L("मना किया", "Rejected")]});
+const stockRow = x => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><b class="grow">${x.lines.map(l => `${fmtQty(l.qty)} ${esc(l.unit)} ${esc(l.name)}`).join(", ")}</b><span class="tag ${STAT()[x.status][0]}">${STAT()[x.status][1]}</span></div><div class="mute">${{photo: "📷", voice: "🎤", typed: "⌨️"}[x.source]} ${esc(x.name)} · ${dayStr(x.t)} ${timeStr(x.t)}${x.supplier ? " · " + esc(x.supplier) : ""}${x.amount ? " · " + rs(x.amount) : ""}</div>${x.status === "review" ? `<div style="color:var(--bad);font-size:14px">${x.checks.map(esc).join("<br>")}</div>` : ""}${x.why ? `<div class="mute">${esc(x.why)}</div>` : ""}</div>`;
+// "5 kg onion 200 rupees, 10 litre milk" -> lines with amounts
+function spokenStock(text) {
+  const parts = wordsToNums(norm(text.replace(/[,;،।|]/g, " and "))).split(/\s+(?:and|aur)\s+/); // keeps each item with its own price
+  return parts.flatMap(p => { let t = norm(translit(p)), amount = 0; const m = t.match(/(\d+(?:\.\d+)?)\s*(?:rupees?|rupaye|rs)\b/) || t.match(/\b(?:rs|rupees?)\s*(\d+(?:\.\d+)?)/); if (m) { amount = +m[1]; t = t.replace(m[0], " "); } const c = parseCommand("add " + t); const ls = c.type === "stock" ? c.lines : stockLines(t); return ls.map((l, k) => ({name: l.heard, ing: l.ing ? l.ing.id : "", qty: l.qty, amount: k ? 0 : amount})); }).filter(l => l.name);
+}
+let draft = null;
+function editStock(d, review) {
+  draft = d; draft.review = review || draft.review; const opt = id => `<option value="">— ${L("चुनिए", "pick")} —</option>` + S.ingredients.map(i => `<option value="${i.id}" ${i.id === id ? "selected" : ""}>${esc(i.name)} (${esc(i.unit)})</option>`).join("");
+  openOv(`<h2>${draft.review ? L("देखकर मंज़ूर कीजिए", "Check and approve") : L("देखकर भेजिए", "Check and send")}</h2>${d.checks && d.checks.length ? `<p style="color:var(--bad)">${d.checks.map(esc).join("<br>")}</p>` : ""}${d.photo ? `<img class="photo" id="stPhoto" alt="${L("बिल", "Bill")}">` : ""}<label class="f">${L("दुकानदार", "Supplier")}<input id="d_sup" value="${esc(d.supplier || "")}" onchange="draft.supplier=this.value"></label>
+    ${d.lines.map((l, k) => `<div class="card" style="padding:10px"><div class="row">${l.name && !l.ing ? `<span class="tag r">"${esc(l.name)}"</span>` : ""}<select class="grow" aria-label="${L("सामान", "Item")}" onchange="draft.lines[${k}].ing=this.value">${opt(l.ing)}</select><button class="sm bad" aria-label="${L("हटाइए", "Remove")}" onclick="draft.lines.splice(${k},1);editStock(draft)">✕</button></div><div class="row" style="margin-top:6px"><label class="mute grow">${L("मात्रा", "Quantity")}<br><input type="number" step="any" min="0" style="width:100%" value="${l.qty || ""}" onchange="draft.lines[${k}].qty=+this.value"></label><label class="mute grow">₹<br><input type="number" step="any" min="0" style="width:100%" value="${l.amount || ""}" onchange="draft.lines[${k}].amount=+this.value"></label></div></div>`).join("")}
+    <button class="sm" onclick="draft.lines.push({name:'',ing:'',qty:0,amount:0});editStock(draft)">+ ${L("और", "Row")}</button>${draft.review ? "" : `<label class="row" style="margin:10px 0"><input type="checkbox" ${d.cash ? "checked" : ""} onchange="draft.cash=this.checked"> <span class="grow">${L("गल्ले से कैश दिया", "Paid in cash from the drawer")}</span></label>`}
+    <div class="row" style="margin-top:12px"><button class="ok grow" onclick="sendStock(true)">${draft.review ? L("मंज़ूर", "Approve") : L("भेजिए", "Send")}</button>${draft.review ? `<button class="bad" onclick="sendStock(false)">${L("मना करें", "Reject")}</button>` : ""}<button onclick="closeOv()">${L("बंद", "Close")}</button></div>`);
+  if (d.photo) BP.getClip(d.photo).then(u => { const i = $("#stPhoto"); if (i) i.src = u; }).catch(() => { const i = $("#stPhoto"); if (i) i.remove(); });
+}
+const reviewStock = id => { const x = _rev.find(x => x.id === id); editStock(JSON.parse(JSON.stringify(x)), id); };
+const sendStock = guard(async ok => { if (draft.review) { await BP.api("stock.decide", {id: draft.review, ok, lines: ok ? draft.lines : undefined}); toast(ok ? L("मंज़ूर हो गया", "Approved") : L("मना कर दिया", "Rejected")); } else { const r = await BP.api("stock.submit", draft); toast(r.status === "approved" ? L("Partner ने चेक किया, स्टॉक में जुड़ रहा है", "Partner checked it and is adding it to stock") : L("मैनेजर को भेज दिया: ", "Sent to the manager: ") + r.checks[0], 6000); } closeOv(); draw(); });
+const paid = guard(async (id, mode) => { const o = await BP.api("order.paid", {id, mode}); toast(`#${o.no} → ${o.token}`); draw(); });
+
+// ---- voice enrolment: three sentences ----
+const LINES = () => hi ? ["आज सुबह पाँच किलो प्याज और दो किलो टमाटर आया है", "दूध के दो सौ रुपये और गैस के ग्यारह सौ रुपये दिए", "Partner, टेबल तीन पर दो मसाला चाय और एक सैंडविच लगाओ"] : ["Five kilos of onions and two kilos of tomatoes came this morning", "I paid two hundred rupees for milk and eleven hundred for gas", "Partner, two masala chai and one sandwich for table three"];
+function enroll(sid) { openOv(`<h2>${L("आवाज़ सिखाइए", "Teach the voice")}</h2><label class="row"><input type="checkbox" id="vOk"> <span class="grow">${L("मैं राज़ी हूँ कि Partner मेरी आवाज़ पहचानने के लिए उसका कोड रखे।", "I agree that Partner keeps a code of my voice to recognise me.")}</span></label><div class="row" style="margin-top:12px"><button class="p" onclick="enrollRun('${sid}')">${L("शुरू", "Start")}</button><button onclick="closeOv()">${L("बंद", "Close")}</button></div>`); }
+const enrollRun = guard(async sid => {
+  if (!$("#vOk").checked) return toast(L("पहले राज़ी होने पर टिक कीजिए", "Tick the box to agree first")); $("#ovBox").innerHTML = `<h2>${L("तैयारी हो रही है…", "Getting ready…")}</h2><p class="mute">${L("पहली बार लगभग 40 MB डाउनलोड होता है", "The first time downloads about 40 MB")}</p>`; const out = []; let r = null;
+  try { await BP.voiceModel(); r = await BP.record(); for (let k = 0; k < 3;) { await new Promise(res => { $("#ovBox").innerHTML = `<p class="mute">${k + 1} / 3</p><h2>"${LINES()[k]}"</h2><button class="p wide" id="vGo">🎤 ${L("दबाकर पढ़िए", "Press and read aloud")}</button>`; $("#vGo").onclick = () => { r.clear(); const b = $("#vGo"); b.classList.add("live"); b.textContent = L("सुन रहा हूँ… पूरा होने पर दबाइए", "Listening… press when done"); b.onclick = res; }; }); const v = await BP.embed(r.take(), r.rate); if (v) { out.push(v); k++; } else toast(L("थोड़ा ज़ोर से और पूरा पढ़िए", "A bit louder, and read the full line")); } }
+  catch (e) { closeOv(); throw e.name === "NotAllowedError" ? new Error(L("माइक की परमिशन दीजिए", "Allow the microphone")) : e; } finally { if (r) r.stop(); }
+  await BP.api("voice.enroll", {sid: sid || undefined, consent: true, voice: out}); closeOv(); toast(L("आवाज़ सेव हो गई", "Voice saved")); draw();
+});
+const forgetVoice = guard(async sid => { await BP.api("voice.forget", {sid: sid || undefined}); closeOv(); draw(); });
+const voiceLog = guard(async () => { const l = await BP.api("voice.list"); openOv(`<h2>${L("किसने क्या बोला", "Who said what")}</h2><p class="mute">${L("आवाज़ की पहचान हमेशा सही नहीं होती।", "Voice recognition is not always right.")}</p><table>${l.map(v => `<tr><td><b>${esc(v.name || L("पहचान नहीं हुई", "Not recognised"))}</b><div class="mute">${dayStr(v.t)} ${timeStr(v.t)}${v.score ? " · " + Math.round(v.score * 100) + "%" : ""}</div></td><td>${esc(v.text)}</td></tr>`).join("") || `<tr><td class="mute">${L("अभी कुछ नहीं", "Nothing yet")}</td></tr>`}</table><button style="margin-top:10px" onclick="closeOv()">${L("बंद", "Close")}</button>`); });
+
+// ---- alerts: watch the clip, then decide ----
+const playAlert = guard(async id => {
+  const a = _alerts.find(a => a.id === id); let k = 0; openOv(`<h2>${a.kind === "repeat" ? L("वही इंसान फिर आया", "Same person is back") : L("शायद बिना पेमेंट गया", "May have left without paying")}</h2><p class="mute">${dayStr(a.t)} ${timeStr(a.t)}${a.note ? " · " + esc(a.note) : ""}</p><video id="vid" controls playsinline muted></video><div id="dec"></div><button style="margin-top:10px" onclick="closeOv()">${L("बंद", "Close")}</button>`); const v = $("#vid");
+  const done = async () => { await BP.api("alert.seen", {id}); if (a.status !== "new" || !$("#dec")) return; $("#dec").innerHTML = ROLE === "staff" ? `<p>${L("फैसला मैनेजर या मालिक लेंगे।", "The manager or owner decides.")}</p>` : `<p><b>${L("क्लिप में क्या दिखा?", "What did the clip show?")}</b></p><div class="row"><button class="bad" onclick="decide('${id}',true)">${a.kind === "repeat" ? L("हाँ, वही इंसान है", "Yes, same person") : L("हाँ, बिना पेमेंट गया", "Yes, left without paying")}</button><button class="ok" onclick="decide('${id}',false)">${L("नहीं, गलत अलर्ट", "No, false alert")}</button></div>${a.kind === "unpaid" && a.hasFace ? `<p class="mute">${L("हाँ दबाने पर यह चेहरा कुछ दिन वॉच लिस्ट में रहेगा।", "If you press yes, this face stays on the watch list for a limited time.")}</p>` : ""}`; };
+  const next = async () => { if (k >= a.clips.length) return done(); try { v.src = await BP.getClip(a.clips[k++]); v.play().catch(() => {}); } catch (e) { next(); } }; v.onended = guard(next); await next();
+});
+const decide = guard(async (id, ok) => { const a = _alerts.find(a => a.id === id); await BP.api("alert.decide", {id, ok, wrongPerson: !ok && a.kind === "repeat"}); closeOv(); toast(ok ? L("सेव हो गया", "Saved") : L("क्लिप और चेहरा हटा दिया", "Clip and face deleted")); draw(); });
+let known = null; async function watchAlerts() { clearTimeout(watchAlerts.h); if (!me) return; try { const l = (await BP.api("alert.list")).filter(a => a.status === "new"); if (known) for (const a of l) if (!known.has(a.id)) { toast("🎥 " + (a.kind === "repeat" ? L("वही इंसान फिर आया है", "Same person is back") : L("शायद कोई बिना पेमेंट गया", "Someone may have left without paying")), 9000); try { navigator.vibrate && navigator.vibrate([200, 100, 200]); if (window.Notification && Notification.permission === "granted") new Notification("BolPOS", {body: L("नया कैमरा अलर्ट", "New camera alert"), icon: "icon.svg"}); } catch (e) {} if (tab === "alerts" && !$("#ov").classList.contains("on")) draw(); } known = new Set(l.map(a => a.id)); badges.alerts = l.length; nav(badges); } catch (e) { if (e.code === 401) return; } watchAlerts.h = setTimeout(watchAlerts, 6000); }
+
+// ---- owner actions ----
+function editPerson(id) {
+  const s = _staff.find(s => s.id === id) || {name: "", phone: "", role: "staff", duty: {}};
+  openOv(`<h2>${id ? esc(s.name) : L("नया स्टाफ", "New staff member")}</h2><label class="f">${L("नाम", "Name")}<input id="p_name" value="${esc(s.name)}"></label><label class="f">${L("मोबाइल नंबर", "Mobile number")}<input id="p_phone" type="tel" value="${esc(s.phone)}"></label><div class="row"><label class="f grow">${L("कौन सा ऐप", "Which app")}<select id="p_role">${["staff", "manager", "owner"].map(r => `<option value="${r}" ${r === s.role ? "selected" : ""}>${roleName(r)}</option>`).join("")}</select></label><label class="f grow">PIN${id ? ` (${L("बदलना हो तो", "only to change")})` : ""}<input id="p_pin" type="password" inputmode="numeric" autocomplete="new-password"></label></div>
+    <h3>${L("ड्यूटी का समय", "Duty times")}</h3><table class="duty">${days().map((n, k) => { const d = s.duty[k]; return `<tr><td><label class="row"><input type="checkbox" id="d${k}" ${d ? "checked" : ""}> ${n}</label></td><td class="n"><input type="time" id="a${k}" aria-label="${n} start" value="${d ? d[0] : "10:00"}"> – <input type="time" id="b${k}" aria-label="${n} end" value="${d ? d[1] : "19:00"}"></td></tr>`; }).join("")}</table><button class="sm" onclick="for(let k=0;k<7;k++){$('#a'+k).value=$('#a1').value;$('#b'+k).value=$('#b1').value;$('#d'+k).checked=k>0}">${L("सोम का समय सब दिन, रवि छुट्टी", "Copy Monday to all days, Sunday off")}</button>
+    <div class="row" style="margin-top:14px"><button class="p" onclick="savePerson('${id}')">${L("सेव करें", "Save")}</button>${id ? `<button onclick="enroll('${id}')">🎙 ${L("आवाज़", "Voice")}</button>${s.voice ? `<button class="bad" onclick="forgetVoice('${id}')">${L("आवाज़ हटाइए", "Remove voice")}</button>` : ""}${id !== me.id ? `<button class="bad" onclick="removePerson('${id}')">${L("स्टाफ हटाइए", "Remove person")}</button>` : ""}` : ""}<button onclick="closeOv()">${L("बंद", "Close")}</button></div>`);
+}
+const savePerson = guard(async id => { const duty = {}; for (let k = 0; k < 7; k++) if ($("#d" + k).checked) duty[k] = [$("#a" + k).value, $("#b" + k).value]; await BP.api("staff.save", {id: id || undefined, name: $("#p_name").value, phone: $("#p_phone").value, role: $("#p_role").value, pin: $("#p_pin").value || undefined, duty}); closeOv(); toast(L("सेव हो गया", "Saved")); draw(); });
+const removePerson = guard(async id => { await BP.api("staff.remove", {id}); closeOv(); toast(L("हटा दिया", "Removed")); draw(); });
+const setHere = guard(async () => { const p = await BP.here(); if (p.lat == null) throw new Error(L("लोकेशन नहीं मिली। परमिशन दीजिए।", "No location. Please allow it.")); await BP.api("set.save", {lat: p.lat, lng: p.lng}); toast(L("लोकेशन सेट", "Location set") + ` (±${Math.round(p.acc)} m)`); draw(); });
+const saveSet = guard(async () => { await BP.api("set.save", {radius: $("#s_radius").value, grace: $("#s_grace").value, autoStock: $("#s_auto").checked, needItem: $("#s_need").checked, payWindow: $("#s_win").value, faceDays: $("#s_face").value}); toast(L("सेव हो गया", "Saved")); draw(); });
+const pair = guard(async kind => { const r = await BP.api("device.code", {kind}), url = location.href.replace(/[^/]*(#.*)?$/, "") + {pos: "", partner: "partner.html", camera: "camera.html"}[kind]; openOv(`<h2>${L("उस डिवाइस पर यह खोलिए", "Open this on that device")}</h2><p><b>${esc(url)}</b></p><p>${L("और यह कोड डालिए (15 मिनट)", "and type this code (valid 15 minutes)")}:</p><p class="big" style="letter-spacing:6px">${r.code}</p><button onclick="closeOv();draw()">${L("हो गया", "Done")}</button>`); });
+const unpair = guard(async id => { await BP.api("device.remove", {id}); draw(); }), unwatch = guard(async id => { await BP.api("watch.remove", {id}); draw(); });
+const heads = () => { $("#langBtn").textContent = hi ? "English" : "हिन्दी"; $("#outBtn").textContent = L("लॉगआउट", "Sign out"); document.documentElement.lang = hi ? "hi" : "en"; };
+$("#langBtn").onclick = () => { hi = !hi; localStorage.setItem("bolpos_app_lang", hi ? "hi" : "en"); heads(); me ? draw() : signIn(); };
+$("#outBtn").onclick = guard(async () => { await BP.api("logout").catch(() => {}); BP.setToken(null); me = null; signIn(); });
+document.addEventListener("click", () => { if (window.Notification && Notification.permission === "default" && me) Notification.requestPermission(); }, {once: true});
+(async () => { heads(); await BP.init(ROLE); if (BP.mode === "server") { const p = await (await fetch("api/ping")).json(); BP.serverAI = p.ai; BP.localModels = p.models; } if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {}); await signIn(); })().catch(e => main(`<div class="card">⚠ ${esc(e.message)}</div>`));
+</script></body></html>

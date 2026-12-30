@@ -1,0 +1,14 @@
+const test = require("node:test"), assert = require("node:assert"), {spawn} = require("child_process"), fs = require("fs"), os = require("os"), path = require("path");
+test("server: login, files, access rules, restart", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bol-")), port = 18000 + Math.floor(Math.random() * 2000), url = `http://127.0.0.1:${port}`; let proc;
+  const up = () => new Promise(res => { proc = spawn(process.execPath, [path.join(__dirname, "../server/server.js")], {env: {...process.env, PORT: port, HOST: "127.0.0.1", DATA_DIR: dir, SETUP_CODE: "zz", ANTHROPIC_API_KEY: ""}}); proc.stdout.once("data", res); proc.stderr.pipe(process.stderr); }), down = () => new Promise(r => { proc.once("exit", r); proc.kill(); });
+  t.after(() => { proc.kill(); fs.rmSync(dir, {recursive: true, force: true}); });
+  const op = async (o, p, tk) => { const r = await fetch(url + "/api/op", {method: "POST", headers: tk ? {authorization: "Bearer " + tk} : {}, body: JSON.stringify({op: o, p})}); return {s: r.status, ...(await r.json())}; };
+  await up(); assert.equal((await op("owner.create", {name: "A", phone: "9876543210", pin: "123456", code: "no"})).s, 403); const own = (await op("owner.create", {name: "A", phone: "9876543210", pin: "123456", code: "zz"})).token; assert(own);
+  const pair = async kind => (await op("device.pair", {code: (await op("device.code", {kind}, own)).code})).token, cam = await pair("camera"), partner = await pair("partner");
+  const put = tk => fetch(url + "/api/clip", {method: "POST", headers: {"content-type": "video/webm", authorization: "Bearer " + tk}, body: "clipdata"}); assert.equal((await put(partner)).status, 401); const {id} = await (await put(cam)).json();
+  const get = (i, tk) => fetch(url + "/api/clip/" + i, {headers: {authorization: "Bearer " + tk}}); assert.equal((await get(id, own)).status, 404); await op("cam.alert", {kind: "unpaid", clips: [id]}, cam); assert.equal(await (await get(id, own)).text(), "clipdata"); assert.equal((await get(id, partner)).status, 404); assert.equal((await get(id, "")).status, 404);
+  for (const p of ["/data/bolpos.json", "/server/server.js", "/vendor/..%2fpackage.json", "/vendor/../data/bolpos.json", "/package.json", "/models/..%2f..%2fetc%2fpasswd"]) assert.equal((await fetch(url + p)).status, 404, p);
+  assert.equal((await fetch(url + "/partner.html")).status, 200); assert.equal((await fetch(url + "/api/op", {method: "POST", body: "{"})).status, 400); assert.equal((await fetch(url + "/%E0%A4%A")).status, 400);
+  await down(); assert(!fs.readFileSync(path.join(dir, "bolpos.json"), "utf8").includes("123456")); await up(); assert.equal((await op("status", {}, own)).role, "owner"); assert.equal((await op("login", {phone: "9876543210", pin: "123456", app: "owner"})).s, 200);
+});

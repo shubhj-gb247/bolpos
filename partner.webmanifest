@@ -1,0 +1,17 @@
+{
+ "name": "Partner",
+ "short_name": "Partner",
+ "id": "partner.html",
+ "start_url": "partner.html",
+ "scope": "./",
+ "display": "standalone",
+ "background_color": "#fafaf9",
+ "theme_color": "#c2410c",
+ "icons": [
+  {
+   "src": "icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml"
+  }
+ ]
+}
