@@ -1,10 +1,12 @@
 //! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
 mod bills;
 mod buy;
+mod devices;
 mod khata;
 mod kitchen;
 mod menu;
 mod partner;
+mod photo;
 mod printing;
 mod report;
 mod screens;
@@ -24,8 +26,22 @@ extern "C" {
     async fn invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 }
 
+/// What this computer does itself. Everything else goes to the shop's data, which can be on another computer.
+const OWN: &[&str] = &[
+    "send_order", "partner_hear", "link", "devices", "add_device", "remove_device", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
+    "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "voice", "voice_download", "listen", "listen_stop",
+];
+
+#[derive(Serialize)]
+struct ForShop<'a, T> {
+    cmd: &'a str,
+    args: T,
+}
+
 async fn call<T: DeserializeOwned>(cmd: &str, args: impl Serialize) -> Result<T, String> {
-    let args = args.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).map_err(|e| e.to_string())?;
+    let js = serde_wasm_bindgen::Serializer::json_compatible();
+    let (cmd, args) = if OWN.contains(&cmd) { (cmd, args.serialize(&js)) } else { ("shop", ForShop { cmd, args }.serialize(&js)) };
+    let args = args.map_err(|e| e.to_string())?;
     let out = invoke(cmd, args).await.map_err(|e| e.as_string().unwrap_or_else(|| "The app did not answer".into()))?;
     serde_wasm_bindgen::from_value(out).map_err(|e| e.to_string())
 }
@@ -119,6 +135,15 @@ enum Sheet {
     Voice(Staff),
     /// Asks before the one-time download of the voice pack.
     GetVoice,
+    Devices(DeviceBook),
+    Connect,
+    /// This computer works through another one.
+    ThisDevice,
+    /// Whether a key for the online AI is saved.
+    Ai(bool),
+    Photo,
+    /// What was read, the photo, and what the lines can go into.
+    Check(SupplierBill, String, Vec<Ingredient>, Vec<Vendor>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,13 +183,29 @@ impl App {
             voice: RwSignal::new(Voice::Missing),
         };
         app.watch_voice();
+        app.watch_changes();
+        app
+    }
+
+    /// Loads the shop, and again whenever something was changed on any screen or computer.
+    fn watch_changes(self) {
         spawn_local(async move {
-            match call::<State>("state", Nothing {}).await {
-                Ok(s) => app.state.set(s),
-                Err(e) => app.note.set((e, true)),
+            let mut seen = String::new();
+            loop {
+                if let Ok(v) = call::<String>("version", Nothing {}).await {
+                    if v != seen {
+                        match call::<State>("state", Nothing {}).await {
+                            Ok(s) => {
+                                self.state.set(s);
+                                seen = v;
+                            }
+                            Err(e) => self.note.set((e, true)),
+                        }
+                    }
+                }
+                pause(1000).await;
             }
         });
-        app
     }
 
     /// Keeps the microphone button up to date while something is going on.
@@ -288,13 +329,25 @@ fn main() {
     // The webview's own right-click menu (Back, Reload) has no place on a till.
     std::mem::forget(window_event_listener(leptos::ev::contextmenu, |e| e.prevent_default()));
     // Set by the app when it opens a second screen.
-    match js_sys::Reflect::get(&window(), &"BOLPOS_SCREEN".into()).ok().and_then(|s| s.as_string()).as_deref() {
-        Some("partner") => screens::second(|| view! { <partner::PartnerScreen touch=false /> }),
-        Some("kiosk") => screens::second(|| view! { <partner::PartnerScreen touch=true /> }),
-        Some("tokens") => screens::second(screens::TokenScreen),
-        Some("customer") => screens::second(screens::CustomerScreen),
-        _ => leptos::mount::mount_to_body(Billing),
-    }
+    let window = js_sys::Reflect::get(&window(), &"BOLPOS_SCREEN".into()).ok().and_then(|s| s.as_string());
+    spawn_local(async move {
+        devices::learn_role().await;
+        let screen = window.as_deref().or(match devices::role() {
+            Some(Role::Partner) => Some("partner"),
+            Some(Role::Kiosk) => Some("kiosk"),
+            Some(Role::Tokens) => Some("tokens"),
+            Some(Role::Kitchen) => Some("kitchen"),
+            Some(Role::Till) | None => None,
+        });
+        match screen {
+            Some("partner") => screens::second(|| view! { <partner::PartnerScreen touch=false /> }),
+            Some("kiosk") => screens::second(|| view! { <partner::PartnerScreen touch=true /> }),
+            Some("tokens") => screens::second(screens::TokenScreen),
+            Some("customer") => screens::second(screens::CustomerScreen),
+            Some("kitchen") => screens::second(devices::KitchenAlone),
+            _ => leptos::mount::mount_to_body(|| view! { <Billing /><devices::Lost /> }),
+        }
+    });
 }
 
 #[component]
@@ -407,6 +460,9 @@ fn Billing() -> impl IntoView {
 /// The row of pages at the top of every page.
 fn nav(app: App) -> impl IntoView {
     let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
+    if devices::role() == Some(Role::Kitchen) {
+        return view! { <nav><button class="last" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer"</button></nav> }.into_any();
+    }
     view! {
         <nav>
             {pages.map(|(p, name)| view! {
@@ -414,7 +470,7 @@ fn nav(app: App) -> impl IntoView {
             }).collect_view()}
             <button class="last" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
         </nav>
-    }
+    }.into_any()
 }
 
 /// The line that says what the last action did.
@@ -497,7 +553,7 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::PasteMenu)) on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
                     Sheet::Pay(mode, order) => pay_sheet(app, mode, order).into_any(),
                     Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
@@ -526,6 +582,12 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Import => import_sheet(app).into_any(),
                     Sheet::Slips(slips) => slips_sheet(app, slips).into_any(),
                     Sheet::GetVoice => voice_sheet(app).into_any(),
+                    Sheet::Devices(b) => devices::sheet(app, b).into_any(),
+                    Sheet::Connect => devices::connect_sheet(app).into_any(),
+                    Sheet::ThisDevice => devices::this_sheet(app).into_any(),
+                    Sheet::Ai(has) => devices::ai_sheet(app, has).into_any(),
+                    Sheet::Photo => photo::photo_sheet(app).into_any(),
+                    Sheet::Check(b, picture, stock, vendors) => photo::check_sheet(app, b, picture, stock, vendors).into_any(),
                     Sheet::Settings(s) => settings_sheet(app, s).into_any(),
                 })}
             </dialog>
@@ -666,7 +728,15 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
                 });
             }>"Printer"</button>
             <button type="button" class="link" on:click=move |_| screens::ask(app)>"Second screens: Partner, kiosk, tokens, customer"</button>
-            <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
+            {if devices::role().is_none() {
+                view! {
+                    <button type="button" class="link" on:click=move |_| devices::ask(app)>"Other computers: second counter, kitchen, Partner"</button>
+                    <button type="button" class="link" on:click=move |_| devices::ask_ai(app)>"Online AI for bill photos"</button>
+                    <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
+                }.into_any()
+            } else {
+                view! { <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer works through the billing computer"</button> }.into_any()
+            }}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Save"</button></div>
         </form>

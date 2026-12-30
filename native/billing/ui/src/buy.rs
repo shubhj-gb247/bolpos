@@ -156,6 +156,7 @@ pub fn BuyPage(app: App) -> impl IntoView {
             {nav(app)}
             <header>
                 <h1>"Buy"</h1>
+                <button class="quiet" on:click=move |_| photo::ask(app)>"Bill photo"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Vendor(Vendor::default())))>"+ New vendor"</button>
             </header>
             {status(app)}

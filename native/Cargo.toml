@@ -1,17 +1,19 @@
 [workspace]
 resolver = "2"
-members = ["crates/types", "crates/core", "crates/voice", "crates/printer", "billing/ui", "billing/src-tauri"]
-default-members = ["crates/types", "crates/core", "crates/printer"]
+members = ["crates/types", "crates/core", "crates/voice", "crates/printer", "crates/link", "crates/reader", "billing/ui", "billing/src-tauri"]
+default-members = ["crates/types", "crates/core", "crates/printer", "crates/link", "crates/reader"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2021"
 publish = false
 
 [workspace.dependencies]
 bolpos-types = { path = "crates/types" }
 bolpos-core = { path = "crates/core" }
+bolpos-link = { path = "crates/link" }
 bolpos-printer = { path = "crates/printer" }
+bolpos-reader = { path = "crates/reader" }
 bolpos-voice = { path = "crates/voice", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

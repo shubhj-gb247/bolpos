@@ -19,8 +19,12 @@ shared = ["bolpos-voice/shared"]
 
 [dependencies]
 bolpos-core.workspace = true
+bolpos-link.workspace = true
 bolpos-printer.workspace = true
+bolpos-reader.workspace = true
 bolpos-types.workspace = true
 bolpos-voice.workspace = true
 open = "5"
 tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true

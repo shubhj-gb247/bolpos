@@ -1,4 +1,4 @@
-use bolpos_core::Shop;
+use bolpos_core::{may, Shop};
 use bolpos_types::*;
 
 fn id(s: &State, name: &str) -> i64 {
@@ -611,4 +611,57 @@ fn staff_tell_partner_about_expenses() {
     shop.remove_staff(ramesh).unwrap();
     assert_eq!(told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap()).who, "");
     assert_eq!(shop.report(0).unwrap().spent[1].who, "Ramesh");
+}
+
+#[test]
+fn other_computers_may_do_only_their_part() {
+    let mut shop = Shop::in_memory().unwrap();
+    shop.add_device("AB12", " Kitchen ", Role::Kitchen, "secret").unwrap();
+    assert!(shop.add_device("CD34", "kitchen", Role::Till, "x").is_err());
+    assert_eq!(shop.device("AB12").unwrap(), Some((Role::Kitchen, "secret".into())));
+    shop.remove_device("AB12").unwrap();
+    assert_eq!(shop.device("AB12").unwrap(), None);
+    assert!(may(Role::Kitchen, "kot_ready") && !may(Role::Kitchen, "pay") && !may(Role::Kitchen, "khata"));
+    assert!(may(Role::Till, "pay") && !may(Role::Till, "import_web"));
+    assert!(may(Role::Partner, "partner_order") && !may(Role::Partner, "pay") && !may(Role::Kiosk, "refund") && !may(Role::Tokens, "partner_orders"));
+}
+
+#[test]
+fn commands_by_name() {
+    use serde_json::json;
+    let mut shop = Shop::in_memory().unwrap();
+    let before = shop.changes();
+    let out = shop.call("change", json!({ "key": "T2", "item": 1, "by": 2 })).unwrap();
+    assert_eq!((out["open"].as_str(), out["state"]["orders"][1]["lines"][0]["qty"].as_i64()), (Some("T2"), Some(2)));
+    let after = shop.changes();
+    assert!(after > before);
+    shop.call("state", json!({})).unwrap();
+    assert_eq!(shop.changes(), after);
+    shop.call("ask_counter", json!({ "id": 99, "wrongName": true })).unwrap();
+    assert!(shop.call("change", json!({ "key": "T2" })).is_err());
+    assert_eq!(shop.call("ai_key", json!({})).unwrap_err(), "There is no command ai_key");
+}
+
+#[test]
+fn a_supplier_bill_goes_in_stock_once() {
+    let mut shop = Shop::in_memory().unwrap();
+    let milk = shop.stock().unwrap().into_iter().find(|i| i.unit == "L").unwrap();
+    let line = |ing, name: &str, qty, price| BillLine { ing, name: name.into(), unit: "kg".into(), qty, price, sure: true, ..Default::default() };
+    let mut bill = SupplierBill { vendor_name: "Sharma Dairy".into(), no: "A-17".into(), lines: vec![line(milk.id, "", 10_000, 60_000), line(0, "Khoya", 2_000, 80_000)], total: 147_000, ..Default::default() };
+    assert!(shop.receive_bill(&bill, 200_000, PayMode::Cash).is_err());
+    shop.receive_bill(&bill, 47_000, PayMode::Cash).unwrap();
+    let find = |shop: &Shop, name: &str| shop.stock().unwrap().into_iter().find(|i| i.name == name).unwrap();
+    assert_eq!((find(&shop, &milk.name).stock - milk.stock, find(&shop, &milk.name).cost), (10_000, 6_000));
+    let v = shop.buying().unwrap().vendors.into_iter().find(|v| v.name == "Sharma Dairy").unwrap();
+    assert_eq!((v.owed, find(&shop, "Khoya").stock, find(&shop, "Khoya").vendor), (100_000, 2_000, v.id));
+    // The same bill again, and one with a line nobody could read: nothing changes.
+    assert_eq!(shop.receive_bill(&bill, 0, PayMode::Cash).unwrap_err().to_string(), "Bill A-17 from Sharma Dairy is already in stock");
+    bill.no = "A-18".into();
+    bill.lines[1] = line(milk.id, "", 0, 0);
+    assert!(shop.receive_bill(&bill, 0, PayMode::Cash).is_err());
+    assert_eq!(find(&shop, &milk.name).stock - milk.stock, 10_000);
+    assert!(shop.save_ai_key("hello").is_err());
+    shop.save_ai_key(" sk-ant-test ").unwrap();
+    assert_eq!(shop.ai_key().unwrap().as_deref(), Some("sk-ant-test"));
+    assert!(!serde_json::to_string(&shop.state().unwrap()).unwrap().contains("sk-ant"));
 }

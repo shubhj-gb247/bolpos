@@ -229,6 +229,87 @@ pub struct Came {
     pub expires: String,
 }
 
+/// One line of a supplier's bill, read from a photo and then checked by a person.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BillLine {
+    /// As it stands on the bill.
+    pub text: String,
+    /// 0 is a new ingredient, made from `name` and `unit`.
+    pub ing: i64,
+    pub name: String,
+    /// kg, L or pc
+    pub unit: String,
+    pub qty: i64,
+    /// For the whole line.
+    pub price: Paise,
+    /// YYYY-MM-DD, or empty
+    #[serde(default)]
+    pub expires: String,
+    /// It was easy to read.
+    pub sure: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SupplierBill {
+    /// 0 is a new one, made from `vendor_name`.
+    pub vendor: i64,
+    pub vendor_name: String,
+    pub no: String,
+    pub lines: Vec<BillLine>,
+    /// With tax and discounts, as printed.
+    pub total: Paise,
+}
+
+/// What another computer is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Role {
+    Till,
+    Kitchen,
+    Partner,
+    Kiosk,
+    Tokens,
+}
+
+impl Role {
+    pub const ALL: [Role; 5] = [Role::Till, Role::Kitchen, Role::Partner, Role::Kiosk, Role::Tokens];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Till => "Second billing counter",
+            Role::Kitchen => "Kitchen screen",
+            Role::Partner => "Partner",
+            Role::Kiosk => "Kiosk",
+            Role::Tokens => "Token display",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    /// What is typed on it to connect.
+    pub code: String,
+    /// It asked for something a moment ago.
+    pub here: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DeviceBook {
+    pub devices: Vec<Device>,
+    /// This computer on the local network.
+    pub address: Option<String>,
+    /// Why others cannot connect.
+    pub problem: Option<String>,
+}
+
+/// How this computer works. No role is a billing computer with its own data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkInfo {
+    pub role: Option<Role>,
+}
+
 /// A link that opens a WhatsApp chat with the text typed in. A 10 digit number is taken as Indian.
 pub fn whatsapp(phone: &str, text: &str) -> Option<String> {
     let digits: String = phone.chars().filter(char::is_ascii_digit).collect();

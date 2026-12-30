@@ -144,6 +144,64 @@ impl Shop {
         })
     }
 
+    /// Puts a supplier's bill in stock that nobody ordered here, after a person checked it. What is not paid now is owed.
+    pub fn receive_bill(&mut self, bill: &SupplierBill, paid: Paise, mode: PayMode) -> Result<Outcome> {
+        self.act(|tx| {
+            if bill.lines.is_empty() {
+                return say("There is nothing on this bill to put in stock");
+            }
+            if bill.total < 0 || paid < 0 || paid > bill.total {
+                return say(format!("The bill is only {}", rupees(bill.total.max(0))));
+            }
+            let typed = bill.vendor_name.trim();
+            let vendor = match bill.vendor {
+                0 if typed.is_empty() => return say("Who is this bill from?"),
+                0 => match tx.query_row("SELECT id FROM vendors WHERE NOT gone AND name = ? COLLATE NOCASE", [typed], |r| r.get(0)).optional()? {
+                    Some(id) => id,
+                    None => {
+                        tx.execute("INSERT INTO vendors (name, phone) VALUES (?, '')", [typed])?;
+                        tx.last_insert_rowid()
+                    }
+                },
+                id => id,
+            };
+            let name = vendor_name(tx, vendor)?;
+            let no = bill.no.trim();
+            if !no.is_empty() && tx.query_row("SELECT 1 FROM purchases WHERE vendor = ? AND bill_no = ? COLLATE NOCASE", params![vendor, no], |_| Ok(())).optional()?.is_some() {
+                return say(format!("Bill {no} from {name} is already in stock"));
+            }
+            let mut lines: Lines = Vec::new();
+            for l in &bill.lines {
+                let ing = match l.ing {
+                    0 => {
+                        let ing = stock::put(tx, &Ingredient { name: l.name.clone(), unit: l.unit.clone(), ..Default::default() })?;
+                        tx.execute("UPDATE ingredients SET vendor = ? WHERE id = ?", [vendor, ing])?;
+                        ing
+                    }
+                    ing => ing,
+                };
+                if l.qty <= 0 {
+                    return say(format!("How much {} came?", stock::one(tx, ing)?.name));
+                }
+                stock::receive(tx, ing, l.qty, l.price, &l.expires)?;
+                lines.push((ing, l.qty));
+            }
+            let now = Local::now().timestamp_millis();
+            tx.execute("INSERT INTO purchases (vendor, at, lines, received_at, bill_no) VALUES (?1, ?2, ?3, ?2, ?4)", params![vendor, now, serde_json::to_string(&lines).unwrap(), no])?;
+            if bill.total > 0 {
+                due(tx, vendor, bill.total, &if no.is_empty() { "Bill".to_owned() } else { format!("Bill {no}") })?;
+            }
+            if paid > 0 {
+                pay(tx, vendor, &name, paid, mode)?;
+            }
+            let mut note = format!("{} items from {name} are in stock", lines.len());
+            if bill.total > paid {
+                note += &format!(". {name} is owed {}", rupees(owed(tx, vendor)?));
+            }
+            Ok(Outcome { note, ..Default::default() })
+        })
+    }
+
     pub fn pay_vendor(&mut self, id: i64, amount: Paise, mode: PayMode) -> Result<Outcome> {
         self.act(|tx| {
             let name = vendor_name(tx, id)?;

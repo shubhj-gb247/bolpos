@@ -19,7 +19,7 @@ pub fn second<V: IntoView + 'static>(screen: impl FnOnce() -> V + 'static) {
             spawn_local(async { let _ = call::<()>("full_screen", Nothing {}).await; });
         }
     }));
-    leptos::mount::mount_to_body(screen);
+    leptos::mount::mount_to_body(move || view! { {screen()}<devices::Lost /> });
 }
 
 pub fn ask(app: App) {
