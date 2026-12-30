@@ -35,9 +35,11 @@ jobs:
       - name: Build the app
         working-directory: native/phone/src-tauri
         run: |
-          npx --yes @tauri-apps/cli@2.13.1 android init --ci
-          npx --yes @tauri-apps/cli@2.13.1 icon icons/icon.png
-          npx --yes @tauri-apps/cli@2.13.1 android build --apk --target aarch64
+          npm install --global @tauri-apps/cli@2.13.1
+          echo '{"private": true, "scripts": {"tauri": "tauri"}}' > package.json # Gradle calls "npm run tauri"
+          tauri android init --ci
+          tauri icon icons/icon.png
+          tauri android build --apk --target aarch64
       - name: Build the relay for any 64-bit Linux server
         run: cargo build --locked --release -p bolpos-relay --target x86_64-unknown-linux-musl
       - name: Collect
