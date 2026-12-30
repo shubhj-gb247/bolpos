@@ -32,6 +32,11 @@ jobs:
       - name: Build the installer
         working-directory: native/billing/src-tauri
         run: npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
+      - name: Name the installer after its version
+        run: |
+          cd target/release/bundle/nsis
+          for f in "BolPOS Billing_"*"_x64-setup.exe"; do v=${f#BolPOS Billing_}; mv "$f" "BolPOS-Billing-${v%_x64-setup.exe}-setup.exe"; done
+          ls
       - uses: actions/upload-artifact@v4
         with:
           name: bolpos-billing-windows
