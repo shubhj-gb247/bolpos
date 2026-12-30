@@ -1,6 +1,6 @@
 //! Where the shop's data is: in this computer, or in the billing computer that this one is connected to.
-use bolpos_core::{may, Shop};
-use bolpos_link::{my_address, new_code, read_code, room, saved, serve, show_code, Door, Link, Remote, Service, PORT, REMOVED};
+use bolpos_core::{guest_sorry, may, qr, Page, Shop};
+use bolpos_link::{guests, my_address, new_code, read_code, room, saved, serve, show_code, Answer, Door, Link, Remote, Service, PORT, RELAY_PORT, REMOVED};
 use bolpos_types::*;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{from_value, json, Value};
@@ -110,10 +110,10 @@ impl Host {
         std::thread::scope(|s| s.spawn(|| tauri::async_runtime::block_on(bolpos_reader::read_bill(&client, photo, &ingredients, &vendors))).join()).map_err(|_| "The bill could not be read".to_owned())?
     }
 
-    /// Lets devices connect once there is one, so a shop without them opens nothing on the network.
+    /// Lets devices and customers connect once there is one, so a shop without them opens nothing on the network.
     fn serve(self: &Arc<Self>) {
         let mut serving = lock(&self.serving);
-        if matches!(*serving, Some(Ok(_))) || self.with(|s| s.devices()).map_or(true, |d| d.is_empty()) {
+        if matches!(*serving, Some(Ok(_))) || !self.with(|s| Ok(!s.devices()?.is_empty() || s.guest_on()?)).unwrap_or(false) {
             return;
         }
         let door = Door::new(VERSION, Arc::new(Visitors(self.clone())));
@@ -158,6 +158,40 @@ impl Host {
         Ok(DeviceBook { devices, address: my_address(), problem: lock(&self.serving).clone().and_then(Result::err), relay })
     }
 
+    /// The tables' links. `start` turns them on, and also adds tables that are new since then.
+    pub fn guest_book(self: &Arc<Self>, start: bool) -> Reply<GuestBook> {
+        let (on, shop) = self.with(|s| Ok((start || s.guest_on()?, s.state()?.settings.name)))?;
+        if !on {
+            return Ok(GuestBook { shop, ..Default::default() });
+        }
+        let tables = self.with(|s| s.guest_tables())?;
+        self.serve();
+        let relay = self.with(|s| s.relay())?;
+        let anywhere = relay.is_some();
+        let start = match relay {
+            Some((a, _, own)) => Some(format!("http://{}/q/{}/", if a.contains(':') { a } else { format!("{a}:{RELAY_PORT}") }, guests(&own))),
+            None => my_address().map(|a| format!("http://{a}:{PORT}/q/here/")),
+        };
+        let remote = lock(&self.remote).as_ref().and_then(|r| r.state().err());
+        let mut problem = lock(&self.serving).clone().and_then(Result::err).or(remote);
+        let mut all = Vec::new();
+        match start {
+            Some(start) => {
+                for (key, code) in tables {
+                    let link = format!("{start}{code}");
+                    all.push((key, link.clone(), qr(&link).map_err(|e| e.to_string())?));
+                }
+            }
+            None => problem = Some("This computer is not on a network".into()),
+        }
+        Ok(GuestBook { on, anywhere, shop, tables: all, problem })
+    }
+
+    pub fn guest_stop(self: &Arc<Self>) -> Reply<GuestBook> {
+        self.with(|s| s.guest_stop())?;
+        self.guest_book(false)
+    }
+
     pub fn add_device(self: &Arc<Self>, name: &str, role: Role, staff: i64, pin: &str) -> Reply<DeviceBook> {
         let (id, secret) = new_code()?;
         self.with(|s| s.add_device(&id, name, role, &secret, staff, pin))?;
@@ -174,6 +208,18 @@ impl Host {
 struct Visitors(Arc<Host>);
 
 impl Service for Visitors {
+    /// `/q/<the shop, for the relay>/<table's code>` with or without `/<order's code>`.
+    fn page(&self, path: &str, sent: Option<&str>) -> Answer {
+        let path = path.split('?').next().unwrap_or_default();
+        let Some((shop, rest)) = path.strip_prefix("/q/").and_then(|p| p.split_once('/')).filter(|p| p.0.bytes().all(|b| b.is_ascii_alphanumeric())) else {
+            return Answer::Html(404, guest_sorry("This link is not complete. Please scan the QR code again."));
+        };
+        match lock(&self.0.shop).guest(&format!("/q/{shop}/"), rest, sent) {
+            Page::Html(status, text) => Answer::Html(status, text),
+            Page::Go(to) => Answer::Go(to),
+        }
+    }
+
     fn secret(&self, device: &str) -> Option<String> {
         self.0.with(|s| s.device(device)).ok().flatten().map(|d| d.secret)
     }

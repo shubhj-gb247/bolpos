@@ -101,6 +101,8 @@ impl Shop {
             partner_orders() => s.partner_orders();
             partner_cancel(id: i64) => s.partner_cancel(id);
             tokens() => s.tokens();
+            guest_waiting() => s.guest_waiting();
+            guest_settle(id: i64, accept: bool) => s.guest_settle(id, accept);
 
             owner_home(back: u64) => s.owner_home(back);
             owner_settle(id: i64, keep: bool) => s.owner_settle(id, keep);

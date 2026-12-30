@@ -7,6 +7,7 @@ mod devices;
 mod dishes;
 mod dispatch;
 mod duty;
+mod guest;
 mod import;
 mod khata;
 mod kitchen;
@@ -25,6 +26,7 @@ mod spoken;
 mod stock;
 
 pub use devices::{may, Known};
+pub use guest::{guest_sorry, Page};
 pub use spoken::after_partner;
 
 use bolpos_types::*;
@@ -75,7 +77,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 12 {
+        if version > 13 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -132,6 +134,10 @@ impl Shop {
         if version < 12 {
             tx.execute_batch(include_str!("v12.sql"))?;
             tx.execute_batch("PRAGMA user_version = 12")?;
+        }
+        if version < 13 {
+            tx.execute_batch(include_str!("v13.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 13")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -281,15 +287,7 @@ impl Shop {
             return Ok(None);
         }
         let link = format!("upi://pay?pa={}&pn={}&am={}.{:02}&cu=INR&tn={}", encode(&s.upi), encode(&s.name), amount / 100, amount % 100, encode(&label(key)));
-        let code = qrcode::QrCode::new(link).map_err(|e| Error::Say(format!("Could not make the QR: {e}")))?;
-        let size = code.width();
-        let mut path = String::new();
-        for (i, c) in code.to_colors().iter().enumerate() {
-            if *c == qrcode::Color::Dark {
-                path += &format!("M{} {}h1v1h-1z", i % size, i / size);
-            }
-        }
-        Ok(Some(Qr { path, size }))
+        qr(&link).map(Some)
     }
 
     /// Everything in one action is saved together or not at all.
@@ -300,6 +298,19 @@ impl Shop {
         tx.commit()?;
         Ok(out)
     }
+}
+
+/// Any text as a QR code.
+pub fn qr(text: &str) -> Result<Qr> {
+    let code = qrcode::QrCode::new(text).map_err(|e| Error::Say(format!("Could not make the QR: {e}")))?;
+    let size = code.width();
+    let mut path = String::new();
+    for (i, c) in code.to_colors().iter().enumerate() {
+        if *c == qrcode::Color::Dark {
+            path += &format!("M{} {}h1v1h-1z", i % size, i / size);
+        }
+    }
+    Ok(Qr { path, size })
 }
 
 pub fn label(key: &str) -> String {

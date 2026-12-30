@@ -28,6 +28,20 @@ impl Service for Till {
             _ => Err("no".into()),
         }
     }
+    fn page(&self, path: &str, sent: Option<&str>) -> Answer {
+        sent.map_or_else(|| Answer::Html(200, format!("<p>{path} नमस्ते")), |s| Answer::Go(format!("/q/{s}")))
+    }
+}
+
+fn browse(port: u16, request: &str) -> String {
+    let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    // In two pieces, as a slow phone would.
+    tcp.write_all(&request.as_bytes()[..3]).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    tcp.write_all(&request.as_bytes()[3..]).unwrap();
+    let mut all = String::new();
+    tcp.read_to_string(&mut all).unwrap();
+    all
 }
 
 fn till(port: u16) -> Arc<Till> {
@@ -155,4 +169,27 @@ fn a_phone_works_from_outside() {
     let shop = start(&code, "the shop");
     assert_eq!(wait(&shop), Ok(true));
     assert_eq!(link().call("add", json!({"n": 1})), Ok(json!(163)));
+}
+
+#[test]
+fn customers_open_pages() {
+    let t = till(47921);
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n");
+    let page = browse(47921, &get("/q/here/ab"));
+    assert!(page.starts_with("HTTP/1.1 200 OK") && page.ends_with("<p>/q/here/ab नमस्ते"), "{page}");
+    assert!(browse(47921, "POST /q/here/ab HTTP/1.1\r\ncontent-length: 5\r\n\r\na=1&bxx").contains("303 See Other\r\nLocation: /q/a=1&b\r\n"));
+
+    let (a, b) = new_code().unwrap();
+    let code = show_code(&a, &b);
+    let c = code.clone();
+    thread::spawn(move || run_relay(47922, &c));
+    thread::sleep(Duration::from_millis(200));
+    let path = format!("/q/{}/ab", guests("the shop"));
+    assert!(browse(47922, &get(&path)).starts_with("HTTP/1.1 503"));
+    let shop = Remote::start("127.0.0.1:47922".into(), code, "the shop".into(), Door::new("1", t));
+    (0..50).find(|_| { thread::sleep(Duration::from_millis(100)); shop.state() == Ok(true) }).unwrap();
+    let page = browse(47922, &get(&path));
+    assert!(page.starts_with("HTTP/1.1 200 OK") && page.ends_with(&format!("<p>{path} नमस्ते")), "{page}");
+    assert!(browse(47922, &format!("POST {path} HTTP/1.1\r\nContent-Length: 3\r\n\r\na=1")).contains("Location: /q/a=1\r\n"));
+    assert!(browse(47922, &get("/q//ab")).starts_with("HTTP/1.1 503") && browse(47922, &get("/")).starts_with("HTTP/1.1 503"));
 }

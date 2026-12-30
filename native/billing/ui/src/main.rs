@@ -2,6 +2,7 @@
 mod bills;
 mod buy;
 mod devices;
+mod guests;
 mod khata;
 mod kitchen;
 mod menu;
@@ -29,7 +30,7 @@ extern "C" {
 
 /// What this computer does itself. Everything else goes to the shop's data, which can be on another computer.
 const OWN: &[&str] = &[
-    "send_order", "link", "devices", "add_device", "remove_device", "save_relay", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
+    "send_order", "link", "devices", "add_device", "remove_device", "save_relay", "guest_book", "guest_stop", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
     "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "speak", "voice", "voice_download", "listen", "listen_stop",
 ];
 
@@ -138,6 +139,8 @@ enum Sheet {
     GetVoice,
     Devices(DeviceBook),
     Connect,
+    /// The tables' QR codes.
+    Guests(GuestBook),
     /// This computer works through another one.
     ThisDevice,
     /// Whether a key for the online AI is saved.
@@ -395,6 +398,7 @@ fn Billing() -> impl IntoView {
                     <h1>{move || app.state.with(|s| s.settings.name.clone())}</h1>
                     {said::bar(app, "Speak or type: table 4 two masala chai, 10 kilo pyaaz aaya")}
                 </header>
+                {guests::waiting(app)}
                 {partner::waiting(app)}
                 {partner::told(app)}
                 <div class="tables">
@@ -575,6 +579,7 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Expense => report::expense_sheet(app).into_any(),
                     Sheet::Printer(s, names) => printing::printer_sheet(app, s, names).into_any(),
                     Sheet::Import => import_sheet(app).into_any(),
+                    Sheet::Guests(book) => guests::sheet(app, book).into_any(),
                     Sheet::Slips(slips) => slips_sheet(app, slips).into_any(),
                     Sheet::GetVoice => voice_sheet(app).into_any(),
                     Sheet::Devices(b) => devices::sheet(app, b).into_any(),
@@ -731,6 +736,7 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
             {if devices::role().is_none() {
                 view! {
                     <button type="button" class="link" on:click=move |_| devices::ask(app)>"Other computers and phones"</button>
+                    <button type="button" class="link" on:click=move |_| guests::ask(app)>"Table QR codes: customers order on their phones"</button>
                     <button type="button" class="link" on:click=move |_| devices::ask_ai(app)>"Online AI for bill photos"</button>
                     <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
                 }.into_any()

@@ -8,10 +8,13 @@ mod host;
 mod pipe;
 mod relay;
 pub mod saved;
+mod web;
 
 pub use device::{my_address, Link, REMOVED};
 pub use host::{serve, Door, Remote, Service};
-pub use relay::{room, run_relay, Outside, RELAY_PORT};
+pub use relay::{guests, room, run_relay, Outside, RELAY_PORT};
+
+pub use web::Answer;
 
 use sha2::{Digest, Sha256};
 

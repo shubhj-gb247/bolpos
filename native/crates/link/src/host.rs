@@ -3,6 +3,7 @@ use crate::{
     key,
     pipe::{read_frame, write_frame, Pipe},
     relay,
+    web::{self, Answer},
 };
 use serde_json::{json, Value};
 use std::{
@@ -22,12 +23,19 @@ pub(crate) const HERE: &[u8] = b"BolPOS!";
 /// Sent in the open when the device is not on the list. It only changes the message shown there.
 pub(crate) const UNKNOWN: &[u8] = b"?";
 const MOST: usize = 64;
+/// Customers' phones never take all of the places.
+const GUESTS: usize = 32;
 
 pub trait Service: Send + Sync + 'static {
     /// The secret of a device, if it is on the list.
     fn secret(&self, device: &str) -> Option<String>;
     /// Does one thing for a device. This must check again whether the device is on the list, and what it may do.
     fn call(&self, device: &str, cmd: &str, args: Value) -> Result<Value, String>;
+    /// A customer's phone opens a page. `sent` is the text of a form.
+    fn page(&self, path: &str, sent: Option<&str>) -> Answer {
+        let _ = (path, sent);
+        Answer::Html(404, "Not found".into())
+    }
 }
 
 /// The last answers. When the network broke before the answer arrived, the device asks again with the same number
@@ -40,15 +48,23 @@ pub struct Door {
     service: Arc<dyn Service>,
     answers: Answers,
     open: AtomicUsize,
+    guests: AtomicUsize,
 }
 
 impl Door {
     pub fn new(version: &'static str, service: Arc<dyn Service>) -> Arc<Door> {
-        Arc::new(Door { version, service, answers: Default::default(), open: Default::default() })
+        Arc::new(Door { version, service, answers: Default::default(), open: Default::default(), guests: Default::default() })
     }
 
     pub(crate) fn talk(&self, tcp: TcpStream) -> std::io::Result<()> {
-        talk(tcp, self.version, &*self.service, &self.answers)
+        tcp.set_nodelay(true)?;
+        tcp.set_read_timeout(Some(Duration::from_secs(5)))?;
+        if web::path(&tcp)?.is_none() {
+            return talk(tcp, self.version, &*self.service, &self.answers);
+        }
+        let done = if self.guests.fetch_add(1, Relaxed) < GUESTS { web::serve(tcp, |path, sent| self.service.page(path, sent)) } else { Ok(()) };
+        self.guests.fetch_sub(1, Relaxed);
+        done
     }
 
     /// Runs one talk on a thread of its own, unless there are too many.

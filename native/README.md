@@ -27,7 +27,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.15.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.16.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -69,6 +69,14 @@ The same app on another computer can be a second billing counter, the kitchen sc
 - Windows asks once whether BolPOS may use the network. Without a yes, no other computer can connect.
 - `crates/core/src/devices.rs` has the rules, `billing/src-tauri/src/till.rs` the two ends.
 
+## QR scan and order
+- Settings, "Table QR codes": turn it on and print one QR for each table (9 on an A4 page).
+- A customer scans it with their own camera, without an app or a login, chooses dishes and sends the order. It waits on the Billing page. Accept puts it on the table's bill and tells the kitchen. Payment is as usual.
+- With the relay set, the QR works on any network. Without it, only on the restaurant's Wi-Fi, and the QRs change when the billing computer's address does.
+- The pages are plain `http` on the same port as the devices, so the relay can read these orders (dishes and a table number, nothing personal). Use a domain with a certificate in front of the relay before customers pay or type names there.
+- Turning it off ends the printed QRs for good. One table can have 3 orders waiting, and one dish 20 plates.
+- `crates/core/src/guest.rs` has the rules and the pages, `crates/link/src/web.rs` the small web server.
+
 ## Phones
 One phone app for the owner, the manager and the staff. The code typed in decides which one it is. On the billing computer: Settings, Other computers and phones, add a phone.
 - Owner: the day's report, who is at work, bills not paid yet, the paid bills of a day with refunds, duty times, stock, the menu (prices, recipes, GST, on sale or not, new dishes), the restaurant's name, address, tables and GST setting, and approving goods that came without a bill. The owner's PIN has to be set, and typed to make the code. Its code is shown only until the phone has used it.
@@ -81,7 +89,7 @@ One phone app for the owner, the manager and the staff. The code typed in decide
 The workflow "Android phone app" builds `bolpos-phone-android`: the app for 64-bit phones with Android 7 or newer, and the relay for a 64-bit Linux server. The app has to be signed (`zipalign`, then `apksigner`) before a phone installs it. Always use the same key, or phones refuse the update. The key is not in this repository. To try the pages on a computer: `cargo run -p bolpos-phone`.
 
 ### Relay
-`bolpos-relay` runs on any small server with a public address. The billing computer and the owner's phone both connect to it, so nothing has to be opened on the restaurant's router. Messages are sealed on both ends with the phone's own code. The relay cannot read them, and it stores nothing but its own code.
+`bolpos-relay` runs on any small server with a public address. The billing computer and the owner's phone both connect to it, so nothing has to be opened on the restaurant's router. Messages are sealed on both ends with the phone's own code. The relay cannot read them (only customers' QR orders are plain), and it stores nothing but its own code.
 1. Copy `bolpos-relay` to the server, for example to `/opt/bolpos/`, and open TCP port 47822 in the server's firewall.
 2. Start it once: `cd /opt/bolpos && ./bolpos-relay`. It prints a code.
 3. Keep it running with a service, for example `/etc/systemd/system/bolpos-relay.service`:

@@ -140,6 +140,12 @@ nav .last{margin-left:auto}
 .part button{padding:0 18px}
 .pick button{background:var(--bg)}
 @media(max-width:900px){.app{display:block;height:auto}main{overflow:visible}aside{width:auto}.lines{max-height:none}}
+.tables{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;max-height:46vh;overflow-y:auto;padding:3px}
+.table-qr{border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center;break-inside:avoid}
+.table-qr>b{display:block;font-size:24px;font-weight:800}
+.table-qr svg{width:100%;max-width:220px;height:auto}
+.table-qr{min-width:0}
+.table-qr p{font-size:14px;overflow-wrap:anywhere}
 @media print{
   @page{margin:4mm}
   html,body,.app{height:auto;background:#fff}
@@ -147,6 +153,9 @@ nav .last{margin-left:auto}
   dialog{position:static;width:72mm;max-width:none;max-height:none;padding:0;margin:0;overflow:visible}
   dialog>:not(.stack),.noprint{display:none!important}
   .slip{border:0;padding:0 0 6mm;break-after:page}
+  dialog:has(.tables){width:auto}
+  .tables{display:block;max-height:none;overflow:visible}
+  .table-qr{display:inline-block;width:62mm;margin:2mm;vertical-align:top}
 }
 .amounts{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;padding:3px}
 .amt{display:grid;grid-template-columns:minmax(0,1fr) 110px 26px;align-items:center;gap:10px}

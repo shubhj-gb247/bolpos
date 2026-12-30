@@ -550,6 +550,29 @@ pub struct Settings {
     pub auto_print: bool,
 }
 
+/// An order from a customer's own phone that waits at the counter.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuestOrder {
+    pub id: i64,
+    pub label: String,
+    pub items: String,
+    pub total: Paise,
+    pub time: String,
+}
+
+/// The QR code of each table, when customers may order from their phones.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuestBook {
+    pub on: bool,
+    /// They work on any network. Otherwise only on the restaurant's Wi-Fi.
+    pub anywhere: bool,
+    pub shop: String,
+    /// (table, the link, its QR)
+    pub tables: Vec<(String, String, Qr)>,
+    /// Why the links cannot be made or do not work now.
+    pub problem: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct State {
     pub settings: Settings,

@@ -60,6 +60,14 @@ fn add_device(till: At, name: String, role: Role, staff: i64, pin: String) -> Re
     till.host()?.add_device(&name, role, staff, &pin)
 }
 #[tauri::command(async)]
+fn guest_book(till: At, start: bool) -> Reply<GuestBook> {
+    till.host()?.guest_book(start)
+}
+#[tauri::command(async)]
+fn guest_stop(till: At) -> Reply<GuestBook> {
+    till.host()?.guest_stop()
+}
+#[tauri::command(async)]
 fn save_relay(till: At, address: String, code: String) -> Reply<DeviceBook> {
     till.host()?.save_relay(&address, &code)
 }
@@ -229,7 +237,7 @@ pub fn start() {
                 w.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, save_relay, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, guest_book, guest_stop, save_relay, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

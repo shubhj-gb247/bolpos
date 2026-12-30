@@ -6,11 +6,14 @@
 //! - `S`: a billing computer. A sealed talk follows, keyed with the relay's own code.
 //! - `P` + a room: a phone that wants the billing computer of that room.
 //! - `T` + a ticket: the billing computer comes to fetch the phone that the relay told it about.
+//!
+//! A browser starts with GET or POST instead: a customer who scanned a table's QR. Those pages are plain, not sealed.
 use crate::{
     host::Door,
     key,
     pipe::{read_frame, write_frame, Pipe},
     read_code,
+    web::{self, Answer},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -50,6 +53,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The name of the room that belongs to a billing computer's own secret. Phones know only the name, so they cannot take its place.
 pub fn room(secret: &str) -> String {
     Sha256::digest(format!("BolPOS room 1/{secret}")).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a customer's link starts with, `/q/` and this. It is no use for a phone of the shop.
+pub fn guests(secret: &str) -> String {
+    Sha256::digest(format!("BolPOS guests 1/{secret}")).iter().take(6).map(|b| format!("{b:02x}")).collect()
 }
 
 pub(crate) fn dial(address: &str) -> Result<TcpStream> {
@@ -105,6 +113,7 @@ struct Shop {
     /// Tells apart an old connection of the same shop that ends late.
     no: usize,
     calls: Sender<String>,
+    guests: String,
 }
 
 struct Relay {
@@ -147,10 +156,18 @@ impl Relay {
         tcp.set_nodelay(true)?;
         tcp.set_read_timeout(Some(HELLO))?;
         tcp.set_write_timeout(Some(HELLO))?;
+        if let Some(path) = web::path(&tcp)? {
+            let guests = path.strip_prefix("/q/").and_then(|p| p.split('/').next()).unwrap_or_default();
+            let room = lock(&self.shops).iter().find(|s| s.1.guests == guests).map(|s| s.0.clone());
+            return match room {
+                Some(room) => self.phone(tcp, &room, true),
+                None => away(tcp),
+            };
+        }
         let first = String::from_utf8(read_frame(&mut tcp, 80)?).unwrap_or_default();
         match first.split_at_checked(1) {
             Some(("S", _)) => self.shop(tcp),
-            Some(("P", room)) => self.phone(tcp, room),
+            Some(("P", room)) => self.phone(tcp, room, false),
             Some(("T", ticket)) => {
                 let phone = lock(&self.waiting).remove(ticket);
                 phone.map_or(Ok(()), |p| join(p, tcp))
@@ -171,9 +188,10 @@ impl Relay {
         // The first message has only the code in it, so somebody who recorded it could send it again. They cannot answer this.
         ask(&mut pipe, json!({}))?;
         let (calls, coming) = channel();
-        let room = room(&String::from_utf8_lossy(&secret));
+        let secret = String::from_utf8_lossy(&secret);
+        let (room, guests) = (room(&secret), guests(&secret));
         let no = self.count.fetch_add(1, Relaxed);
-        lock(&self.shops).insert(room.clone(), Shop { no, calls });
+        lock(&self.shops).insert(room.clone(), Shop { no, calls, guests });
         let done = loop {
             let next = match coming.recv_timeout(BEAT) {
                 Ok(ticket) => json!({ "ticket": ticket }),
@@ -192,7 +210,7 @@ impl Relay {
         done
     }
 
-    fn phone(&self, tcp: TcpStream, room: &str) -> Result<()> {
+    fn phone(&self, tcp: TcpStream, room: &str, guest: bool) -> Result<()> {
         let mut b = [0; 16];
         getrandom::fill(&mut b).map_err(|e| Error::other(e.to_string()))?;
         let ticket: String = b.iter().map(|b| format!("{b:02x}")).collect();
@@ -201,9 +219,17 @@ impl Relay {
         let _ = calls.send(ticket.clone());
         thread::sleep(HELLO);
         // Nobody came for it.
-        lock(&self.waiting).remove(&ticket);
-        Ok(())
+        match lock(&self.waiting).remove(&ticket) {
+            Some(tcp) if guest => away(tcp),
+            _ => Ok(()),
+        }
     }
+}
+
+/// For a customer whose restaurant is not connected.
+fn away(tcp: TcpStream) -> Result<()> {
+    let text = "<!DOCTYPE html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Please order at the counter</title><body style='font:20px/1.4 system-ui;margin:0;padding:32px;background:#ffb703'><h1>Please order at the counter</h1><p>The restaurant's computer does not answer right now.</p>";
+    web::serve(tcp, |_, _| Answer::Html(503, text.into()))
 }
 
 fn ask(pipe: &mut Pipe, what: Value) -> Result<()> {

@@ -1,4 +1,4 @@
-use bolpos_core::{may, Shop};
+use bolpos_core::{may, Page, Shop};
 use bolpos_types::*;
 
 fn id(s: &State, name: &str) -> i64 {
@@ -784,6 +784,57 @@ fn duty_and_attendance() {
     let home = shop.owner_home(0).unwrap();
     assert!(home.has_place && home.team[0].now_in && home.team[0].today == Some((0, 1440)));
     assert_eq!((home.report.spent[0].who.as_str(), shop.my_day(ravi).unwrap().spent.len()), ("Ravi", 1));
+}
+
+#[test]
+fn customers_order_from_their_phones() {
+    let mut shop = Shop::in_memory().unwrap();
+    let html = |p: Page| match p { Page::Html(200, h) => h, p => panic!("{p:?}") };
+    assert!(!shop.guest_on().unwrap());
+    let tables = shop.guest_tables().unwrap();
+    assert_eq!((tables.len(), &tables), (6, &shop.guest_tables().unwrap()));
+    let (key, code) = tables[1].clone();
+    shop.save_dish(Dish { name: "<b>Roll".into(), cat: "New".into(), price: 5000, gst: 5, ..Default::default() }).unwrap();
+    let menu = html(shop.guest("/q/x/", &code, None));
+    assert!(menu.contains("Table 2") && menu.contains("&lt;b&gt;Roll") && !menu.contains("<b>Roll"));
+    assert!(matches!(shop.guest("/q/x/", "nonsense", None), Page::Html(404, _)));
+
+    let once = |n: u8| format!("{n:020}");
+    let send = |shop: &mut Shop, n: u8, items: &str| shop.guest("/q/x/", &code, Some(&format!("once={}&{items}", once(n))));
+    // Twice the same one is one order. Nothing is on the bill until the counter accepts.
+    for _ in 0..2 {
+        assert_eq!(send(&mut shop, 1, "item_1=2&item_5="), Page::Go(format!("/q/x/{code}/{}", once(1))));
+    }
+    let waiting = shop.guest_waiting().unwrap();
+    assert_eq!((waiting.len(), waiting[0].label.as_str(), waiting[0].items.as_str()), (1, key.as_str(), "2 × Masala Chai"));
+    assert!(html(shop.guest("/q/x/", &format!("{code}/{}", once(1)), None)).contains("Order sent"));
+    let bill = |shop: &Shop| shop.state().unwrap().orders.into_iter().find(|o| o.key == key).map_or(0, |o| o.lines.iter().map(|l| l.qty).sum::<i64>());
+    assert_eq!(bill(&shop), 0);
+    let done = shop.guest_settle(waiting[0].id, true).unwrap();
+    assert_eq!((done.slips.len(), bill(&shop), shop.kitchen().unwrap().waiting.is_empty()), (1, 2, false));
+    assert!(shop.guest_settle(waiting[0].id, true).is_err());
+    assert!(html(shop.guest("/q/x/", &format!("{code}/{}", once(1)), None)).contains("Order confirmed"));
+    // Another table's link does not show it.
+    assert!(matches!(shop.guest("/q/x/", &format!("{}/{}", tables[0].1, once(1)), None), Page::Html(404, _)));
+
+    // Refused, too many, nothing, switched off, and more than the counter should have waiting.
+    send(&mut shop, 2, "item_1=1");
+    let id = shop.guest_waiting().unwrap()[0].id;
+    shop.guest_settle(id, false).unwrap();
+    assert_eq!(bill(&shop), 2);
+    for wrong in ["item_1=21", "", "item_1=-4", "item_999=1"] {
+        assert!(html(send(&mut shop, 3, wrong)).contains("class=\"bad\""), "{wrong}");
+    }
+    shop.owner_off(1, true).unwrap();
+    assert!(html(send(&mut shop, 3, "item_1=1&item_5=2")).contains("value=\"2\""));
+    shop.owner_off(1, false).unwrap();
+    for n in 4..7 {
+        assert!(matches!(send(&mut shop, n, "item_1=1"), Page::Go(_)));
+    }
+    assert!(html(send(&mut shop, 7, "item_1=1")).contains("still waiting"));
+    shop.guest_stop().unwrap();
+    assert!(shop.guest_waiting().unwrap().is_empty() && matches!(shop.guest("/q/x/", &code, None), Page::Html(404, _)));
+    assert_ne!(shop.guest_tables().unwrap()[1].1, code);
 }
 
 #[test]
