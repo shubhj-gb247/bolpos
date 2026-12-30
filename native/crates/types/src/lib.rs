@@ -308,10 +308,19 @@ pub enum Role {
     Partner,
     Kiosk,
     Tokens,
+    /// The owner's phone.
+    Owner,
+    /// A staff member's phone.
+    Staff,
 }
 
 impl Role {
-    pub const ALL: [Role; 5] = [Role::Till, Role::Kitchen, Role::Partner, Role::Kiosk, Role::Tokens];
+    pub const ALL: [Role; 7] = [Role::Till, Role::Kitchen, Role::Partner, Role::Kiosk, Role::Tokens, Role::Owner, Role::Staff];
+
+    /// These run the phone app. The others run this same program.
+    pub fn is_phone(self) -> bool {
+        matches!(self, Role::Owner | Role::Staff)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -320,6 +329,8 @@ impl Role {
             Role::Partner => "Partner",
             Role::Kiosk => "Kiosk",
             Role::Tokens => "Token display",
+            Role::Owner => "Owner's phone",
+            Role::Staff => "Staff phone",
         }
     }
 }
@@ -329,7 +340,7 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub role: Role,
-    /// What is typed on it to connect.
+    /// What is typed on it to connect. Empty for an owner's phone that has connected once.
     pub code: String,
     /// It asked for something a moment ago.
     pub here: bool,
@@ -342,12 +353,93 @@ pub struct DeviceBook {
     pub address: Option<String>,
     /// Why others cannot connect.
     pub problem: Option<String>,
+    /// The relay for the owner's phone: its address, and whether it is connected or why not.
+    pub relay: Option<(String, Result<bool, String>)>,
 }
 
 /// How this computer works. No role is a billing computer with its own data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LinkInfo {
     pub role: Option<Role>,
+}
+
+/// Seven days from Monday: (start, end) in minutes after midnight, or None for a day off.
+pub type Week = [Option<(i64, i64)>; 7];
+
+/// Where a phone is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Spot {
+    pub lat: f64,
+    pub lon: f64,
+    /// Right to this many metres.
+    pub sure: f64,
+}
+
+/// From check-in to check-out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Visit {
+    pub came: String,
+    pub went: Option<String>,
+    /// Never checked out.
+    pub forgot: bool,
+    /// Metres from the restaurant. None when not known.
+    pub came_far: Option<i64>,
+    pub went_far: Option<i64>,
+}
+
+/// One staff member on one day.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: i64,
+    pub name: String,
+    pub week: Week,
+    /// Duty on that day.
+    pub today: Option<(i64, i64)>,
+    /// Minutes after the start of duty, when they came or until now.
+    pub late: i64,
+    pub now_in: bool,
+    pub visits: Vec<Visit>,
+}
+
+/// The owner's phone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OwnerHome {
+    pub shop: String,
+    pub time: String,
+    pub report: Report,
+    /// Sales in each of the 24 hours.
+    pub hours: Vec<Paise>,
+    pub wasted: Paise,
+    /// Bills that are not paid yet.
+    pub open: Vec<(String, Paise)>,
+    pub team: Vec<Person>,
+    /// Goods without a bill.
+    pub waiting: Vec<Told>,
+    pub stock: Vec<Ingredient>,
+    /// The restaurant's place is saved.
+    pub has_place: bool,
+}
+
+/// A staff member's phone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MyDay {
+    pub name: String,
+    pub week: Week,
+    /// Today, from Monday.
+    pub weekday: usize,
+    pub now_in: bool,
+    /// Worked today.
+    pub minutes: i64,
+    pub can_undo: bool,
+    pub visits: Vec<Visit>,
+    /// What they paid in cash today.
+    pub spent: Vec<Expense>,
+}
+
+/// Minutes after midnight as "9:00 am".
+pub fn at(minutes: i64) -> String {
+    let h = minutes / 60 % 24;
+    format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, minutes % 60, if h < 12 { "am" } else { "pm" })
 }
 
 /// A link that opens a WhatsApp chat with the text typed in. A 10 digit number is taken as Indian.

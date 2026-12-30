@@ -3,6 +3,7 @@ use crate::{
     host::{ASK, HERE},
     key,
     pipe::Pipe,
+    relay::{enter, Outside},
     PORT,
 };
 use serde_json::{json, Value};
@@ -26,6 +27,9 @@ pub struct Link {
     /// Typed by the person. Otherwise the billing computer is looked for.
     address: String,
     found: Mutex<Option<SocketAddr>>,
+    /// The way in from outside, and when it last worked.
+    outside: Mutex<Option<Outside>>,
+    away: Mutex<Option<Instant>>,
     free: Mutex<Vec<Pipe>>,
     /// The last failure, so that many screens asking at once do not all wait for it.
     failed: Mutex<Option<(Instant, String)>>,
@@ -48,11 +52,22 @@ impl Link {
             port,
             address: address.trim().into(),
             found: Mutex::new(None),
+            outside: Mutex::new(None),
+            away: Mutex::new(None),
             free: Mutex::new(Vec::new()),
             failed: Mutex::new(None),
             start: u64::from_be_bytes(start),
             count: AtomicU64::new(0),
         })
+    }
+
+    pub fn set_outside(&self, out: Option<Outside>) {
+        *lock(&self.outside) = out;
+    }
+
+    /// It works through the relay now.
+    pub fn is_away(&self) -> bool {
+        lock(&self.away).is_some()
     }
 
     pub fn call(&self, cmd: &str, args: Value) -> Result<Value, String> {
@@ -90,6 +105,35 @@ impl Link {
     }
 
     fn reach(&self) -> Result<Pipe, String> {
+        // Somebody who was outside a moment ago still is, and looking on the local network takes seconds.
+        let recent = lock(&self.away).is_some_and(|t| t.elapsed() < Duration::from_secs(120));
+        if recent {
+            if let Ok(p) = self.from_outside() {
+                return Ok(p);
+            }
+        }
+        match self.nearby() {
+            Ok(p) => {
+                *lock(&self.away) = None;
+                Ok(p)
+            }
+            Err(why) => {
+                let p = self.from_outside().map_err(|e| e.unwrap_or(why))?;
+                *lock(&self.away) = Some(Instant::now());
+                Ok(p)
+            }
+        }
+    }
+
+    /// Err(None) when there is no relay.
+    fn from_outside(&self) -> Result<Pipe, Option<String>> {
+        let out = lock(&self.outside).clone().ok_or(None)?;
+        let tcp = enter(&out).map_err(|_| Some("There is no internet, or the relay does not answer".to_owned()))?;
+        // The relay hangs up when the billing computer is not there.
+        self.greet(tcp).map_err(|e| Some(if e == REMOVED || e.contains("same version") { e } else { "The billing computer cannot be reached now. Check that it is on and has internet".into() }))
+    }
+
+    fn nearby(&self) -> Result<Pipe, String> {
         let known = *lock(&self.found);
         if let Some(tcp) = known.and_then(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).ok()) {
             if let Ok(p) = self.greet(tcp) {

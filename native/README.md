@@ -10,6 +10,9 @@ The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigo
 | `crates/printer` | Sends slips to a thermal printer (ESC/POS) |
 | `crates/link` | The encrypted link between the billing computer and other computers on the same network |
 | `crates/reader` | Reads a photo of a supplier bill with Claude (online) |
+| `relay` | Small server program that passes sealed messages between the owner's phone and the billing computer |
+| `phone/ui` | The phone pages for the owner and the staff, in Leptos |
+| `phone/src-tauri` | The phone app (Android) |
 | `billing/ui` | The billing screen, in Leptos |
 | `billing/src-tauri` | The app window. It passes each tap to the core |
 
@@ -24,7 +27,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.11.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.12.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -60,11 +63,40 @@ Settings, Second screens opens and closes them. Each fills a monitor that no oth
 
 ## Other computers
 The same app on another computer can be a second billing counter, the kitchen screen, Partner, the kiosk or the token display. All data stays on the billing computer.
-- On the billing computer: Settings, Other computers, add a device and choose what it is. It shows a code. On the other computer: Settings, connect to a billing computer, type the code. It finds the billing computer by itself on the same network; if not, type the address shown under the code.
+- On the billing computer: Settings, Other computers and phones, add a device and choose what it is. It shows a code. On the other computer: Settings, connect to a billing computer, type the code. It finds the billing computer by itself on the same network; if not, type the address shown under the code.
 - The link is encrypted with that code (Noise, NNpsk0), on TCP and UDP port 47821. Each kind of device can only do its own work: a kitchen screen cannot take payments. Removing a device stops it at once.
 - When the billing computer is off or out of reach, the others say so in red, take no orders, and carry on when it is back.
 - Windows asks once whether BolPOS may use the network. Without a yes, no other computer can connect.
 - `crates/core/src/devices.rs` has the rules, `billing/src-tauri/src/till.rs` the two ends.
+
+## Phones
+One phone app for the owner and the staff. The code typed in decides which one it is. On the billing computer: Settings, Other computers and phones, add a phone.
+- Owner: the day's report, who is at work, bills not paid yet, duty times, stock, and approving goods that came without a bill. The owner's PIN has to be set, and typed to make the code. Its code is shown only until the phone has used it.
+- Staff (in Hindi): check in and out, this week's duty, and cash expenses. The phone belongs to one person of the Staff page and can only write for that person. Removing the person stops the phone.
+- Check-in asks for the location only when the button is pressed. Only the distance from the restaurant is kept. A phone can be made to give a wrong location, so this is a help for the owner, not a proof.
+- On the same Wi-Fi a phone talks to the billing computer directly. Outside, the owner's phone goes through the relay. Staff phones work on the restaurant's Wi-Fi only.
+- `crates/core/src/duty.rs` has the rules.
+
+The workflow "Android phone app" builds `bolpos-phone-android`: the app for 64-bit phones with Android 7 or newer, and the relay for a 64-bit Linux server. The app has to be signed (`zipalign`, then `apksigner`) before a phone installs it. Always use the same key, or phones refuse the update. The key is not in this repository. To try the pages on a computer: `cargo run -p bolpos-phone`.
+
+### Relay
+`bolpos-relay` runs on any small server with a public address. The billing computer and the owner's phone both connect to it, so nothing has to be opened on the restaurant's router. Messages are sealed on both ends with the phone's own code. The relay cannot read them, and it stores nothing but its own code.
+1. Copy `bolpos-relay` to the server, for example to `/opt/bolpos/`, and open TCP port 47822 in the server's firewall.
+2. Start it once: `cd /opt/bolpos && ./bolpos-relay`. It prints a code.
+3. Keep it running with a service, for example `/etc/systemd/system/bolpos-relay.service`:
+   ```
+   [Unit]
+   After=network-online.target
+   Wants=network-online.target
+   [Service]
+   WorkingDirectory=/opt/bolpos
+   ExecStart=/opt/bolpos/bolpos-relay
+   Restart=always
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   then `systemctl enable --now bolpos-relay`.
+4. On the billing computer: Settings, Other computers and phones, "Owner's phone from anywhere", type the server's address and the code. The owner's phone learns it the next time it is on the restaurant's Wi-Fi.
 
 ## Bill photo
 Buy, Bill photo reads a printed or handwritten supplier bill and fills in vendor, bill number, items, amounts and prices. A person compares each line with the photo, and only "Put in stock" changes anything. The same bill number from the same vendor is refused the second time.
@@ -113,4 +145,5 @@ The microphone on every page of the main app (or F2) takes orders and everything
 - Taking dishes off a bill by voice.
 - A manager PIN for refunds and discounts.
 - Partner on a Raspberry Pi or Android.
-- The staff, manager and owner apps.
+- The manager app. In the phone app: changing the menu or bills (owner), new goods by photo (staff), and messages while the app is closed.
+- The phone app on a real phone has not been tried yet, nor the relay on a real server.

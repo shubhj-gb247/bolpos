@@ -6,6 +6,7 @@ mod command;
 mod devices;
 mod dishes;
 mod dispatch;
+mod duty;
 mod import;
 mod khata;
 mod kitchen;
@@ -23,7 +24,7 @@ mod shift;
 mod spoken;
 mod stock;
 
-pub use devices::may;
+pub use devices::{may, Known};
 pub use spoken::after_partner;
 
 use bolpos_types::*;
@@ -74,7 +75,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 11 {
+        if version > 12 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -127,6 +128,10 @@ impl Shop {
         if version < 11 {
             tx.execute_batch(include_str!("v11.sql"))?;
             tx.execute_batch("PRAGMA user_version = 11")?;
+        }
+        if version < 12 {
+            tx.execute_batch(include_str!("v12.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 12")?;
         }
         tx.commit()?;
         Ok(Shop { db })

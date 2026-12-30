@@ -2,6 +2,7 @@
 use crate::{
     key,
     pipe::{read_frame, write_frame, Pipe},
+    relay,
 };
 use serde_json::{json, Value};
 use std::{
@@ -9,7 +10,7 @@ use std::{
     io::Read,
     net::{Shutdown, TcpListener, TcpStream, UdpSocket},
     sync::{
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex, OnceLock,
     },
     thread,
@@ -33,34 +34,91 @@ pub trait Service: Send + Sync + 'static {
 /// and gets the same answer, instead of the thing being done twice.
 type Answers = Mutex<VecDeque<(String, Arc<OnceLock<Vec<u8>>>)>>;
 
-pub fn serve(port: u16, version: &'static str, service: Arc<dyn Service>) -> Result<(), String> {
+/// Where devices come in, from the local network and through a relay.
+pub struct Door {
+    version: &'static str,
+    service: Arc<dyn Service>,
+    answers: Answers,
+    open: AtomicUsize,
+}
+
+impl Door {
+    pub fn new(version: &'static str, service: Arc<dyn Service>) -> Arc<Door> {
+        Arc::new(Door { version, service, answers: Default::default(), open: Default::default() })
+    }
+
+    pub(crate) fn talk(&self, tcp: TcpStream) -> std::io::Result<()> {
+        talk(tcp, self.version, &*self.service, &self.answers)
+    }
+
+    /// Runs one talk on a thread of its own, unless there are too many.
+    pub(crate) fn spawn(self: Arc<Self>, run: impl FnOnce() -> std::io::Result<()> + Send + 'static) {
+        if self.open.fetch_add(1, Relaxed) >= MOST {
+            self.open.fetch_sub(1, Relaxed);
+            return;
+        }
+        thread::spawn(move || {
+            let _ = run();
+            self.open.fetch_sub(1, Relaxed);
+        });
+    }
+}
+
+pub fn serve(port: u16, door: Arc<Door>) -> Result<(), String> {
     let busy = |e: std::io::Error| format!("Other devices cannot connect, because the network could not be opened: {e}");
     let tcp = TcpListener::bind(("0.0.0.0", port)).map_err(busy)?;
     // Without this one the devices need the address typed in, so it may fail.
     if let Ok(udp) = UdpSocket::bind(("0.0.0.0", port)) {
-        let service = service.clone();
+        let service = door.service.clone();
         thread::spawn(move || be_found(udp, service));
     }
-    let answers: Arc<Answers> = Default::default();
-    let open = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         for tcp in tcp.incoming() {
             let Ok(tcp) = tcp else {
                 thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            if open.load(Relaxed) >= MOST {
-                continue;
-            }
-            open.fetch_add(1, Relaxed);
-            let (service, answers, open) = (service.clone(), answers.clone(), open.clone());
-            thread::spawn(move || {
-                let _ = talk(tcp, version, &*service, &answers);
-                open.fetch_sub(1, Relaxed);
-            });
+            let d = door.clone();
+            door.clone().spawn(move || d.talk(tcp));
         }
     });
     Ok(())
+}
+
+/// The connection to a relay, kept up until this is dropped.
+pub struct Remote {
+    stop: Arc<AtomicBool>,
+    state: Arc<Mutex<Result<bool, String>>>,
+}
+
+impl Remote {
+    /// `secret` is this billing computer's own, see `room`.
+    pub fn start(address: String, code: String, secret: String, door: Arc<Door>) -> Remote {
+        let remote = Remote { stop: Default::default(), state: Arc::new(Mutex::new(Ok(false))) };
+        let (stop, state) = (remote.stop.clone(), remote.state.clone());
+        thread::spawn(move || {
+            let set = |s| *state.lock().unwrap_or_else(|e| e.into_inner()) = s;
+            let stopped = || stop.load(Relaxed);
+            while !stopped() {
+                if let Err(e) = relay::attend(&address, &code, &secret, &door, || set(Ok(true)), stopped) {
+                    set(Err(e));
+                }
+                thread::sleep(Duration::from_secs(3));
+            }
+        });
+        remote
+    }
+
+    /// Ok(true) when phones can come in, Ok(false) while it is still trying for the first time.
+    pub fn state(&self) -> Result<bool, String> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+    }
 }
 
 fn be_found(udp: UdpSocket, service: Arc<dyn Service>) {

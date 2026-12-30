@@ -1,6 +1,7 @@
 //! The app shell: opens the window and passes each action from the screen to bolpos-core, here or on the billing computer.
 mod till;
 
+use bolpos_link::saved;
 use bolpos_types::*;
 use bolpos_voice::Listener;
 use serde_json::{json, Value};
@@ -55,8 +56,12 @@ fn devices(till: At) -> Reply<DeviceBook> {
     till.host()?.devices()
 }
 #[tauri::command(async)]
-fn add_device(till: At, name: String, role: Role) -> Reply<DeviceBook> {
-    till.host()?.add_device(&name, role)
+fn add_device(till: At, name: String, role: Role, staff: i64, pin: String) -> Reply<DeviceBook> {
+    till.host()?.add_device(&name, role, staff, &pin)
+}
+#[tauri::command(async)]
+fn save_relay(till: At, address: String, code: String) -> Reply<DeviceBook> {
+    till.host()?.save_relay(&address, &code)
 }
 #[tauri::command(async)]
 fn remove_device(till: At, id: String) -> Reply<DeviceBook> {
@@ -68,12 +73,17 @@ fn connect(app: tauri::AppHandle, till: At, code: String, address: String) -> Re
     if !till.host()?.devices()?.devices.is_empty() {
         return Err("Other devices work through this computer. Remove them first".into());
     }
-    till::connect(&app.path().app_data_dir().map_err(|e| e.to_string())?, &code, &address)?;
+    let fits = |role: &Value| match serde_json::from_value::<Role>(role.clone()) {
+        Ok(r) if r.is_phone() => Err("This code is for the phone app".into()),
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    };
+    saved::connect(&app.path().app_data_dir().map_err(|e| e.to_string())?, &code, &address, till::VERSION, fits)?;
     app.restart()
 }
 #[tauri::command(async)]
 fn disconnect(app: tauri::AppHandle) -> Reply<()> {
-    till::disconnect(&app.path().app_data_dir().map_err(|e| e.to_string())?)?;
+    saved::disconnect(&app.path().app_data_dir().map_err(|e| e.to_string())?)?;
     app.restart()
 }
 #[tauri::command(async)]
@@ -219,7 +229,7 @@ pub fn start() {
                 w.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, save_relay, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

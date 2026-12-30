@@ -6,6 +6,10 @@ use std::sync::OnceLock;
 struct NewDevice {
     name: String,
     role: Role,
+    /// Whose phone it is, for a staff phone.
+    staff: i64,
+    /// The owner's, for an owner's phone.
+    pin: String,
 }
 #[derive(Serialize)]
 struct Gone {
@@ -83,6 +87,24 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
     app.note.set(Default::default());
     let book = RwSignal::new(book);
     let (name, kind, shown, sure) = (RwSignal::new(String::new()), RwSignal::new(Role::Till), RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let (whose, pin, people) = (RwSignal::new(0i64), RwSignal::new(String::new()), RwSignal::new(Vec::<Staff>::new()));
+    spawn_local(async move {
+        if let Ok(b) = call::<StaffBook>("staff", Nothing {}).await {
+            whose.try_set(b.staff.first().map_or(0, |s| s.id));
+            people.try_set(b.staff);
+        }
+    });
+    let (at, key) = (RwSignal::new(book.with_untracked(|b| b.relay.as_ref().map(|r| r.0.clone()).unwrap_or_default())), RwSignal::new(String::new()));
+    let relay = move |address: String| spawn_local(async move {
+        match call::<DeviceBook>("save_relay", To { code: key.get_untracked(), address }).await {
+            Ok(b) => {
+                book.set(b);
+                key.set(String::new());
+                app.note.set(Default::default());
+            }
+            Err(e) => app.note.set((e, true)),
+        }
+    });
     // Shows when a device has connected.
     spawn_local(async move {
         loop {
@@ -101,9 +123,11 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
         e.prevent_default();
         spawn_local(async move {
             let wanted = name.get_untracked().trim().to_owned();
-            match call::<DeviceBook>("add_device", NewDevice { name: wanted.clone(), role: kind.get_untracked() }).await {
+            let before: Vec<String> = book.with_untracked(|b| b.devices.iter().map(|d| d.id.clone()).collect());
+            match call::<DeviceBook>("add_device", NewDevice { name: wanted, role: kind.get_untracked(), staff: whose.get_untracked(), pin: pin.get_untracked() }).await {
                 Ok(b) => {
-                    shown.set(b.devices.iter().find(|d| d.name == wanted).map(|d| d.id.clone()).unwrap_or_default());
+                    shown.set(b.devices.iter().find(|d| !before.contains(&d.id)).map(|d| d.id.clone()).unwrap_or_default());
+                    pin.set(String::new());
                     book.set(b);
                     name.set(String::new());
                     app.note.set(Default::default());
@@ -120,22 +144,23 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
     });
     view! {
         <form class="stack" on:submit=add>
-            <h2>"Other computers"</h2>
-            <p>"They work through this computer over your own Wi-Fi or cable, so this one must be on. Install the same BolPOS on them first."</p>
+            <h2>"Other computers and phones"</h2>
+            <p>"They work through this computer over your own Wi-Fi or cable, so this one must be on. Install the same version of BolPOS on them first: the phone app on phones."</p>
             <div class="screens">{move || {
                 let b = book.get();
                 let address = b.address.unwrap_or_else(|| "not on a network".into());
                 b.devices.into_iter().map(|d| {
                     let (id, gone, code) = (d.id.clone(), d.id.clone(), d.code.clone());
+                    let (phone, has_code) = (d.role.is_phone(), !d.code.is_empty());
                     let (is_shown, is_sure) = ({ let id = d.id.clone(); move || shown.with(|s| *s == id) }, { let id = d.id.clone(); move || sure.with(|s| *s == id) });
                     let (a, b, c) = (is_shown.clone(), is_sure.clone(), is_shown.clone());
                     let address = address.clone();
                     view! {
                         <div><p><b>{d.name}</b><br/>{format!("{}. {}", d.role.label(), if d.here { "Connected" } else { "Not connected now" })}</p>
-                            <button type="button" class="calm" on:click=move |_| { let id = id.clone(); shown.update(|s| *s = if *s == id { String::new() } else { id }) }>{move || if a() { "Hide code" } else { "Code" }}</button>
+                            <button type="button" class="calm" hidden=!has_code on:click=move |_| { let id = id.clone(); shown.update(|s| *s = if *s == id { String::new() } else { id }) }>{move || if a() { "Hide code" } else { "Code" }}</button>
                             <button type="button" class="calm" on:click=move |_| if is_sure() { remove(gone.clone()) } else { sure.set(gone.clone()) }>{move || if b() { "Yes, remove" } else { "Remove" }}</button></div>
                         <Show when=c>
-                            <section class="code"><p>"On that computer open BolPOS, Settings, Other computers, Connect, and type:"</p><strong>{code.clone()}</strong>
+                            <section class="code"><p>{if phone { "Open BolPOS on the phone, on this Wi-Fi, and type:" } else { "On that computer open BolPOS, Settings, Other computers, Connect, and type:" }}</p><strong>{code.clone()}</strong>
                                 <p>{format!("If it is not found, also type this address: {address}")}</p><p>"Windows asks here once whether BolPOS may use the network. Choose Allow, with private networks ticked."</p></section>
                         </Show>
                     }
@@ -143,12 +168,38 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
             }}</div>
             {move || book.with(|b| b.problem.clone()).map(|p| view! { <p class="note bad">{p}</p> })}
             <h3>"Add one"</h3>
-            {field("Name, such as Kitchen", "d_name", name)}
             <label for="d_role">"What it is for"<select id="d_role" on:change:target=move |e| kind.set(Role::ALL.into_iter().find(|r| r.label() == e.target().value()).unwrap_or(Role::Till))>
                 {Role::ALL.map(|r| view! { <option value=r.label()>{r.label()}</option> }).collect_view()}
             </select></label>
+            {move || match kind.get() {
+                Role::Staff => view! {
+                    <label for="d_staff">"Whose phone"<select id="d_staff" on:change:target=move |e| whose.set(e.target().value().parse().unwrap_or_default())>
+                        {move || people.get().into_iter().map(|p| view! { <option value=p.id.to_string()>{p.name}</option> }).collect_view()}
+                    </select></label>
+                }.into_any(),
+                Role::Owner => view! {
+                    {field("Name, such as My phone", "d_name", name)}
+                    <label for="d_pin">"The owner's PIN"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
+                }.into_any(),
+                _ => field("Name, such as Kitchen", "d_name", name).into_any(),
+            }}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Add"</button></div>
+            <details>
+                <summary>"Owner's phone from anywhere"</summary>
+                <p>"Outside the restaurant's Wi-Fi the owner's phone needs the BolPOS relay, a small program on your own online server. It passes on sealed messages that it cannot read. Staff phones work only on this Wi-Fi."</p>
+                {move || book.with(|b| b.relay.clone()).map(|(address, state)| {
+                    let bad = state.is_err();
+                    let text = state.map_or_else(|e| e, |up| if up { format!("Connected to {address}. Open the owner's app once on this Wi-Fi, and it works from anywhere.") } else { "Connecting…".into() });
+                    view! { <p class="note" class:bad=bad>{text}</p> }
+                })}
+                {field("Address of the relay", "r_at", at)}
+                {field("The relay's code", "r_code", key)}
+                <div class="act">
+                    <button type="button" class="plain" on:click=move |_| { at.set(String::new()); relay(String::new()) }>"Turn off"</button>
+                    <button type="button" on:click=move |_| relay(at.get_untracked())>"Save"</button>
+                </div>
+            </details>
             <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Connect))>"Connect this computer to another billing computer"</button>
         </form>
     }

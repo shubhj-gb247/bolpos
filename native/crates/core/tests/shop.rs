@@ -655,11 +655,26 @@ fn said_to_the_main_app() {
 #[test]
 fn other_computers_may_do_only_their_part() {
     let mut shop = Shop::in_memory().unwrap();
-    shop.add_device("AB12", " Kitchen ", Role::Kitchen, "secret").unwrap();
-    assert!(shop.add_device("CD34", "kitchen", Role::Till, "x").is_err());
-    assert_eq!(shop.device("AB12").unwrap(), Some((Role::Kitchen, "secret".into())));
+    shop.add_device("AB12", " Kitchen ", Role::Kitchen, "secret", 0, "").unwrap();
+    assert!(shop.add_device("CD34", "kitchen", Role::Till, "x", 0, "").is_err());
+    let k = shop.device("AB12").unwrap().unwrap();
+    assert_eq!((k.role, k.secret.as_str(), k.used), (Role::Kitchen, "secret", false));
     shop.remove_device("AB12").unwrap();
-    assert_eq!(shop.device("AB12").unwrap(), None);
+    assert!(shop.device("AB12").unwrap().is_none());
+
+    // An owner's phone needs the owner's PIN, and a staff phone belongs to somebody.
+    assert!(shop.add_device("EF56", "Mine", Role::Owner, "x", 0, "").is_err());
+    shop.save_owner_pin("", "4321").unwrap();
+    assert!(shop.add_device("EF56", "Mine", Role::Owner, "x", 0, "1111").is_err());
+    shop.add_device("EF56", "Mine", Role::Owner, "x", 0, "4321").unwrap();
+    assert!(shop.add_device("GH78", "", Role::Staff, "x", 9, "").is_err());
+    shop.save_staff(0, "Ravi").unwrap();
+    let ravi = shop.staff().unwrap().staff[0].id;
+    shop.add_device("GH78", "", Role::Staff, "x", ravi, "").unwrap();
+    assert_eq!(shop.device("GH78").unwrap().unwrap().name, "Ravi's phone");
+    shop.remove_staff(ravi).unwrap();
+    assert!(shop.device("GH78").unwrap().is_none());
+    assert!(may(Role::Owner, "owner_home") && !may(Role::Owner, "save_owner_pin") && !may(Role::Till, "owner_settle") && !may(Role::Staff, "owner_home") && !may(Role::Till, "my_check"));
     assert!(may(Role::Kitchen, "kot_ready") && !may(Role::Kitchen, "pay") && !may(Role::Kitchen, "khata"));
     assert!(may(Role::Till, "pay") && !may(Role::Till, "import_web"));
     assert!(may(Role::Partner, "partner_order") && !may(Role::Partner, "pay") && !may(Role::Kiosk, "refund") && !may(Role::Tokens, "partner_orders"));
@@ -704,4 +719,36 @@ fn a_supplier_bill_goes_in_stock_once() {
     shop.save_ai_key(" sk-ant-test ").unwrap();
     assert_eq!(shop.ai_key().unwrap().as_deref(), Some("sk-ant-test"));
     assert!(!serde_json::to_string(&shop.state().unwrap()).unwrap().contains("sk-ant"));
+}
+
+#[test]
+fn duty_and_attendance() {
+    let mut shop = Shop::in_memory().unwrap();
+    shop.save_staff(0, "Ravi").unwrap();
+    let ravi = shop.staff().unwrap().staff[0].id;
+    let mut week = [Some((0, 1440)); 7];
+    shop.save_duty(ravi, week).unwrap();
+    week[2] = Some((600, 600));
+    assert!(shop.save_duty(ravi, week).is_err());
+
+    let here = Spot { lat: 28.6, lon: 77.2, sure: 12.0 };
+    assert!(shop.save_place(Spot { sure: 900.0, ..here }).is_err());
+    assert!(!shop.owner_home(0).unwrap().has_place);
+    shop.save_place(here).unwrap();
+
+    // A second tap does nothing.
+    shop.my_check(ravi, false, Some(Spot { lat: 28.601, ..here })).unwrap();
+    shop.my_check(ravi, false, None).unwrap();
+    let mine = shop.my_day(ravi).unwrap();
+    assert_eq!((mine.now_in, mine.visits.len(), mine.visits[0].came_far), (true, 1, Some(111)));
+    shop.my_check(ravi, true, None).unwrap();
+    assert!(shop.my_day(ravi).unwrap().can_undo);
+    shop.my_undo(ravi).unwrap();
+    assert!(shop.my_day(ravi).unwrap().now_in && shop.my_undo(ravi).is_err());
+
+    shop.my_expense(ravi, "दूध", 20000).unwrap();
+    assert!(shop.my_expense(ravi, "", 20000).is_err() && shop.my_expense(99, "x", 1).is_err());
+    let home = shop.owner_home(0).unwrap();
+    assert!(home.has_place && home.team[0].now_in && home.team[0].today == Some((0, 1440)));
+    assert_eq!((home.report.spent[0].who.as_str(), shop.my_day(ravi).unwrap().spent.len()), ("Ravi", 1));
 }

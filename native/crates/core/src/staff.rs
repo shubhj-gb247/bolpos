@@ -58,10 +58,11 @@ impl Shop {
         })
     }
 
-    /// The voice print is deleted. What the person told Partner stays, with the name.
+    /// The voice print is deleted, and their phone stops. What the person told Partner stays, with the name.
     pub fn remove_staff(&mut self, id: i64) -> Result<Outcome> {
         self.act(|tx| {
             tx.execute("UPDATE staff SET gone = 1, voice = NULL WHERE id = ?", [id])?;
+            tx.execute("DELETE FROM devices WHERE staff = ?", [id])?;
             Ok(Outcome { note: "Removed, and the voice is forgotten".into(), ..Default::default() })
         })
     }
@@ -81,8 +82,8 @@ impl Shop {
             let twin = whose(tx, &voice)?.filter(|w| w.0 != id);
             tx.execute("UPDATE staff SET voice = ? WHERE id = ?", params![serde_json::to_string(&voice).unwrap_or_default(), id])?;
             let note = match twin {
-                Some((_, other)) => format!("Partner knows {name}, but {other} sounds much the same. Check the name it shows"),
-                None => format!("Partner knows the voice of {name}"),
+                Some((_, other)) => format!("BolPOS knows {name}, but {other} sounds much the same. Check the name it shows"),
+                None => format!("BolPOS knows the voice of {name}"),
             };
             Ok(Outcome { note, ..Default::default() })
         })

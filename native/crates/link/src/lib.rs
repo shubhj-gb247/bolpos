@@ -6,9 +6,12 @@
 mod device;
 mod host;
 mod pipe;
+mod relay;
+pub mod saved;
 
 pub use device::{my_address, Link, REMOVED};
-pub use host::{serve, Service};
+pub use host::{serve, Door, Remote, Service};
+pub use relay::{room, run_relay, Outside, RELAY_PORT};
 
 use sha2::{Digest, Sha256};
 

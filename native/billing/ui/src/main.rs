@@ -29,7 +29,7 @@ extern "C" {
 
 /// What this computer does itself. Everything else goes to the shop's data, which can be on another computer.
 const OWN: &[&str] = &[
-    "send_order", "link", "devices", "add_device", "remove_device", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
+    "send_order", "link", "devices", "add_device", "remove_device", "save_relay", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
     "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "speak", "voice", "voice_download", "listen", "listen_stop",
 ];
 
@@ -346,7 +346,7 @@ fn main() {
             Some(Role::Kiosk) => Some("kiosk"),
             Some(Role::Tokens) => Some("tokens"),
             Some(Role::Kitchen) => Some("kitchen"),
-            Some(Role::Till) | None => None,
+            Some(Role::Till) | None | Some(Role::Owner | Role::Staff) => None,
         });
         match screen {
             Some("partner") => screens::second(|| view! { <partner::PartnerScreen touch=false /> }),
@@ -729,7 +729,7 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
             <button type="button" class="link" on:click=move |_| screens::ask(app)>"Second screens: Partner, kiosk, tokens, customer"</button>
             {if devices::role().is_none() {
                 view! {
-                    <button type="button" class="link" on:click=move |_| devices::ask(app)>"Other computers: second counter, kitchen, Partner"</button>
+                    <button type="button" class="link" on:click=move |_| devices::ask(app)>"Other computers and phones"</button>
                     <button type="button" class="link" on:click=move |_| devices::ask_ai(app)>"Online AI for bill photos"</button>
                     <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
                 }.into_any()

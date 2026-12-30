@@ -101,6 +101,15 @@ impl Shop {
             partner_orders() => s.partner_orders();
             partner_cancel(id: i64) => s.partner_cancel(id);
             tokens() => s.tokens();
+
+            owner_home(back: u64) => s.owner_home(back);
+            owner_settle(id: i64, keep: bool) => s.owner_settle(id, keep);
+            save_duty(id: i64, week: Week) => s.save_duty(id, week);
+            save_place(spot: Spot) => s.save_place(spot);
+            my_day(staff: i64) => s.my_day(staff);
+            my_check(staff: i64, leave: bool, spot: Option<Spot>) => s.my_check(staff, leave, spot);
+            my_undo(staff: i64) => s.my_undo(staff);
+            my_expense(staff: i64, what: String, amount: Paise) => s.my_expense(staff, &what, amount);
         }
     }
 }

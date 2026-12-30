@@ -8,6 +8,7 @@ use std::{
         Arc,
     },
     thread,
+    time::Duration,
 };
 
 struct Till {
@@ -32,7 +33,7 @@ impl Service for Till {
 fn till(port: u16) -> Arc<Till> {
     let (name, secret) = new_code().unwrap();
     let t = Arc::new(Till { name, secret, total: AtomicI64::new(0), gone: AtomicBool::new(false) });
-    serve(port, "1", t.clone()).unwrap();
+    serve(port, Door::new("1", t.clone())).unwrap();
     t
 }
 
@@ -107,4 +108,51 @@ fn the_billing_computer_is_found_without_an_address() {
         Ok(v) => assert_eq!(v, json!(1)),
         Err(e) => println!("not found here: {e}"),
     }
+}
+
+#[test]
+fn a_phone_works_from_outside() {
+    let (name, secret) = new_code().unwrap();
+    let t = Arc::new(Till { name, secret, total: AtomicI64::new(0), gone: AtomicBool::new(false) });
+    let (a, b) = new_code().unwrap();
+    let code = show_code(&a, &b);
+    let c = code.clone();
+    thread::spawn(move || run_relay(47911, &c));
+    thread::sleep(Duration::from_millis(200));
+    let out = Outside { address: "127.0.0.1:47911".into(), room: room("the shop") };
+    let start = |code: &str, own: &str| Remote::start("127.0.0.1:47911".into(), code.into(), own.into(), Door::new("1", t.clone()));
+    let wait = |r: &Remote| (0..50).find_map(|_| { thread::sleep(Duration::from_millis(100)); (r.state() != Ok(false)).then(|| r.state()) }).unwrap();
+
+    // Nobody without the relay's code can be a shop there.
+    let (x, y) = new_code().unwrap();
+    assert!(wait(&start(&show_code(&x, &y), "the shop")).is_err());
+    let link = || {
+        let l = Link::new(&t.name, &t.secret, "127.0.0.1", 47912, "1").unwrap(); // nothing answers there
+        l.set_outside(Some(out.clone()));
+        l
+    };
+    assert!(link().call("add", json!({"n": 1})).unwrap_err().contains("cannot be reached"));
+
+    let shop = start(&code, "the shop");
+    assert_eq!(wait(&shop), Ok(true));
+    let l = link();
+    assert_eq!(l.call("add", json!({"n": 2})), Ok(json!(2)));
+    assert!(l.is_away());
+    let long = json!("क".repeat(100_000));
+    assert_eq!(l.call("echo", long.clone()), Ok(long));
+    thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| (0..20).for_each(|_| assert!(l.call("add", json!({"n": 1})).is_ok())));
+        }
+    });
+    assert_eq!(l.call("add", json!({"n": 0})), Ok(json!(162)));
+    // The secret is still needed.
+    let wrong = Link::new(&t.name, &y, "127.0.0.1", 47912, "1").unwrap();
+    wrong.set_outside(Some(out.clone()));
+    assert!(wrong.call("add", json!({"n": 1})).is_err());
+    // The same shop comes back after its internet broke.
+    drop(shop);
+    let shop = start(&code, "the shop");
+    assert_eq!(wait(&shop), Ok(true));
+    assert_eq!(link().call("add", json!({"n": 1})), Ok(json!(163)));
 }

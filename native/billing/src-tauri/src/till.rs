@@ -1,12 +1,12 @@
 //! Where the shop's data is: in this computer, or in the billing computer that this one is connected to.
 use bolpos_core::{may, Shop};
-use bolpos_link::{my_address, new_code, read_code, serve, show_code, Link, Service, PORT, REMOVED};
+use bolpos_link::{my_address, new_code, read_code, room, saved, serve, show_code, Door, Link, Remote, Service, PORT, REMOVED};
 use bolpos_types::*;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{from_value, json, Value};
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime},
 };
@@ -26,13 +26,12 @@ pub enum Till {
 
 impl Till {
     pub fn open(dir: &Path) -> Reply<Till> {
-        if let Some(c) = Connection::load(dir)? {
-            let (name, secret) = read_code(&c.code).ok_or("The saved connection to the billing computer could not be read")?;
-            return Ok(Till::There(Link::new(&name, &secret, &c.address, PORT, VERSION)?, c.role));
+        if let Some((link, role)) = saved::load(dir, VERSION)? {
+            return Ok(Till::There(link, from_value(role).map_err(|e| e.to_string())?));
         }
         let shop = Shop::open(&dir.join("bolpos.db")).map_err(|e| e.to_string())?;
         let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
-        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), serving: Mutex::new(None) });
+        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None) });
         host.serve();
         Ok(Till::Here(host))
     }
@@ -62,7 +61,9 @@ pub struct Host {
     /// When each device last asked for something.
     seen: Mutex<HashMap<String, Instant>>,
     /// Whether devices can connect. None until there is one.
-    serving: Mutex<Option<Reply<()>>>,
+    serving: Mutex<Option<Reply<Arc<Door>>>>,
+    /// The connection to the relay, for the owner's phone outside.
+    remote: Mutex<Option<Remote>>,
 }
 
 impl Host {
@@ -109,23 +110,54 @@ impl Host {
     /// Lets devices connect once there is one, so a shop without them opens nothing on the network.
     fn serve(self: &Arc<Self>) {
         let mut serving = lock(&self.serving);
-        if matches!(*serving, Some(Ok(()))) || self.with(|s| s.devices()).map_or(true, |d| d.is_empty()) {
+        if matches!(*serving, Some(Ok(_))) || self.with(|s| s.devices()).map_or(true, |d| d.is_empty()) {
             return;
         }
-        *serving = Some(serve(PORT, VERSION, Arc::new(Door(self.clone()))));
+        let door = Door::new(VERSION, Arc::new(Visitors(self.clone())));
+        *serving = Some(serve(PORT, door.clone()).map(|_| door));
+        drop(serving);
+        self.go_outside();
+    }
+
+    /// Connects to the relay when one is set, or leaves it.
+    fn go_outside(&self) {
+        let door = lock(&self.serving).clone().and_then(Result::ok);
+        let set = self.with(|s| s.relay()).ok().flatten();
+        *lock(&self.remote) = door.zip(set).map(|(door, (address, code, own))| Remote::start(address, code, own, door));
+    }
+
+    pub fn save_relay(self: &Arc<Self>, address: &str, code: &str) -> Reply<DeviceBook> {
+        if !address.trim().is_empty() && read_code(code).is_none() {
+            return Err("The relay's code has 20 letters and numbers. Please check it".into());
+        }
+        let (a, b) = new_code()?;
+        self.with(|s| s.save_relay(address, code, &format!("{a}{b}")))?;
+        self.go_outside();
+        self.devices()
     }
 
     pub fn devices(self: &Arc<Self>) -> Reply<DeviceBook> {
         self.serve();
         let seen = lock(&self.seen).clone();
         let devices = self.with(|s| s.devices())?;
-        let devices = devices.into_iter().map(|(id, name, role, secret)| Device { code: show_code(&id, &secret), here: seen.get(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(10)), id, name, role }).collect();
-        Ok(DeviceBook { devices, address: my_address(), problem: lock(&self.serving).clone().and_then(Result::err) })
+        let relay = self.with(|s| s.relay())?.map(|r| (r.0, lock(&self.remote).as_ref().map_or(Ok(false), Remote::state)));
+        let devices = devices
+            .into_iter()
+            .map(|d| Device {
+                // Otherwise anybody at the counter could make their own phone the owner's.
+                code: if d.role == Role::Owner && d.used { String::new() } else { show_code(&d.id, &d.secret) },
+                here: seen.get(&d.id).is_some_and(|t| t.elapsed() < Duration::from_secs(10)),
+                id: d.id,
+                name: d.name,
+                role: d.role,
+            })
+            .collect();
+        Ok(DeviceBook { devices, address: my_address(), problem: lock(&self.serving).clone().and_then(Result::err), relay })
     }
 
-    pub fn add_device(self: &Arc<Self>, name: &str, role: Role) -> Reply<DeviceBook> {
+    pub fn add_device(self: &Arc<Self>, name: &str, role: Role, staff: i64, pin: &str) -> Reply<DeviceBook> {
         let (id, secret) = new_code()?;
-        self.with(|s| s.add_device(&id, name, role, &secret))?;
+        self.with(|s| s.add_device(&id, name, role, &secret, staff, pin))?;
         self.devices()
     }
 
@@ -135,56 +167,37 @@ impl Host {
     }
 }
 
-/// Where the devices come in.
-struct Door(Arc<Host>);
+/// What the devices may do here.
+struct Visitors(Arc<Host>);
 
-impl Service for Door {
+impl Service for Visitors {
     fn secret(&self, device: &str) -> Option<String> {
-        self.0.with(|s| s.device(device)).ok().flatten().map(|d| d.1)
+        self.0.with(|s| s.device(device)).ok().flatten().map(|d| d.secret)
     }
 
-    fn call(&self, device: &str, cmd: &str, args: Value) -> Reply<Value> {
+    fn call(&self, device: &str, cmd: &str, mut args: Value) -> Reply<Value> {
         // Looked up every time, so a removed device stops at once.
-        let (role, _) = self.0.with(|s| s.device(device))?.ok_or(REMOVED)?;
+        let known = self.0.with(|s| s.device(device))?.ok_or(REMOVED)?;
         lock(&self.0.seen).insert(device.to_owned(), Instant::now());
         match cmd {
-            "role" => Ok(json!(role)),
-            _ if may(role, cmd) => self.0.run(cmd, args),
-            _ => Err(format!("This device may not do that ({cmd})")),
+            "role" => Ok(json!(known.role)),
+            "used" => self.0.with(|s| s.device_used(device)).map(|_| Value::Null),
+            // Only the owner's phone learns the way in from outside. Staff check in from the restaurant's own Wi-Fi.
+            "outside" if known.role == Role::Owner => Ok(json!(self.0.with(|s| s.relay())?.map(|(address, _, own)| (address, room(&own))))),
+            _ if !may(known.role, cmd) => Err(format!("This device may not do that ({cmd})")),
+            _ if known.role == Role::Staff && cmd != "version" => {
+                // Whose page it is comes from here, whatever the phone says. The bills are none of its business.
+                if !args.is_object() {
+                    args = json!({});
+                }
+                args["staff"] = json!(known.staff);
+                let mut out = self.0.run(cmd, args)?;
+                if let Some(o) = out.as_object_mut() {
+                    o.remove("state");
+                }
+                Ok(out)
+            }
+            _ => self.0.run(cmd, args),
         }
     }
-}
-
-/// The connection of this computer to a billing computer, kept next to its own data.
-#[derive(Serialize, Deserialize)]
-struct Connection {
-    code: String,
-    address: String,
-    role: Role,
-}
-
-fn file(dir: &Path) -> PathBuf {
-    dir.join("link.json")
-}
-
-impl Connection {
-    fn load(dir: &Path) -> Reply<Option<Connection>> {
-        match std::fs::read(file(dir)) {
-            Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("The saved connection could not be read: {e}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("The saved connection could not be read: {e}")),
-        }
-    }
-}
-
-/// Tries the code, and keeps it when the billing computer answers.
-pub fn connect(dir: &Path, code: &str, address: &str) -> Reply<()> {
-    let (name, secret) = read_code(code).ok_or("The code has 20 letters and numbers. Please check it")?;
-    let role = from_value(Link::new(&name, &secret, address, PORT, VERSION)?.call("role", json!({}))?).map_err(|e| e.to_string())?;
-    let saved = Connection { code: format!("{name}{secret}"), address: address.trim().into(), role };
-    std::fs::write(file(dir), serde_json::to_vec(&saved).map_err(|e| e.to_string())?).map_err(|e| format!("The connection could not be saved: {e}"))
-}
-
-pub fn disconnect(dir: &Path) -> Reply<()> {
-    std::fs::remove_file(file(dir)).map_err(|e| format!("The connection could not be removed: {e}"))
 }

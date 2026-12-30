@@ -5,51 +5,104 @@ use rusqlite::{params, OptionalExtension};
 
 /// What a device may ask for. Everything else is refused, whatever its screen shows.
 pub fn may(role: Role, cmd: &str) -> bool {
+    let phone_only = cmd.starts_with("owner_") || cmd.starts_with("my_") || matches!(cmd, "save_duty" | "save_place");
     match role {
         // Replacing the whole menu from a file stays at the billing computer.
-        Role::Till => cmd != "import_web",
+        Role::Till => cmd != "import_web" && !phone_only,
         Role::Kitchen => matches!(cmd, "state" | "version" | "kitchen" | "kot_ready"),
         // `print` is the slip with the order.
         Role::Partner | Role::Kiosk => {
             matches!(cmd, "state" | "version" | "print" | "tokens" | "partner_hear" | "partner_price" | "partner_order" | "partner_customer" | "partner_orders" | "partner_cancel")
         }
         Role::Tokens => matches!(cmd, "state" | "version" | "tokens"),
+        Role::Owner => matches!(cmd, "version" | "owner_home" | "owner_settle" | "save_duty" | "save_place" | "said_photo"),
+        // Always about the person the phone belongs to, see `Known`.
+        Role::Staff => matches!(cmd, "version" | "my_day" | "my_check" | "my_undo" | "my_expense"),
     }
 }
 
+/// A device as it is saved.
+#[derive(Clone, Debug)]
+pub struct Known {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    pub secret: String,
+    /// Whose phone it is, for `Role::Staff`.
+    pub staff: i64,
+    /// It has connected once.
+    pub used: bool,
+}
+
 const AI: &str = "ai_key";
+const RELAY: &str = "relay";
 
 impl Shop {
-    /// (id, name, role, secret)
-    pub fn devices(&self) -> Result<Vec<(String, String, Role, String)>> {
+    pub fn devices(&self) -> Result<Vec<Known>> {
         let rows = self
             .db
-            .prepare_cached("SELECT id, name, role, secret FROM devices ORDER BY name COLLATE NOCASE")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?)))?
+            .prepare_cached("SELECT id, name, role, secret, staff, used FROM devices ORDER BY name COLLATE NOCASE")?
+            .query_map([], |r| Ok((r.get::<_, String>(2)?, Known { id: r.get(0)?, name: r.get(1)?, role: Role::Tokens, secret: r.get(3)?, staff: r.get(4)?, used: r.get(5)? })))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(id, name, role, secret)| Ok((id, name, serde_json::from_str(&role).map_err(|_| Error::Say("A saved device could not be read".into()))?, secret)))
+            .map(|(role, k)| Ok(Known { role: serde_json::from_str(&role).map_err(|_| Error::Say("A saved device could not be read".into()))?, ..k }))
             .collect()
     }
 
-    pub fn device(&self, id: &str) -> Result<Option<(Role, String)>> {
-        Ok(self.devices()?.into_iter().find(|d| d.0 == id).map(|d| (d.2, d.3)))
+    pub fn device(&self, id: &str) -> Result<Option<Known>> {
+        Ok(self.devices()?.into_iter().find(|d| d.id == id))
     }
 
-    pub fn add_device(&mut self, id: &str, name: &str, role: Role, secret: &str) -> Result<()> {
-        let name = name.trim();
+    /// `staff` is whose phone it is, for a staff phone. An owner's phone needs the owner's PIN, when there is one.
+    pub fn add_device(&mut self, id: &str, name: &str, role: Role, secret: &str, staff: i64, pin: &str) -> Result<()> {
+        let mut name = name.trim().to_owned();
+        if role == Role::Owner {
+            if !self.has_owner_pin()? {
+                return say("Set the owner's PIN first, on the Staff page. Otherwise anybody here could add an owner's phone");
+            }
+            self.check_owner_pin(pin)?;
+        }
+        if role == Role::Staff {
+            let person = self.db.query_row("SELECT name FROM staff WHERE id = ? AND NOT gone", [staff], |r| r.get::<_, String>(0)).optional()?;
+            name = format!("{}'s phone", person.ok_or(Error::Say("Choose whose phone it is. People are added on the Staff page".into()))?);
+        }
         if name.is_empty() {
             return say("Please type a name, such as Kitchen");
         }
-        if self.devices()?.iter().any(|d| d.1.to_lowercase() == name.to_lowercase()) {
+        if self.devices()?.iter().any(|d| d.name.to_lowercase() == name.to_lowercase()) {
             return say(format!("{name} is already in the list"));
         }
-        self.db.execute("INSERT INTO devices (id, name, role, secret) VALUES (?, ?, ?, ?)", params![id, name, serde_json::to_string(&role).unwrap(), secret])?;
+        let staff = if role == Role::Staff { staff } else { 0 };
+        self.db.execute("INSERT INTO devices (id, name, role, secret, staff) VALUES (?, ?, ?, ?, ?)", params![id, name, serde_json::to_string(&role).unwrap(), secret, staff])?;
+        Ok(())
+    }
+
+    pub fn device_used(&mut self, id: &str) -> Result<()> {
+        self.db.execute("UPDATE devices SET used = 1 WHERE id = ? AND NOT used", [id])?;
         Ok(())
     }
 
     pub fn remove_device(&mut self, id: &str) -> Result<()> {
         self.db.execute("DELETE FROM devices WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// (address, code, this computer's own secret), when the owner's phone may come in from outside.
+    pub fn relay(&self) -> Result<Option<(String, String, String)>> {
+        let saved: Option<String> = self.db.query_row("SELECT value FROM secrets WHERE name = ?", [RELAY], |r| r.get(0)).optional()?;
+        Ok(saved.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// An empty address turns it off.
+    pub fn save_relay(&mut self, address: &str, code: &str, own: &str) -> Result<()> {
+        let address = address.trim();
+        if address.is_empty() {
+            self.db.execute("DELETE FROM secrets WHERE name = ?", [RELAY])?;
+            return Ok(());
+        }
+        // The same room as before, so that phones which know it still find it.
+        let own = self.relay()?.map_or(own.to_owned(), |r| r.2);
+        self.db.execute("INSERT OR REPLACE INTO secrets VALUES (?, ?)", params![RELAY, serde_json::to_string(&(address, code.trim(), own)).unwrap()])?;
         Ok(())
     }
 

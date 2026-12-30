@@ -1,0 +1,53 @@
+name: Android phone app
+# Builds the phone app and the relay. The APK is not signed here: the signing key is never in this repository.
+on:
+  pull_request:
+    paths: ["native/**", ".github/workflows/android.yml"]
+  push:
+    branches: [main]
+    paths: ["native/**", ".github/workflows/android.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # what is already built, so only changed code is built again
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: android-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: android-
+      - name: Tools
+        run: |
+          rustup target add wasm32-unknown-unknown aarch64-linux-android x86_64-unknown-linux-musl
+          curl -fsSL https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-unknown-linux-gnu.tar.gz | sudo tar -xz -C /usr/local/bin trunk
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Build the app
+        working-directory: native/phone/src-tauri
+        run: |
+          npx --yes @tauri-apps/cli@2.13.1 android init --ci
+          npx --yes @tauri-apps/cli@2.13.1 icon icons/icon.png
+          npx --yes @tauri-apps/cli@2.13.1 android build --apk --target aarch64
+      - name: Build the relay for any 64-bit Linux server
+        run: cargo build --locked --release -p bolpos-relay --target x86_64-unknown-linux-musl
+      - name: Collect
+        run: |
+          mkdir out
+          cp "$(find phone/src-tauri/gen/android -name '*-release-unsigned.apk' | head -1)" out/bolpos-phone-unsigned.apk
+          cp target/x86_64-unknown-linux-musl/release/bolpos-relay out/
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bolpos-phone-android
+          path: native/out/*
+          if-no-files-found: error

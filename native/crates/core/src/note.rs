@@ -213,19 +213,13 @@ impl Shop {
             if owner_pin(tx)?.is_some_and(|p| p != pin.trim()) {
                 return say("That is not the owner's PIN");
             }
-            let Some(all) = tx.query_row("SELECT moves FROM said WHERE id = ? AND state = 'owner'", [id], |r| r.get::<_, String>(0)).optional()? else { return say("This is already settled") };
-            tx.execute("UPDATE said SET state = ? WHERE id = ?", params![if keep { "saved" } else { "dropped" }, id])?;
-            let noted: Noted = serde_json::from_str(&all).map_err(|_| Error::Say("This could not be read any more".into()))?;
-            if !keep {
-                let money = if noted.amount > 0 { format!(". {} stays in the expenses, see Report", rupees(noted.amount)) } else { String::new() };
-                return Ok(Outcome { note: format!("Not put in stock{money}"), ..Default::default() });
-            }
-            let came: Vec<StockSaid> = noted.moves.into_iter().filter(|m| m.kind == StockMove::Received).collect();
-            for m in &came {
-                stock::receive(tx, m.ing, m.qty, if came.len() == 1 { noted.amount } else { 0 }, "")?;
-            }
-            Ok(Outcome { note: format!("{}. In stock now", describe(&came)), ..Default::default() })
+            settle(tx, id, keep)
         })
+    }
+
+    /// Nothing when the PIN is right, or when there is none.
+    pub fn check_owner_pin(&self, pin: &str) -> Result<()> {
+        if owner_pin(&self.db)?.is_some_and(|p| p != pin.trim()) { say("That is not the owner's PIN") } else { Ok(()) }
     }
 
     pub fn has_owner_pin(&self) -> Result<bool> {
@@ -266,4 +260,20 @@ impl Shop {
     pub fn said_photo(&self, id: i64) -> Result<Option<String>> {
         Ok(self.db.query_row("SELECT jpeg FROM photos WHERE said = ?", [id], |r| r.get(0)).optional()?)
     }
+}
+
+/// Puts goods without a bill in stock, or not. Whoever calls this has made sure that the owner says so.
+pub(crate) fn settle(tx: &rusqlite::Transaction, id: i64, keep: bool) -> Result<Outcome> {
+    let Some(all) = tx.query_row("SELECT moves FROM said WHERE id = ? AND state = 'owner'", [id], |r| r.get::<_, String>(0)).optional()? else { return say("This is already settled") };
+    tx.execute("UPDATE said SET state = ? WHERE id = ?", params![if keep { "saved" } else { "dropped" }, id])?;
+    let noted: Noted = serde_json::from_str(&all).map_err(|_| Error::Say("This could not be read any more".into()))?;
+    if !keep {
+        let money = if noted.amount > 0 { format!(". {} stays in the expenses, see Report", rupees(noted.amount)) } else { String::new() };
+        return Ok(Outcome { note: format!("Not put in stock{money}"), ..Default::default() });
+    }
+    let came: Vec<StockSaid> = noted.moves.into_iter().filter(|m| m.kind == StockMove::Received).collect();
+    for m in &came {
+        stock::receive(tx, m.ing, m.qty, if came.len() == 1 { noted.amount } else { 0 }, "")?;
+    }
+    Ok(Outcome { note: format!("{}. In stock now", describe(&came)), ..Default::default() })
 }

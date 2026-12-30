@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/types", "crates/core", "crates/voice", "crates/printer", "crates/link", "crates/reader", "billing/ui", "billing/src-tauri"]
-default-members = ["crates/types", "crates/core", "crates/printer", "crates/link", "crates/reader"]
+members = ["crates/types", "crates/core", "crates/voice", "crates/printer", "crates/link", "crates/reader", "relay", "billing/ui", "billing/src-tauri", "phone/ui", "phone/src-tauri"]
+default-members = ["crates/types", "crates/core", "crates/printer", "crates/link", "crates/reader", "relay"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2021"
 publish = false
 
@@ -25,4 +25,6 @@ panic = "abort"
 
 # The screens are downloaded into the webview at start, so size matters more than speed there.
 [profile.release.package.bolpos-billing-ui]
+opt-level = "s"
+[profile.release.package.bolpos-phone-ui]
 opt-level = "s"
