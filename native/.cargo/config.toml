@@ -1,0 +1,4 @@
+# The speech library for Windows is built with the C runtime inside, and everything in one program must agree.
+# It also means the app needs no separate Visual C++ install.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -143,3 +143,16 @@ mod tests {
         }
     }
 }
+
+/// What the microphone button is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Voice {
+    /// The voice pack is not on this computer yet.
+    #[default]
+    Missing,
+    /// Megabytes so far, and in all.
+    Downloading(u64, u64),
+    Ready,
+    Listening,
+    Thinking,
+}

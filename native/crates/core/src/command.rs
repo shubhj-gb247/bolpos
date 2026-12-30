@@ -45,7 +45,7 @@ const FILLER: &[&str] = &[
     "के", "भेजो", "भेज", "चाहिए", "देना", "नंबर", "प्लेट", "ऑर्डर", "नया", "नई",
 ];
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .chars()
         .map(|c| match c {

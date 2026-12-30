@@ -1,7 +1,8 @@
 //! The app shell: opens the window and passes each action from the screen to bolpos-core.
 use bolpos_core::Shop;
 use bolpos_types::*;
-use std::sync::Mutex;
+use bolpos_voice::Listener;
+use std::sync::{Arc, Mutex};
 use tauri::{Manager, State as Shared};
 
 type Db<'a> = Shared<'a, Mutex<Shop>>;
@@ -45,6 +46,30 @@ fn save_settings(db: Db, settings: Settings) -> Reply<Outcome> {
 fn upi_qr(db: Db, key: String) -> Reply<Option<Qr>> {
     with(db, |s| s.upi_qr(&key))
 }
+#[tauri::command(async)]
+fn hear(db: Db, text: String, current: String) -> Reply<Outcome> {
+    with(db, |s| s.hear(&text, &current))
+}
+
+type Ear<'a> = Shared<'a, Arc<Listener>>;
+
+#[tauri::command(async)]
+fn voice(ear: Ear) -> Voice {
+    ear.now()
+}
+#[tauri::command(async)]
+fn voice_download(ear: Ear) -> Reply<()> {
+    ear.download()
+}
+/// Records one order and returns the words. The screen then sends them to `hear`.
+#[tauri::command(async)]
+fn listen(ear: Ear) -> Reply<String> {
+    ear.listen()
+}
+#[tauri::command(async)]
+fn listen_stop(ear: Ear) {
+    ear.stop();
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn start() {
@@ -53,9 +78,14 @@ pub fn start() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             app.manage(Mutex::new(Shop::open(&dir.join("bolpos.db"))?));
+            let ear = Arc::new(Listener::new(dir.join("voice")));
+            app.manage(ear.clone());
+            if ear.now() == Voice::Ready {
+                std::thread::spawn(move || ear.warm_up().map(|_| ()));
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

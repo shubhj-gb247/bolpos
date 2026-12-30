@@ -5,7 +5,8 @@ The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigo
 | Folder | What it is |
 |---|---|
 | `crates/types` | Data shared by the core and the screens. Money is whole paise |
-| `crates/core` | The rules and the SQLite database: orders, GST, KOT, payments, stock, typed orders. No screen code |
+| `crates/core` | The rules and the SQLite database: orders, GST, KOT, payments, stock, typed and spoken orders. No screen code |
+| `crates/voice` | Microphone and offline speech to text |
 | `billing/ui` | The billing screen, in Leptos |
 | `billing/src-tauri` | The app window. It passes each tap to the core |
 
@@ -14,6 +15,8 @@ The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigo
 2. Once: `rustup target add wasm32-unknown-unknown` and `cargo install --locked trunk tauri-cli`.
 3. From `native/billing/src-tauri`: `cargo tauri dev` to try it, or `cargo tauri build --bundles deb` for an installer.
 4. Tests, from `native`: `cargo test`.
+
+The speech library is downloaded from GitHub during the build. If that is not possible, put a shared build of sherpa-onnx 2.0.4 somewhere, set `SHERPA_ONNX_LIB_DIR` to it and build with `--no-default-features --features shared`.
 
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
@@ -27,10 +30,18 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - Cash, UPI (QR with the exact amount) and card, each with a confirm step. Staff still check that UPI money has arrived.
 - Paying takes the recipe quantities out of stock and names what is running low.
 - Typed orders in English, Hinglish or Hindi: `table 4 do masala chai, 1 sandwich`, `parcel 2 samose`, `टेबल 4 पर दो चाय`. If one word is not understood, nothing is added.
+- Spoken orders with the microphone button, see below.
 - Every tap is saved at once, so open orders come back after a crash or power cut. The file is `~/.local/share/in.bolpos.billing/bolpos.db`.
 
+## Voice
+- The first press downloads a 200 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
+- The engine is AI4Bharat's IndicConformer for Hindi (MIT), run by sherpa-onnx (Apache 2.0), with Silero (MIT) noticing when the person has stopped talking. It was chosen over Whisper-based Hinglish models and Shruti because it writes down what was said by sound, also for dialect words and in noise.
+- `crates/core/src/spoken.rs` matches by sound, so mixed Hindi and English, Bhojpuri or Haryanvi numbers, joined words and misheard sounds still work. It asks again when a number has no dish, two dishes sound alike, or the count is unclear.
+- `crates/core/src/heard.tsv` holds what the engine wrote for 55 orders read by 6 computer voices. Clean: 92% right, under 1% wrong, the rest refused. With loud talk behind: 55% right, 3% wrong, the rest refused. Real people have not been measured yet.
+- To hear it without the app: `cargo run -p bolpos-voice --example hear -- <folder for the voice pack>`.
+
 ## Not here yet
-- Voice. Linux webviews have no speech recognition, so the app needs its own engine. It will call the same function as typed orders.
+- Taking dishes away, paying or asking questions by voice, and a wake word.
 - Editing the menu. A new install starts with a sample menu, recipes and stock.
 - Discount, split payment, khata, refunds, shifts, bill reprint, and importing data from the web app.
 - Kitchen, stock and report screens, sync with other devices, and the Partner, staff, manager and owner apps.

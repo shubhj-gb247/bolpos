@@ -19,6 +19,11 @@ header h1{font-size:26px;font-weight:800;flex:1 1 200px}
 .say input{flex:1;height:52px;border:0;background:none;color:#fff;padding:0 8px 0 22px;font-size:17px;-webkit-user-select:text;user-select:text;outline-offset:-5px;outline-color:var(--gold)}
 .say input::placeholder{color:#c3c7cf}
 .say button{background:var(--gold);color:var(--ink);font-weight:700;padding:0 22px;margin:5px;border-radius:21px}
+.say .mic{min-width:52px;padding:0 13px;margin-left:0;display:grid;place-items:center}
+.say .mic.live{background:#fff;animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{background:var(--pale)}}
+@media (prefers-reduced-motion:reduce){.say .mic.live{animation:none}}
+progress{width:100%;height:14px;accent-color:var(--gold)}
 .quiet{background:#fff;height:52px;border-radius:26px;padding:0 20px;font-size:17px;font-weight:600}
 .tables,.cats{display:flex;flex-wrap:wrap;gap:8px}
 .tables button{flex:1 0 auto;min-width:96px;max-width:180px;min-height:64px;border-radius:12px;padding:8px 12px;text-align:left;line-height:1.2;background:#dfe2e7;color:var(--mute);font-size:15px}

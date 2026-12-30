@@ -11,7 +11,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = ["static"]
+# How the speech engine is linked, see crates/voice.
+static = ["bolpos-voice/static"]
+shared = ["bolpos-voice/shared"]
+
 [dependencies]
 bolpos-core.workspace = true
 bolpos-types.workspace = true
+bolpos-voice.workspace = true
 tauri = { version = "2", features = [] }

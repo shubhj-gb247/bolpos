@@ -2,6 +2,7 @@
 mod command;
 mod money;
 mod seed;
+mod spoken;
 
 use bolpos_types::*;
 use chrono::{DateTime, Local, TimeZone};
@@ -60,10 +61,15 @@ impl Shop {
                     &Settings { name: "Chai & Bites Cafe".into(), address: "Shop 4, Main Road".into(), tables: 6, ..Default::default() },
                 )?;
                 seed::fill(&tx)?;
-                tx.execute_batch("PRAGMA user_version = 1")?;
+                tx.execute_batch("PRAGMA user_version = 2")?;
                 tx.commit()?;
             }
-            1 => {}
+            // Names people say, for shops made before voice orders.
+            1 => db.execute_batch(
+                "BEGIN; UPDATE menu SET aliases = aliases || ', चा' WHERE name = 'Masala Chai';
+                 UPDATE menu SET aliases = aliases || ', ठंडा' WHERE name = 'Cold Drink'; PRAGMA user_version = 2; COMMIT",
+            )?,
+            2 => {}
             _ => return say("This data was saved by a newer BolPOS. Please update the app."),
         }
         Ok(Shop { db })
@@ -125,35 +131,29 @@ impl Shop {
         })
     }
 
-    /// Runs a typed (later: spoken) order. `current` is used when no table is named.
+    /// Runs a typed order. `current` is used when no table is named.
     pub fn run(&mut self, text: &str, current: &str) -> Result<Outcome> {
         self.act(|tx| {
-            let menu = tx
-                .prepare("SELECT id, name, aliases FROM menu")?
-                .query_map([], |r| {
-                    let mut names = vec![r.get::<_, String>(1)?];
-                    names.extend(r.get::<_, String>(2)?.split(',').map(|s| s.trim().to_owned()));
-                    Ok(Spoken { id: r.get(0)?, names })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let cmd = command::parse(text, &menu).map_err(Error::Say)?;
-            let key = match cmd.place {
-                Some(Place::Table(n)) => format!("T{n}"),
-                Some(Place::Takeaway) => new_takeaway(tx)?,
-                None => current.to_owned(),
-            };
-            check_key(tx, &key)?;
-            for (item, qty) in &cmd.items {
-                change(tx, &key, *item, *qty)?;
-            }
-            let mut out = Outcome { open: Some(key.clone()), ..Default::default() };
+            let cmd = command::parse(text, &menu_names(tx)?).map_err(Error::Say)?;
             let plates: i64 = cmd.items.iter().map(|(_, q)| q).sum();
-            out.note = if plates > 0 { format!("{plates} added to {}", label(&key)) } else { label(&key) };
-            if cmd.kot {
-                let Some((no, slip)) = send_kot(tx, &key)? else { return say("Nothing new for the kitchen") };
-                out.note += &format!(", KOT {no} sent");
-                out.slips.push(slip);
-                out.open = open_or_first(tx, &key)?;
+            carry_out(tx, &cmd, current, |place| if plates > 0 { format!("{plates} added to {place}") } else { place.into() })
+        })
+    }
+
+    /// Runs what the speech engine heard. The note names every dish, so a wrong one is seen at once.
+    pub fn hear(&mut self, text: &str, current: &str) -> Result<Outcome> {
+        self.act(|tx| {
+            let menu = menu_names(tx)?;
+            let heard = spoken::understand(text, &menu).map_err(Error::Say)?;
+            let dishes: Vec<String> = heard
+                .command
+                .items
+                .iter()
+                .map(|(id, n)| format!("{n} × {}", menu.iter().find(|m| m.id == *id).map_or("", |m| m.names[0].as_str())))
+                .collect();
+            let mut out = carry_out(tx, &heard.command, current, |place| if dishes.is_empty() { place.into() } else { format!("{place}: {}", dishes.join(", ")) })?;
+            if !heard.skipped.is_empty() {
+                out.note += &format!(". Did not understand “{}”", heard.skipped.join(" "));
             }
             Ok(out)
         })
@@ -273,6 +273,38 @@ fn state(db: &Connection) -> Result<State> {
         push(key, Some((id, unsent)))?;
     }
     Ok(State { settings, menu, orders })
+}
+
+/// Every dish with all the names staff use for it.
+fn menu_names(db: &Connection) -> Result<Vec<Spoken>> {
+    Ok(db
+        .prepare("SELECT id, name, aliases FROM menu")?
+        .query_map([], |r| {
+            let mut names = vec![r.get::<_, String>(1)?];
+            names.extend(r.get::<_, String>(2)?.split(',').map(|s| s.trim().to_owned()));
+            Ok(Spoken { id: r.get(0)?, names })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+fn carry_out(tx: &Transaction, cmd: &command::Command, current: &str, note: impl FnOnce(&str) -> String) -> Result<Outcome> {
+    let key = match cmd.place {
+        Some(Place::Table(n)) => format!("T{n}"),
+        Some(Place::Takeaway) => new_takeaway(tx)?,
+        None => current.to_owned(),
+    };
+    check_key(tx, &key)?;
+    for (item, qty) in &cmd.items {
+        change(tx, &key, *item, *qty)?;
+    }
+    let mut out = Outcome { note: note(&label(&key)), open: Some(key.clone()), ..Default::default() };
+    if cmd.kot {
+        let Some((no, slip)) = send_kot(tx, &key)? else { return say("Nothing new for the kitchen") };
+        out.note += &format!(", KOT {no} sent");
+        out.slips.push(slip);
+        out.open = open_or_first(tx, &key)?;
+    }
+    Ok(out)
 }
 
 fn check_key(db: &Connection, key: &str) -> Result<()> {

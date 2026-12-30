@@ -102,3 +102,13 @@ fn settings_and_upi_qr() {
     assert!(shop.upi_qr("T6").unwrap().unwrap().size > 20);
     assert_eq!(shop.upi_qr("T1").unwrap(), None);
 }
+
+#[test]
+fn a_spoken_order_names_what_it_added() {
+    let mut shop = Shop::in_memory().unwrap();
+    let out = shop.hear("केबल चार पर दू मसाला चाय और एक पनीर टिका दे दो", "T1").unwrap();
+    assert_eq!(out.note, "T4: 2 × Masala Chai, 1 × Paneer Tikka");
+    assert_eq!(order(&out.state, "T4").totals.sub, 28000);
+    assert!(shop.hear("दो पिज़्ज़ा", "T1").is_err());
+    assert!(order(&shop.state().unwrap(), "T1").lines.is_empty());
+}

@@ -13,9 +13,9 @@ const INGREDIENTS: &[(&str, &str, i64, i64)] = &[
 type Item = (&'static str, &'static str, i64, &'static str, &'static [(&'static str, i64)]);
 #[rustfmt::skip]
 const MENU: &[Item] = &[
-    ("Masala Chai", "Drinks", 30, "chai, tea, मसाला चाय, चाय", &[("Milk", 100), ("Tea leaves", 5), ("Sugar", 10)]),
+    ("Masala Chai", "Drinks", 30, "chai, tea, मसाला चाय, चाय, चा", &[("Milk", 100), ("Tea leaves", 5), ("Sugar", 10)]),
     ("Filter Coffee", "Drinks", 40, "coffee, फिल्टर कॉफी, कॉफी", &[("Milk", 100), ("Coffee powder", 8), ("Sugar", 10)]),
-    ("Cold Drink", "Drinks", 40, "coke, pepsi, कोल्ड ड्रिंक", &[("Cold drink bottle", 1000)]),
+    ("Cold Drink", "Drinks", 40, "coke, pepsi, कोल्ड ड्रिंक, ठंडा", &[("Cold drink bottle", 1000)]),
     ("Cold Coffee", "Drinks", 90, "कोल्ड कॉफी", &[("Milk", 200), ("Coffee powder", 10), ("Sugar", 20), ("Ice cream", 50)]),
     ("Samosa", "Snacks", 25, "samose, समोसा, समोसे", &[("Samosa", 1000), ("Oil", 10)]),
     ("Masala Maggi", "Snacks", 80, "maggi, मसाला मैगी, मैगी", &[("Maggi noodles", 1000), ("Onion", 20), ("Tomato", 20)]),
