@@ -48,6 +48,8 @@ try {
   quiet.write("RIFF", 0); quiet.writeUInt32LE(16036, 4); quiet.write("WAVEfmt ", 8); quiet.writeUInt32LE(16, 16); quiet.writeUInt16LE(1, 20); quiet.writeUInt16LE(1, 22);
   quiet.writeUInt32LE(16000, 24); quiet.writeUInt32LE(32000, 28); quiet.writeUInt16LE(2, 32); quiet.writeUInt16LE(16, 34); quiet.write("data", 36); quiet.writeUInt32LE(16000, 40);
   writeFileSync(said, quiet);
+  // The recording may just have been opened once more. Let that pass, or it counts as a further order.
+  await partner.waitForTimeout(12000);
   await partner.getByText("Samosa").waitFor();
   await partner.getByRole("button", {name: "कैश", exact: true}).click();
   await partner.getByText("काउंटर पर कैश दीजिए").waitFor();
@@ -60,7 +62,8 @@ try {
   console.log("Typed order paid and saved, spoken order understood, Partner gave a token");
 } catch (e) {
   // Show what was really on the screen: the page if we reached it, otherwise the whole desktop.
-  if (page) await page.screenshot({path: shot}).catch(() => {});
+  const last = page?.context().pages().at(-1);
+  if (last) await last.screenshot({path: shot}).catch(() => {});
   else console.log(execFileSync("powershell", ["-NoProfile", "-Command", `
     Get-CimInstance Win32_Process -Filter "Name like 'bolpos%' or Name like 'msedgewebview2%'" | Format-List Name, ProcessId, CommandLine | Out-String -Width 4000
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing

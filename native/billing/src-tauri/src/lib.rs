@@ -272,9 +272,10 @@ fn listen(ear: Ear) -> Reply<String> {
     ear.listen()
 }
 /// Waits until somebody says something. None when it was interrupted.
-#[tauri::command(async)]
-fn overhear(ear: Ear) -> Reply<Option<String>> {
-    ear.overhear()
+/// This can take hours, so it has a thread of its own and does not hold up the other commands.
+#[tauri::command]
+async fn overhear(app: tauri::AppHandle) -> Reply<Option<String>> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<Arc<Listener>>().overhear()).await.map_err(|e| e.to_string())?
 }
 #[tauri::command(async)]
 fn listen_stop(ear: Ear) {

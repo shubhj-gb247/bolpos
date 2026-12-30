@@ -276,8 +276,9 @@ pub fn PartnerScreen() -> impl IntoView {
             let all = p.orders.get_untracked();
             let step = p.step.get_untracked();
             for o in all.iter().filter(|o| o.paid) {
-                // Someone else may be ordering just then: their screen is left alone.
-                if told.insert(o.id) && matches!(&step, Step::Home | Step::Token(_)) || matches!(&step, Step::Pay(x, _) if x.id == o.id) {
+                // Someone may be ordering just then: their screen is left alone, and the token comes after it.
+                let free = matches!(&step, Step::Home | Step::Token(_)) || matches!(&step, Step::Pay(x, _) if x.id == o.id);
+                if free && told.insert(o.id) {
                     p.say(format!("पेमेंट मिल गया। आपका टोकन {} है", o.key), format!("Payment received. Your token is {}", o.key));
                     p.go(Step::Token(o.clone()));
                 }
