@@ -1,5 +1,7 @@
 //! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
+mod bills;
 mod command;
+mod menu;
 mod money;
 mod seed;
 mod spoken;
@@ -52,26 +54,31 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > 3 {
+            return say("This data was saved by a newer BolPOS. Please update the app.");
+        }
+        let tx = db.transaction()?;
         match version {
             0 => {
-                let tx = db.transaction()?;
                 tx.execute_batch(include_str!("schema.sql"))?;
                 write_settings(
                     &tx,
                     &Settings { name: "Chai & Bites Cafe".into(), address: "Shop 4, Main Road".into(), tables: 6, ..Default::default() },
                 )?;
                 seed::fill(&tx)?;
-                tx.execute_batch("PRAGMA user_version = 2")?;
-                tx.commit()?;
             }
             // Names people say, for shops made before voice orders.
-            1 => db.execute_batch(
-                "BEGIN; UPDATE menu SET aliases = aliases || ', चा' WHERE name = 'Masala Chai';
-                 UPDATE menu SET aliases = aliases || ', ठंडा' WHERE name = 'Cold Drink'; PRAGMA user_version = 2; COMMIT",
+            1 => tx.execute_batch(
+                "UPDATE menu SET aliases = aliases || ', चा' WHERE name = 'Masala Chai';
+                 UPDATE menu SET aliases = aliases || ', ठंडा' WHERE name = 'Cold Drink';",
             )?,
-            2 => {}
-            _ => return say("This data was saved by a newer BolPOS. Please update the app."),
+            _ => {}
         }
+        if version < 3 {
+            tx.execute_batch(include_str!("v3.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 3")?;
+        }
+        tx.commit()?;
         Ok(Shop { db })
     }
 
@@ -102,8 +109,8 @@ impl Shop {
         })
     }
 
-    /// Closes the bill. `expected` is the total the person saw, so a bill that changed meanwhile is not taken.
-    pub fn pay(&mut self, key: &str, mode: PayMode, expected: Paise) -> Result<Outcome> {
+    /// Closes the bill with one or more payments that add up to it. `expected` is the total the person saw, so a bill that changed meanwhile is not taken.
+    pub fn pay(&mut self, key: &str, parts: &[(PayMode, Paise)], expected: Paise) -> Result<Outcome> {
         self.act(|tx| {
             let Some(id) = order_id(tx, key)? else { return say(format!("{} has nothing to pay", label(key))) };
             let settings = settings(tx)?;
@@ -114,16 +121,29 @@ impl Shop {
             if totals.total != expected {
                 return say(format!("The bill is now {}. Please check it again", rupees(totals.total)));
             }
+            let paid: Paise = parts.iter().map(|p| p.1).sum();
+            if paid != totals.total || parts.iter().any(|p| p.1 < 0) {
+                return say(format!("The payments add up to {}, but the bill is {}", rupees(paid), rupees(totals.total)));
+            }
+            let parts: Vec<_> = parts.iter().filter(|p| p.1 > 0).collect(); // nothing is due after a 100% discount
+            let mode = match parts[..] {
+                [] => "None",
+                [(mode, _)] => mode.label(),
+                _ => "Split",
+            };
             let mut slips: Vec<Slip> = send_kot(tx, key)?.into_iter().map(|(_, s)| s).collect();
             let now = Local::now();
             let bill: i64 = tx.query_row("SELECT COALESCE(MAX(bill_no), 0) + 1 FROM orders", [], |r| r.get(0))?;
             tx.execute(
                 "UPDATE orders SET bill_no = ?, paid_at = ?, mode = ?, total = ?, totals = ? WHERE id = ?",
-                params![bill, now.timestamp_millis(), mode.label(), totals.total, serde_json::to_string(&totals).unwrap(), id],
+                params![bill, now.timestamp_millis(), mode, totals.total, serde_json::to_string(&totals).unwrap(), id],
             )?;
+            for (mode, amount) in parts {
+                tx.execute("INSERT INTO payments (order_id, mode, amount, at) VALUES (?, ?, ?, ?)", params![id, mode.label(), amount, now.timestamp_millis()])?;
+            }
             let low = use_stock(tx, id, bill, now)?;
-            slips.push(bill_slip(&settings, key, bill, now, tx, id, &totals, mode)?);
-            let mut note = format!("{} paid {} by {}", label(key), rupees(totals.total), mode.label());
+            slips.push(bill_slip(tx, id, false)?);
+            let mut note = format!("{} paid {}", label(key), rupees(totals.total));
             if !low.is_empty() {
                 note += &format!(". Running low: {}", low.join(", "));
             }
@@ -178,15 +198,14 @@ impl Shop {
         })
     }
 
-    /// The payment QR for an order, or None until the shop has a UPI ID.
-    pub fn upi_qr(&self, key: &str) -> Result<Option<Qr>> {
+    /// The payment QR for an order, or for the UPI part of a split. None until the shop has a UPI ID.
+    pub fn upi_qr(&self, key: &str, amount: Paise) -> Result<Option<Qr>> {
         let s = settings(&self.db)?;
         let Some(id) = order_id(&self.db, key)? else { return Ok(None) };
-        let total = lines(&self.db, id, &s)?.1.total;
-        if s.upi.is_empty() || total == 0 {
+        if s.upi.is_empty() || !(1..=lines(&self.db, id, &s)?.1.total).contains(&amount) {
             return Ok(None);
         }
-        let link = format!("upi://pay?pa={}&pn={}&am={}.{:02}&cu=INR&tn={}", encode(&s.upi), encode(&s.name), total / 100, total % 100, encode(&label(key)));
+        let link = format!("upi://pay?pa={}&pn={}&am={}.{:02}&cu=INR&tn={}", encode(&s.upi), encode(&s.name), amount / 100, amount % 100, encode(&label(key)));
         let code = qrcode::QrCode::new(link).map_err(|e| Error::Say(format!("Could not make the QR: {e}")))?;
         let size = code.width();
         let mut path = String::new();
@@ -240,15 +259,21 @@ fn lines(db: &Connection, order: i64, s: &Settings) -> Result<(Vec<Line>, Totals
         .prepare_cached("SELECT item, name, qty, price, gst FROM lines WHERE order_id = ? AND qty > 0 ORDER BY rowid")?
         .query_map([order], |r| Ok((Line { item: r.get(0)?, name: r.get(1)?, qty: r.get(2)?, amount: 0 }, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<Vec<(Line, i64, i64)>>>()?;
-    let totals = money::totals(rows.iter().map(|(l, price, gst)| (*price, l.qty, *gst)), s.prices_include_gst);
+    let discount = discount(db, order)?;
+    let totals = money::totals(rows.iter().map(|(l, price, gst)| (*price, l.qty, *gst)), discount, s.prices_include_gst);
     Ok((rows.into_iter().map(|(l, price, _)| Line { amount: price * l.qty, ..l }).collect(), totals))
+}
+
+fn discount(db: &Connection, order: i64) -> Result<Discount> {
+    let json: String = db.query_row("SELECT discount FROM orders WHERE id = ?", [order], |r| r.get(0))?;
+    serde_json::from_str(&json).map_err(|e| Error::Say(format!("The saved discount could not be read: {e}")))
 }
 
 fn state(db: &Connection) -> Result<State> {
     let settings = settings(db)?;
     let menu = db
-        .prepare_cached("SELECT id, name, cat, price FROM menu ORDER BY id")?
-        .query_map([], |r| Ok(MenuItem { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)? }))?
+        .prepare_cached("SELECT id, name, cat, price, off FROM menu WHERE NOT gone ORDER BY id")?
+        .query_map([], |r| Ok(MenuItem { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)?, off: r.get(4)? }))?
         .collect::<rusqlite::Result<_>>()?;
     let mut open = db
         .prepare_cached("SELECT id, key, EXISTS (SELECT 1 FROM lines WHERE order_id = orders.id AND qty <> sent) FROM orders WHERE bill_no IS NULL ORDER BY id")?
@@ -256,11 +281,12 @@ fn state(db: &Connection) -> Result<State> {
         .collect::<rusqlite::Result<Vec<(i64, String, bool)>>>()?;
     let mut orders = Vec::new();
     let mut push = |key: String, found: Option<(i64, bool)>| -> Result<()> {
+        let discount = found.map_or(Ok(Discount::None), |f| discount(db, f.0))?;
         let (lines, totals) = match found {
             Some((id, _)) => lines(db, id, &settings)?,
             None => Default::default(),
         };
-        orders.push(Order { label: label(&key), key, lines, totals, unsent: found.is_some_and(|f| f.1) });
+        orders.push(Order { label: label(&key), key, lines, totals, discount, unsent: found.is_some_and(|f| f.1) });
         Ok(())
     };
     for n in 1..=settings.tables {
@@ -278,7 +304,7 @@ fn state(db: &Connection) -> Result<State> {
 /// Every dish with all the names staff use for it.
 fn menu_names(db: &Connection) -> Result<Vec<Spoken>> {
     Ok(db
-        .prepare("SELECT id, name, aliases FROM menu")?
+        .prepare("SELECT id, name, aliases FROM menu WHERE NOT gone")?
         .query_map([], |r| {
             let mut names = vec![r.get::<_, String>(1)?];
             names.extend(r.get::<_, String>(2)?.split(',').map(|s| s.trim().to_owned()));
@@ -359,14 +385,20 @@ fn change(db: &Connection, key: &str, item: i64, by: i64) -> Result<()> {
         None if want == 0 => return Ok(()),
         None => open_order(db, key)?,
     };
-    let done = db.execute(
+    if by < 0 {
+        db.execute("UPDATE lines SET qty = ? WHERE order_id = ? AND item = ?", [want, id, item])?;
+        return tidy(db, id); // works for a dish that has since left the menu
+    }
+    match db.query_row("SELECT name, off FROM menu WHERE id = ? AND NOT gone", [item], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))).optional()? {
+        None => return say("That item is no longer on the menu"),
+        Some((name, true)) => return say(format!("{name} is switched off in Menu")),
+        _ => {}
+    }
+    db.execute(
         "INSERT INTO lines (order_id, item, name, price, gst, qty) SELECT ?1, id, name, price, gst, ?3 FROM menu WHERE id = ?2
          ON CONFLICT (order_id, item) DO UPDATE SET qty = ?3",
         [id, item, want],
     )?;
-    if done == 0 {
-        return say("That item is no longer on the menu");
-    }
     tidy(db, id)
 }
 
@@ -408,24 +440,40 @@ fn use_stock(db: &Connection, order: i64, bill: i64, now: DateTime<Local>) -> Re
     for (ing, qty) in used {
         db.execute("UPDATE ingredients SET stock = stock - ? WHERE id = ?", [qty, ing])?;
         db.execute("INSERT INTO stock_moves (ing, qty, why, at) VALUES (?, ?, ?, ?)", params![ing, -qty, format!("Bill {bill}"), now.timestamp_millis()])?;
-        low.extend(db.query_row("SELECT name FROM ingredients WHERE id = ? AND stock <= low", [ing], |r| r.get::<_, String>(0)).optional()?);
+        low.extend(db.query_row("SELECT name FROM ingredients WHERE id = ? AND low > 0 AND stock <= low", [ing], |r| r.get::<_, String>(0)).optional()?);
     }
     Ok(low)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn bill_slip(s: &Settings, key: &str, bill: i64, now: DateTime<Local>, db: &Connection, order: i64, t: &Totals, mode: PayMode) -> Result<Slip> {
+/// The bill as it was paid. A copy says so, and shows any refund.
+fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
+    let s = settings(db)?;
+    let (bill, key, at, totals): (i64, String, i64, String) =
+        db.query_row("SELECT bill_no, key, paid_at, totals FROM orders WHERE id = ?", [order], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let t: Totals = serde_json::from_str(&totals).map_err(|e| Error::Say(format!("The saved bill could not be read: {e}")))?;
     let mut head: Vec<String> = [s.address.clone(), if s.gstin.is_empty() { String::new() } else { format!("GSTIN {}", s.gstin) }].into_iter().filter(|x| !x.is_empty()).collect();
-    head.push(format!("Bill {bill}, {}", label(key)));
-    head.push(clock(now));
+    head.push(format!("Bill {bill}, {}{}", label(&key), if copy { " (copy)" } else { "" }));
+    head.push(clock(DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local)));
     let amount = |p: Paise| format!("{}{}.{:02}", if p < 0 { "-" } else { "" }, p.abs() / 100, p.abs() % 100);
-    let rows = lines(db, order, s)?.0.into_iter().map(|l| (format!("{} × {}", l.qty, l.name), amount(l.amount))).collect();
-    let mut sums = vec![(if s.prices_include_gst { "Before GST" } else { "Subtotal" }.to_owned(), amount(t.sub)), ("CGST".into(), amount(t.cgst)), ("SGST".into(), amount(t.sgst))];
+    let lines = lines(db, order, &s)?.0;
+    // The GST setting may have changed since, so the saved numbers say which kind of prices these were.
+    let plain = lines.iter().map(|l| l.amount).sum::<Paise>() == t.sub;
+    let rows = lines.into_iter().map(|l| (format!("{} × {}", l.qty, l.name), amount(l.amount))).collect();
+    let mut sums = vec![(if plain { "Subtotal" } else { "Before GST" }.to_owned(), amount(t.sub))];
+    if t.discount != 0 {
+        sums.push(("Discount".into(), amount(-t.discount)));
+    }
+    sums.extend([("CGST".into(), amount(t.cgst)), ("SGST".into(), amount(t.sgst))]);
     if t.round != 0 {
         sums.push(("Round off".into(), amount(t.round)));
     }
     sums.push(("Total".into(), rupees(t.total)));
-    Ok(Slip { title: s.name.clone(), head, rows, sums, foot: format!("Paid by {}. Thank you!", mode.label()) })
+    let refunded: Paise = db.query_row("SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = ? AND amount < 0", [order], |r| r.get(0))?;
+    let mut foot = if t.total == 0 { "Nothing to pay. Thank you!".to_owned() } else { format!("Paid by {}. Thank you!", bills::paid_by(db, order)?) };
+    if refunded > 0 {
+        foot += &format!(" Refunded {}.", rupees(refunded));
+    }
+    Ok(Slip { title: s.name, head, rows, sums, foot })
 }
 
 fn clock<T: TimeZone>(t: DateTime<T>) -> String

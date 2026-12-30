@@ -230,6 +230,17 @@ pub fn understand(text: &str, menu: &[Spoken]) -> Result<Heard, String> {
     Ok(Heard { command, skipped })
 }
 
+/// "चाय" and "chai" are the same name.
+pub(crate) fn same_sound(a: &str, b: &str) -> bool {
+    let run = |s: &str| {
+        let w = crate::command::words(s);
+        // Figures carry no sound, so they are compared as they are.
+        (join(&w).0.into_iter().filter(|c| *c != '.').collect::<Vec<_>>(), w.into_iter().filter(|w| w.parse::<i64>().is_ok()).collect::<Vec<_>>())
+    };
+    let (a, b) = (run(a), run(b));
+    a.1 == b.1 && !a.0.is_empty() && !b.0.is_empty() && distances(&a.0, &b.0)[b.0.len()] <= 0.3
+}
+
 /// All words as one run of sounds, and where each word starts.
 fn join(words: &[String]) -> (Vec<char>, Vec<usize>) {
     let (mut all, mut starts) = (Vec::new(), Vec::new());

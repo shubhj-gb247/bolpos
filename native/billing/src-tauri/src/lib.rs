@@ -31,8 +31,8 @@ fn send_kot(db: Db, key: String) -> Reply<Outcome> {
     with(db, |s| s.send_kot(&key))
 }
 #[tauri::command(async)]
-fn pay(db: Db, key: String, mode: PayMode, expected: Paise) -> Reply<Outcome> {
-    with(db, |s| s.pay(&key, mode, expected))
+fn pay(db: Db, key: String, parts: Vec<(PayMode, Paise)>, expected: Paise) -> Reply<Outcome> {
+    with(db, |s| s.pay(&key, &parts, expected))
 }
 #[tauri::command(async)]
 fn run(db: Db, text: String, current: String) -> Reply<Outcome> {
@@ -43,12 +43,49 @@ fn save_settings(db: Db, settings: Settings) -> Reply<Outcome> {
     with(db, |s| s.save_settings(settings))
 }
 #[tauri::command(async)]
-fn upi_qr(db: Db, key: String) -> Reply<Option<Qr>> {
-    with(db, |s| s.upi_qr(&key))
+fn upi_qr(db: Db, key: String, amount: Paise) -> Reply<Option<Qr>> {
+    with(db, |s| s.upi_qr(&key, amount))
 }
 #[tauri::command(async)]
 fn hear(db: Db, text: String, current: String) -> Reply<Outcome> {
     with(db, |s| s.hear(&text, &current))
+}
+
+#[tauri::command(async)]
+fn menu_book(db: Db) -> Reply<MenuBook> {
+    with(db, |s| s.menu_book())
+}
+#[tauri::command(async)]
+fn save_dish(db: Db, dish: Dish) -> Reply<Outcome> {
+    with(db, |s| s.save_dish(dish))
+}
+#[tauri::command(async)]
+fn remove_dish(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.remove_dish(id))
+}
+#[tauri::command(async)]
+fn add_ingredient(db: Db, name: String, unit: String) -> Reply<Ingredient> {
+    with(db, |s| s.add_ingredient(&name, &unit))
+}
+#[tauri::command(async)]
+fn paste_menu(db: Db, text: String, replace: bool) -> Reply<Outcome> {
+    with(db, |s| s.paste_menu(&text, replace))
+}
+#[tauri::command(async)]
+fn set_discount(db: Db, key: String, discount: Discount) -> Reply<Outcome> {
+    with(db, |s| s.set_discount(&key, discount))
+}
+#[tauri::command(async)]
+fn past_bills(db: Db, back: u64) -> Reply<PastBills> {
+    with(db, |s| s.past_bills(back))
+}
+#[tauri::command(async)]
+fn reprint(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.reprint(id))
+}
+#[tauri::command(async)]
+fn refund(db: Db, id: i64, amount: Paise, mode: PayMode, why: String) -> Reply<Outcome> {
+    with(db, |s| s.refund(id, amount, mode, &why))
 }
 
 type Ear<'a> = Shared<'a, Arc<Listener>>;
@@ -85,7 +122,7 @@ pub fn start() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

@@ -21,13 +21,16 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.2.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.3.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
 - GST split into CGST and SGST, menu prices with or without GST, round-off to the rupee.
 - KOT holds only what changed. Plates removed after a KOT go out as CANCEL lines and stay on record.
-- Cash, UPI (QR with the exact amount) and card, each with a confirm step. Staff still check that UPI money has arrived.
+- Cash, UPI (QR with the exact amount), card, or a split between them, each with a confirm step. Staff still check that UPI money has arrived.
+- Discount in percent or rupees, taken off before GST.
+- Past bills by day, with reprint (marked as a copy) and full or part refunds. A refund does not put stock back. There is no manager PIN yet.
+- Menu page: add, change, switch off or remove dishes, their recipes and the other names staff say, or paste a whole menu from Excel. Open and old bills keep the names and prices they were made with.
 - Paying takes the recipe quantities out of stock and names what is running low.
 - Typed orders in English, Hinglish or Hindi: `table 4 do masala chai, 1 sandwich`, `parcel 2 samose`, `टेबल 4 पर दो चाय`. If one word is not understood, nothing is added.
 - Spoken orders with the microphone button, see below.
@@ -42,7 +45,7 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 
 ## Not here yet
 - Taking dishes away, paying or asking questions by voice, and a wake word.
-- Editing the menu. A new install starts with a sample menu, recipes and stock.
-- Discount, split payment, khata, refunds, shifts, bill reprint, and importing data from the web app.
+- Counting and changing stock. A new install starts with a sample menu, recipes and stock.
+- Khata, shifts, a manager PIN, and importing data from the web app.
 - Kitchen, stock and report screens, sync with other devices, and the Partner, staff, manager and owner apps.
 - Direct thermal printing. Print opens the system print dialog.

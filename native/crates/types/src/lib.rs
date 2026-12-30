@@ -6,6 +6,8 @@ pub type Paise = i64;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Totals {
     pub sub: Paise,
+    #[serde(default)]
+    pub discount: Paise,
     pub cgst: Paise,
     pub sgst: Paise,
     pub round: Paise,
@@ -18,6 +20,64 @@ pub struct MenuItem {
     pub name: String,
     pub cat: String,
     pub price: Paise,
+    /// Not on sale for now.
+    pub off: bool,
+}
+
+/// A menu item with everything the menu screen can change. Id 0 is a new one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Dish {
+    pub id: i64,
+    pub name: String,
+    pub cat: String,
+    pub price: Paise,
+    pub gst: i64,
+    /// Other names staff say, with commas between them.
+    pub aliases: String,
+    pub off: bool,
+    /// (ingredient, thousandths of its unit for one plate)
+    pub recipe: Vec<(i64, i64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ingredient {
+    pub id: i64,
+    pub name: String,
+    /// kg, L or pc
+    pub unit: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MenuBook {
+    pub dishes: Vec<Dish>,
+    pub ingredients: Vec<Ingredient>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Discount {
+    #[default]
+    None,
+    /// Hundredths of a percent
+    Percent(i64),
+    Amount(Paise),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaidBill {
+    pub id: i64,
+    pub no: i64,
+    pub label: String,
+    pub time: String,
+    pub items: String,
+    pub paid_by: String,
+    pub total: Paise,
+    pub refunded: Paise,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PastBills {
+    pub day: String,
+    pub bills: Vec<PaidBill>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,6 +96,7 @@ pub struct Order {
     pub label: String,
     pub lines: Vec<Line>,
     pub totals: Totals,
+    pub discount: Discount,
     /// The kitchen has not been told about the latest changes.
     pub unsent: bool,
 }
@@ -123,9 +184,39 @@ pub fn rupees(p: Paise) -> String {
     }
 }
 
+/// Reads what a person typed as a whole number of the smallest part: `fixed("₹12.5", 2)` is 1250.
+/// More decimals than `places` is refused, not rounded.
+pub fn fixed(text: &str, places: usize) -> Option<i64> {
+    let t: String = text.trim().trim_start_matches('₹').chars().filter(|c| *c != ',' && *c != ' ').collect();
+    let (whole, part) = t.split_once('.').unwrap_or((&t, ""));
+    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
+    if (whole.is_empty() && part.is_empty()) || !digits(whole) || !digits(part) || part.len() > places || whole.len() > 9 {
+        return None;
+    }
+    format!("{whole}{part:0<places$}").parse().ok()
+}
+
+/// The opposite of `fixed`: 1250 with 2 places is "12.5".
+pub fn plain(n: i64, places: usize) -> String {
+    let one = 10i64.pow(places as u32);
+    let part = format!("{:0places$}", n % one);
+    match part.trim_end_matches('0') {
+        "" => (n / one).to_string(),
+        part => format!("{}.{part}", n / one),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rupees;
+    use super::{fixed, plain, rupees};
+
+    #[test]
+    fn typed_numbers() {
+        for (t, places, n) in [("₹ 1,200", 2, Some(120000)), ("12.5", 2, Some(1250)), (".5", 2, Some(50)), ("5", 0, Some(5)), ("5.5", 0, None), ("", 2, None), ("-4", 2, None), ("abc", 2, None), ("1.234", 2, None)] {
+            assert_eq!(fixed(t, places), n, "{t}");
+        }
+        assert_eq!([plain(1250, 2), plain(3000, 2), plain(5, 2), plain(7, 0)], ["12.5", "30", "0.05", "7"]);
+    }
 
     #[test]
     fn indian_grouping() {

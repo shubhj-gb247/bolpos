@@ -1,4 +1,7 @@
 //! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
+mod bills;
+mod menu;
+
 use bolpos_types::*;
 use leptos::{ev::SubmitEvent, html, prelude::*};
 use serde::{de::DeserializeOwned, Serialize};
@@ -39,8 +42,13 @@ struct Change {
 #[derive(Serialize)]
 struct Pay {
     key: String,
-    mode: PayMode,
+    parts: Vec<(PayMode, Paise)>,
     expected: Paise,
+}
+#[derive(Serialize)]
+struct QrFor {
+    key: String,
+    amount: Paise,
 }
 #[derive(Serialize)]
 struct Run {
@@ -55,14 +63,28 @@ struct Save {
 #[derive(Clone, PartialEq)]
 enum Sheet {
     Pay(PayMode, Order),
+    Split(Order),
+    Discount(Order),
+    /// The dish, and the categories and ingredients to choose from.
+    Dish(Dish, MenuBook),
+    PasteMenu,
+    Refund(PaidBill),
     Slips(Vec<Slip>),
     Settings(Settings),
     /// Asks before the one-time download of the voice pack.
     GetVoice,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Page {
+    Billing,
+    Menu,
+    Past,
+}
+
 #[derive(Clone, Copy)]
 struct App {
+    page: RwSignal<Page>,
     state: RwSignal<State>,
     open: RwSignal<String>,
     note: RwSignal<(String, bool)>,
@@ -152,7 +174,7 @@ impl App {
                     self.note.set((out.note, false));
                     if !out.slips.is_empty() {
                         self.sheet.set(Some(Sheet::Slips(out.slips)));
-                    } else if matches!(self.sheet.get_untracked(), Some(Sheet::Settings(_))) {
+                    } else if self.sheet.get_untracked() != Some(Sheet::GetVoice) {
                         self.sheet.set(None);
                     }
                     true
@@ -171,9 +193,15 @@ impl App {
         self.act("change", Change { key: self.open.get_untracked(), item, by }, |_| ());
     }
 
-    fn ask_pay(self, mode: PayMode) {
+    fn go(self, page: Page) {
+        self.note.set(Default::default());
+        self.page.set(page);
+    }
+
+    /// Opens a sheet about the bill on screen.
+    fn ask(self, sheet: impl FnOnce(Order) -> Sheet) {
         match self.order() {
-            Some(o) if !o.lines.is_empty() => self.sheet.set(Some(Sheet::Pay(mode, o))),
+            Some(o) if !o.lines.is_empty() => self.sheet.set(Some(sheet(o))),
             _ => self.note.set(("Nothing to pay yet".into(), true)),
         }
     }
@@ -189,6 +217,7 @@ fn main() {
 #[component]
 fn Billing() -> impl IntoView {
     let app = App {
+        page: RwSignal::new(Page::Billing),
         state: RwSignal::new(State::default()),
         open: RwSignal::new("T1".into()),
         note: RwSignal::new(Default::default()),
@@ -207,9 +236,11 @@ fn Billing() -> impl IntoView {
     let cat = RwSignal::new(String::new()); // empty = all
     let cats = Memo::new(move |_| {
         let mut out = vec![String::new()];
-        app.state.with(|s| s.menu.iter().for_each(|m| if !out.contains(&m.cat) { out.push(m.cat.clone()) }));
+        app.state.with(|s| s.menu.iter().filter(|m| !m.off).for_each(|m| if !out.contains(&m.cat) { out.push(m.cat.clone()) }));
         out
     });
+    // The category on screen can disappear when the menu is changed.
+    let shown = Memo::new(move |_| cat.with(|c| if cats.with(|all| all.contains(c)) { c.clone() } else { String::new() }));
     let text = RwSignal::new(String::new());
     let run = move |e: SubmitEvent| {
         e.prevent_default();
@@ -220,7 +251,7 @@ fn Billing() -> impl IntoView {
     };
 
     view! {
-        <div class="app">
+        <div class="app" class:away=move || app.page.get() != Page::Billing>
             <main>
                 <header>
                     <h1>{move || app.state.with(|s| s.settings.name.clone())}</h1>
@@ -237,6 +268,8 @@ fn Billing() -> impl IntoView {
                             }}
                         </button>
                     </form>
+                    <button class="quiet" on:click=move |_| app.go(Page::Menu)>"Menu"</button>
+                    <button class="quiet" on:click=move |_| app.go(Page::Past)>"Past bills"</button>
                     <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
                 </header>
                 <div class="tables">
@@ -258,12 +291,12 @@ fn Billing() -> impl IntoView {
                     <For each=move || cats.get() key=|c| c.clone() let:c>
                         {
                             let (name, pick) = (c.clone(), c.clone());
-                            view! { <button class:on=move || cat.with(|x| *x == c) on:click=move |_| cat.set(pick.clone())>{if name.is_empty() { "All".into() } else { name }}</button> }
+                            view! { <button class:on=move || shown.with(|x| *x == c) on:click=move |_| cat.set(pick.clone())>{if name.is_empty() { "All".into() } else { name }}</button> }
                         }
                     </For>
                 </div>
                 <div class="menu">
-                    <For each=move || app.state.with(|s| s.menu.iter().filter(|m| cat.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price) let:m>
+                    <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && shown.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone()) let:m>
                         {
                             let qty = Memo::new(move |_| app.order().and_then(|o| o.lines.iter().find(|l| l.item == m.id).map(|l| l.qty)).unwrap_or(0));
                             let has = move || qty.get() > 0;
@@ -279,6 +312,8 @@ fn Billing() -> impl IntoView {
             </main>
             <Bill app />
         </div>
+        <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
+        <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
         <SheetView app />
     }
 }
@@ -289,7 +324,7 @@ fn Bill(app: App) -> impl IntoView {
     let lines = move || order.get().map(|o| o.lines).unwrap_or_default();
     let totals = move || order.get().map(|o| o.totals).unwrap_or_default();
     let unsent = move || order.with(|o| o.as_ref().is_some_and(|o| o.unsent));
-    let pay = move |mode: PayMode| view! { <button disabled=move || lines().is_empty() on:click=move |_| app.ask_pay(mode)>{mode.label()}</button> };
+    let pay = move |mode: PayMode| view! { <button disabled=move || lines().is_empty() on:click=move |_| app.ask(|o| Sheet::Pay(mode, o))>{mode.label()}</button> };
     view! {
         <aside>
             <div>
@@ -312,12 +347,21 @@ fn Bill(app: App) -> impl IntoView {
             </div>
             <div>
                 <p class="sum"><span>"Subtotal"</span><span>{move || rupees(totals().sub)}</span></p>
+                <p class="sum">
+                    <button class="link" disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Discount)>{move || match order.get().map(|o| o.discount) {
+                        Some(Discount::Percent(p)) => format!("Discount {}%", plain(p, 2)),
+                        Some(Discount::Amount(_)) => "Discount".into(),
+                        _ => "Add discount".into(),
+                    }}</button>
+                    <span>{move || Some(totals().discount).filter(|d| *d > 0).map(|d| rupees(-d))}</span>
+                </p>
                 <p class="sum"><span>"GST"</span><span>{move || rupees(totals().cgst + totals().sgst)}</span></p>
                 <p class="sum"><span>"Round off"</span><span>{move || rupees(totals().round)}</span></p>
             </div>
             <p class="total"><span>"Total"</span><b>{move || rupees(totals().total)}</b></p>
             <div class="act"><button class="plain" disabled=move || !unsent() on:click=move |_| app.act("send_kot", Key { key: app.open.get() }, |_| ())>{move || if unsent() || lines().is_empty() { "Send KOT" } else { "KOT sent" }}</button></div>
-            <div class="act">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}</div>
+            <div class="act">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}
+                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Split)>"Split"</button></div>
         </aside>
     }
 }
@@ -335,9 +379,14 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::PasteMenu)) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
                     Sheet::Pay(mode, order) => pay_sheet(app, mode, order).into_any(),
+                    Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
+                    Sheet::Discount(order) => bills::discount_sheet(app, order).into_any(),
+                    Sheet::Refund(bill) => bills::refund_sheet(app, bill).into_any(),
+                    Sheet::Dish(dish, book) => menu::dish_sheet(app, dish, book).into_any(),
+                    Sheet::PasteMenu => menu::paste_sheet(app).into_any(),
                     Sheet::Slips(slips) => slips_sheet(app, slips).into_any(),
                     Sheet::GetVoice => voice_sheet(app).into_any(),
                     Sheet::Settings(s) => settings_sheet(app, s).into_any(),
@@ -352,27 +401,34 @@ fn sheet_error(app: App) -> impl IntoView {
     view! { <Show when=move || app.note.with(|n| n.1)><p role="alert" class="note bad">{move || app.note.get().0}</p></Show> }
 }
 
+fn load_qr(app: App, qr: RwSignal<Option<Option<Qr>>>, key: String, amount: Paise) {
+    spawn_local(async move {
+        match call::<Option<Qr>>("upi_qr", QrFor { key, amount }).await {
+            Ok(q) => { qr.try_set(Some(q)); }
+            Err(e) => app.note.set((e, true)),
+        }
+    });
+}
+
+fn show_qr(qr: RwSignal<Option<Option<Qr>>>) -> impl IntoView {
+    move || qr.get().map(|q| match q {
+        Some(q) => view! { <svg class="qr" role="img" aria-label="UPI payment QR" viewBox=format!("-2 -2 {0} {0}", q.size + 4)><path d=q.path fill="#000" /></svg> }.into_any(),
+        None => view! { <p>"Add your UPI ID in Settings to show a QR here."</p> }.into_any(),
+    })
+}
+
 fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
     app.note.set(Default::default());
     let (key, total) = (order.key.clone(), order.totals.total);
     let qr = RwSignal::new(None::<Option<Qr>>);
-    if mode == PayMode::Upi {
-        let key = key.clone();
-        spawn_local(async move {
-            match call::<Option<Qr>>("upi_qr", Key { key }).await {
-                Ok(q) => { qr.try_set(Some(q)); }
-                Err(e) => app.note.set((e, true)),
-            }
-        });
+    if mode == PayMode::Upi && total > 0 {
+        load_qr(app, qr, key.clone(), total);
     }
     view! {
         <div class="stack">
             <h2>{format!("{} by {}", order.label, mode.label())}</h2>
             <p class="big">{rupees(total)}</p>
-            {move || qr.get().map(|q| match q {
-                Some(q) => view! { <svg class="qr" role="img" aria-label="UPI payment QR" viewBox=format!("-2 -2 {0} {0}", q.size + 4)><path d=q.path fill="#000" /></svg> }.into_any(),
-                None => view! { <p>"Add your UPI ID in Settings to show a QR here."</p> }.into_any(),
-            })}
+            {show_qr(qr)}
             <p>{match mode {
                 PayMode::Cash => "Take the cash, then confirm.",
                 PayMode::Upi => "Check that the money has reached your UPI app, then confirm.",
@@ -381,7 +437,7 @@ fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
             {sheet_error(app)}
             <div class="act">
                 <button class="plain" on:click=move |_| app.sheet.set(None)>"Back"</button>
-                <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), mode, expected: total }, |_| ())>"Received"</button>
+                <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total }, |_| ())>"Received"</button>
             </div>
         </div>
     }
@@ -432,6 +488,10 @@ fn voice_sheet(app: App) -> impl IntoView {
     }
 }
 
+fn field(label: &'static str, id: &'static str, v: RwSignal<String>) -> impl IntoView {
+    view! { <label for=id>{label}<input id=id autocomplete="off" bind:value=v /></label> }
+}
+
 fn settings_sheet(app: App, s: Settings) -> impl IntoView {
     app.note.set(Default::default());
     let (name, address, gstin, upi) = (RwSignal::new(s.name), RwSignal::new(s.address), RwSignal::new(s.gstin), RwSignal::new(s.upi));
@@ -445,7 +505,6 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
         };
         app.act("save_settings", Save { settings }, |_| ());
     };
-    let field = |label: &'static str, id: &'static str, v: RwSignal<String>| view! { <label for=id>{label}<input id=id autocomplete="off" bind:value=v /></label> };
     view! {
         <form class="stack" on:submit=save>
             <h2>"Settings"</h2>
