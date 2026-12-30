@@ -9,6 +9,7 @@ mod printing;
 mod report;
 mod screens;
 mod shift;
+mod staff;
 mod stock;
 
 use bolpos_types::*;
@@ -113,6 +114,9 @@ enum Sheet {
     Printer(Settings, Vec<String>),
     Slips(Vec<Slip>),
     Settings(Settings),
+    /// A new person has the id 0.
+    Staff(Staff),
+    Voice(Staff),
     /// Asks before the one-time download of the voice pack.
     GetVoice,
 }
@@ -120,6 +124,7 @@ enum Sheet {
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Billing,
+    Staff,
     Past,
     Khata,
     Kitchen,
@@ -345,6 +350,7 @@ fn Billing() -> impl IntoView {
                     </form>
                 </header>
                 {partner::waiting(app)}
+                {partner::told(app)}
                 <div class="tables">
                     <For each=move || app.state.get().orders key=|o| (o.key.clone(), o.totals.total, o.unsent, o.lines.is_empty()) let:o>
                         {
@@ -392,6 +398,7 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Report><report::ReportPage app /></Show>
         <Show when=move || app.page.get() == Page::Buy><buy::BuyPage app /></Show>
         <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
+        <Show when=move || app.page.get() == Page::Staff><staff::StaffPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         <SheetView app />
     }
@@ -399,7 +406,7 @@ fn Billing() -> impl IntoView {
 
 /// The row of pages at the top of every page.
 fn nav(app: App) -> impl IntoView {
-    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report")];
+    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
     view! {
         <nav>
             {pages.map(|(p, name)| view! {
@@ -510,6 +517,8 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Dues(v) => buy::dues_sheet(app, v).into_any(),
                     Sheet::Order(v) => buy::order_sheet(app, v).into_any(),
                     Sheet::Delivery(p) => buy::delivery_sheet(app, p).into_any(),
+                    Sheet::Staff(s) => staff::staff_sheet(app, s).into_any(),
+                    Sheet::Voice(s) => staff::voice_sheet(app, s).into_any(),
                     Sheet::Screens(open) => screens::sheet(app, open).into_any(),
                     Sheet::Scan(all) => stock::scan_sheet(app, all).into_any(),
                     Sheet::Expense => report::expense_sheet(app).into_any(),
@@ -605,7 +614,7 @@ fn voice_sheet(app: App) -> impl IntoView {
     view! {
         <div class="stack">
             <h2>"Speak your orders"</h2>
-            <p>"Voice needs one download of 200 MB. After that it works without internet, and what is said stays on this computer."</p>
+            <p>"Voice needs one download of 230 MB. After that it works without internet, and what is said stays on this computer."</p>
             <Show when=move || progress().is_some()>
                 <progress aria-label="Download" max=move || progress().map(|p| p.1) prop:value=move || progress().map_or(0, |p| p.0) as f64></progress>
                 <p class="note">{move || progress().map(|(n, all)| format!("{n} of {all} MB. You can keep billing meanwhile."))}</p>

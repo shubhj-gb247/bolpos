@@ -224,3 +224,8 @@ nav .last{margin-left:auto}
 .customer .due{flex:1;background:var(--gold);padding:5vh 3vw;display:flex;flex-direction:column;gap:1vh}
 .customer .due h1{font-size:13vh;font-weight:800;line-height:1}
 .customer .due .qr{width:44vh;height:44vh;background:#fff;border-radius:12px;margin-top:2vh}
+.entry select{height:44px;border:2px solid #8a909c;border-radius:10px;padding:0 8px;background:#fff;max-width:190px}
+.lessons{margin:0;padding:0;list-style-position:inside;font-size:19px;line-height:1.5}
+.lessons li{padding:8px 12px;border-radius:10px;color:var(--mute)}
+.lessons .now{background:var(--bg);color:var(--ink);font-weight:700}
+.lessons .done::after{content:" ✓";font-weight:700}

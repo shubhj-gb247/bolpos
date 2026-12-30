@@ -1,5 +1,5 @@
 //! Partner: the customer speaks an order, pays, and gets a token. The kitchen hears of it only after payment.
-use crate::{change, clock_ms, label, lines, menu_names, new_takeaway, order_id, say, settings, spoken, Result, Shop};
+use crate::{spent, change, clock_ms, label, lines, menu_names, new_takeaway, order_id, say, settings, spoken, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -9,23 +9,32 @@ const HOUR: i64 = 3_600_000;
 
 impl Shop {
     /// `called` is true when the button was pressed, so "Hey Partner" is not needed.
-    /// `paying` is true while an order is on the screen, when "cash" alone is an answer.
-    pub fn partner_hear(&self, text: &str, called: bool, paying: bool) -> Result<Heard> {
+    /// `voice` is the print of the voice that said it.
+    pub fn partner_hear(&mut self, text: &str, called: bool, asked: Asked, voice: Option<&[f32]>) -> Result<Heard> {
         let after = spoken::after_partner(text);
         let called = called || after.is_some();
         let text = after.unwrap_or_else(|| text.to_owned());
         if text.trim().is_empty() {
             return Ok(if called { Heard::Hello } else { Heard::NotMe });
         }
-        if paying {
-            if let Some(a) = spoken::answer(&text) {
-                return Ok(a);
-            }
+        let answer = match asked {
+            Asked::Nothing => None,
+            Asked::CashOrUpi => spoken::answer(&text),
+            Asked::YesOrNo => spoken::yes_or_no(&text),
+        };
+        if let Some(a) = answer {
+            return Ok(a);
         }
         if !called {
             return Ok(Heard::NotMe);
         }
-        let Ok(heard) = spoken::understand(&text, &menu_names(&self.db)?) else { return Ok(Heard::Unclear) };
+        let heard = spoken::understand(&text, &menu_names(&self.db)?);
+        let spent = spent::read_expense(&text);
+        let is_order = heard.as_ref().is_ok_and(|h| !h.command.items.is_empty());
+        if let Some(t) = self.note_said(&text, voice, spent, is_order)?.filter(|t| !t.what.is_empty()) {
+            return Ok(Heard::Expense(t));
+        }
+        let Ok(heard) = heard else { return Ok(Heard::Unclear) };
         let menu = self.state()?.menu;
         let (mut items, mut out) = (Vec::new(), Vec::new());
         for (id, n) in heard.command.items {

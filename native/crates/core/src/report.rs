@@ -21,8 +21,8 @@ impl Shop {
         let refunds = -one("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE amount < 0 AND at >= ? AND at < ?")?;
         let spent = self
             .db
-            .prepare("SELECT id, what, amount, mode, fixed FROM expenses WHERE at >= ? AND at < ? ORDER BY id")?
-            .query_map(span, |r| Ok(Expense { id: r.get(0)?, what: r.get(1)?, amount: r.get(2)?, mode: r.get(3)?, fixed: r.get(4)? }))?
+            .prepare("SELECT e.id, e.what, e.amount, e.mode, e.fixed, COALESCE(f.name, '') FROM expenses e LEFT JOIN staff f ON f.id = e.staff WHERE e.at >= ? AND e.at < ? ORDER BY e.id")?
+            .query_map(span, |r| Ok(Expense { id: r.get(0)?, what: r.get(1)?, amount: r.get(2)?, mode: r.get(3)?, fixed: r.get(4)?, who: r.get(5)? }))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // How much of each ingredient, and what it cost when that is known.
         let moved = |kind: StockMove, sign: i64| -> Result<Vec<(String, String)>> {
@@ -64,7 +64,7 @@ impl Shop {
             let mut rows = vec![("Bills".to_owned(), r.bills.to_string()), ("Sales".into(), rupees(r.sales))];
             rows.extend(r.modes.iter().map(|(m, a)| (format!("  {m}"), rupees(*a))));
             rows.extend([("Discounts given".into(), rupees(r.discounts)), ("GST in sales".into(), rupees(r.gst)), ("Khata paid back".into(), rupees(r.khata_back)), ("Refunds".into(), rupees(r.refunds)), ("Expenses".into(), rupees(r.expenses))]);
-            rows.extend(r.spent.iter().map(|e| (format!("  {}", e.what), rupees(e.amount))));
+            rows.extend(r.spent.iter().map(|e| (format!("  {}{}", e.what, if e.who.is_empty() { String::new() } else { format!(", {}", e.who) }), rupees(e.amount))));
             rows.extend(r.wasted.iter().map(|(n, q)| (format!("Wasted: {n}"), q.clone())));
             rows.extend(r.differences.iter().map(|(n, q)| (format!("Counted: {n}"), q.clone())));
             let slip = Slip { title: "Day report".into(), head: vec![crate::settings(tx)?.name, r.day], rows, sums: vec![("Sales less refunds, expenses".into(), rupees(r.left))], foot: String::new() };

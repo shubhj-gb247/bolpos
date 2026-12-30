@@ -22,7 +22,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.8.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.9.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -66,8 +66,16 @@ It uses this computer's microphone.
 - It speaks its replies when the computer has a Hindi (or English) voice installed. Otherwise it shows them.
 - `crates/core/src/partner.rs` has the rules, `billing/ui/src/partner.rs` the screen.
 
+### Staff
+- The Staff page keeps the list. "Teach voice" records three sentences, and Partner then knows the person. CAM++ from 3D-Speaker (Apache 2.0) does this on this computer; voice packs from before 0.9.0 fetch it once (28 MB). Only numbers that describe the voice are saved, no recording, and they are deleted with the person.
+- "Hey Partner, दूध के दो सौ रुपये दिए" is a cash expense. Partner shows the name, the thing and the amount, and saves it after "हाँ" or a press. It then stands in the day report and the shift with the name.
+- A voice it does not know, a wrong name, or no answer within a minute goes to the top of the billing page, where the counter chooses who it was. Nothing is saved without a yes.
+- What staff say to Partner is listed on the Staff page for the day and kept for 90 days. What customers say is not kept.
+- Measured on recordings of 65 Hindi speakers with some noise added, 6 of them as staff: 96 of 100 sentences get the right name, and 6 of 100 from strangers get a name by mistake. That is why the name is always shown. Not yet measured with real people at a counter. It does not guard against somebody playing a recording.
+- `crates/core/src/spent.rs` reads the amounts, `crates/core/src/staff.rs` has the rules.
+
 ## Voice
-- The first press downloads a 200 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
+- The first press downloads a 230 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
 - The engine is AI4Bharat's IndicConformer for Hindi (MIT), run by sherpa-onnx (Apache 2.0), with Silero (MIT) noticing when the person has stopped talking. It was chosen over Whisper-based Hinglish models and Shruti because it writes down what was said by sound, also for dialect words and in noise.
 - `crates/core/src/spoken.rs` matches by sound, so mixed Hindi and English, Bhojpuri or Haryanvi numbers, joined words and misheard sounds still work. It asks again when a number has no dish, two dishes sound alike, or the count is unclear.
 - `crates/core/src/heard.tsv` holds what the engine wrote for 55 orders read by 6 computer voices. Clean: 91% right, under 1% wrong, the rest refused. With loud talk behind: 54% right, 3% wrong, the rest refused. Real people have not been measured yet.
@@ -76,5 +84,5 @@ It uses this computer's microphone.
 ## Not here yet
 - Taking dishes away or asking questions by voice.
 - A manager PIN.
-- Partner on its own device, recognising staff by voice, and telling it expenses.
+- Partner on its own device.
 - Sync with other devices, and the staff, manager and owner apps.

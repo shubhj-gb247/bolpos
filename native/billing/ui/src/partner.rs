@@ -13,13 +13,17 @@ enum Step {
     Details(PartnerOrder),
     Pay(PartnerOrder, Option<Qr>),
     Token(PartnerOrder),
+    /// Money that staff spent: is it right?
+    Expense(Told),
+    /// It was saved, or the counter was told.
+    Noted(Told, bool),
 }
 
 #[derive(Serialize)]
 struct HearArgs {
     text: String,
     called: bool,
-    paying: bool,
+    asked: Asked,
 }
 #[derive(Serialize)]
 struct Items {
@@ -36,6 +40,19 @@ struct WhoArgs {
     id: i64,
     name: String,
     phone: String,
+}
+
+#[derive(Serialize)]
+struct SettleArgs {
+    id: i64,
+    keep: bool,
+    staff: Option<i64>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CounterArgs {
+    id: i64,
+    wrong_name: bool,
 }
 
 fn now() -> f64 {
@@ -123,9 +140,13 @@ impl Partner {
     }
 
     async fn hear(self, text: String) {
-        let paying = self.step.with_untracked(|s| *s == Step::Order);
+        let asked = self.step.with_untracked(|s| match s {
+            Step::Order => Asked::CashOrUpi,
+            Step::Expense(_) => Asked::YesOrNo,
+            _ => Asked::Nothing,
+        });
         let called = now() < self.called.get_untracked();
-        let Ok(what) = call::<Heard>("partner_hear", HearArgs { text: text.clone(), called, paying }).await else { return };
+        let Ok(what) = call::<Heard>("partner_hear", HearArgs { text: text.clone(), called, asked }).await else { return };
         if what == Heard::NotMe {
             return;
         }
@@ -142,6 +163,17 @@ impl Partner {
             Heard::Cash => self.place(true),
             Heard::Upi => self.place(false),
             Heard::Cancel => self.home(),
+            Heard::Expense(t) if t.who.is_empty() => {
+                self.say("काउंटर पर बता दिया है".into(), "I have told the counter".into());
+                self.go(Step::Noted(t, false));
+            }
+            Heard::Expense(t) => {
+                let amount = rupees(t.amount);
+                self.say(format!("{} जी, {} के {amount}। सही है?", t.who, t.what), format!("{}, {amount} for {}. Is that right?", t.who, t.what));
+                self.go(Step::Expense(t));
+            }
+            Heard::Yes => self.settle(true),
+            Heard::No => self.settle(false),
             Heard::Unclear => {
                 self.ask();
                 self.problem.set(self.t("माफ़ कीजिए, समझ नहीं आया। फिर से बोलिए।", "Sorry, I did not get that. Please say it again.").into());
@@ -211,6 +243,29 @@ impl Partner {
             }
             self.app.busy.set(false);
         });
+    }
+
+    /// The answer to "is this right?".
+    fn settle(self, keep: bool) {
+        let Step::Expense(t) = self.step.get_untracked() else { return };
+        spawn_local(async move {
+            match call::<Outcome>("settle_told", SettleArgs { id: t.id, keep, staff: None }).await {
+                Ok(_) if keep => {
+                    self.say("लिख लिया".into(), "Saved".into());
+                    self.go(Step::Noted(t, true));
+                }
+                Ok(_) => self.home(),
+                Err(e) => self.problem.set(e),
+            }
+        });
+    }
+
+    /// Nobody answered, or the name is wrong.
+    fn ask_counter(self, t: Told, wrong_name: bool) {
+        spawn_local(async move {
+            let _ = call::<Outcome>("ask_counter", CounterArgs { id: t.id, wrong_name }).await;
+        });
+        if wrong_name { self.go(Step::Noted(t, false)) } else { self.home() }
     }
 
     fn cancel(self, id: i64) {
@@ -307,6 +362,8 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
                 Step::Pay(_, None) if quiet > 40.0 => p.home(),
                 Step::Pay(_, Some(_)) if quiet > 240.0 => p.home(),
                 Step::Token(_) if quiet > 25.0 => p.home(),
+                Step::Expense(t) if quiet > 45.0 => p.ask_counter(t, false),
+                Step::Noted(..) if quiet > 6.0 => p.home(),
                 _ => {}
             }
         }
@@ -337,6 +394,8 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
                     Step::Details(o) => details_view(p, o).into_any(),
                     Step::Pay(o, qr) => pay_view(p, o, qr).into_any(),
                     Step::Token(o) => token_view(p, o).into_any(),
+                    Step::Expense(t) => expense_view(p, t).into_any(),
+                    Step::Noted(t, saved) => noted_view(p, t, saved).into_any(),
                 }}
                 <Show when=move || p.problem.with(|e| !e.is_empty())><p class="bad" role="alert">{move || p.problem.get()}</p></Show>
             </main>
@@ -411,7 +470,7 @@ fn home_view(p: Partner) -> impl IntoView {
         <p>{p.t("जैसे: “Hey Partner, एक कोल्ड ड्रिंक चाहिए”", "Such as: “Hey Partner, one cold drink please”")}</p>
         {move || match app.voice.get() {
             Voice::Missing => view! {
-                <p>"Staff: Partner needs the voice pack once, 200 MB from the internet. After that it works offline."</p>
+                <p>"Staff: Partner needs the voice pack once, 230 MB from the internet. After that it works offline."</p>
                 <button on:click=move |_| app.get_voice()>"Download the voice pack"</button>
             }.into_any(),
             Voice::Downloading(n, all) => view! { <p>{format!("{n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> }.into_any(),
@@ -530,6 +589,78 @@ fn token_view(p: Partner, o: PartnerOrder) -> impl IntoView {
         <h1 class="token">{o.key}</h1>
         <h2>{p.t("सर्विंग काउंटर से ऑर्डर लीजिए", "Collect it at the serving counter")}</h2>
         <button class="soft" on:click=move |_| { p.home(); p.after.set(Some(o.id)); if p.touch { p.go(Step::Menu) } else { p.ask() } }>{p.t("कुछ और चाहिए", "Order something more")}</button>
+    }
+}
+
+fn expense_view(p: Partner, t: Told) -> impl IntoView {
+    let told = StoredValue::new(t.clone());
+    view! {
+        <h2>{t.who.clone()}</h2>
+        <h1>{t.what}</h1>
+        <h1 class="money">{rupees(t.amount)}</h1>
+        <h2>{p.t("कैश खर्चा। सही है?", "Cash expense. Is it right?")}</h2>
+        <div class="two">
+            <button on:click=move |_| p.settle(true)>{p.t("हाँ, लिख लीजिए", "Yes, save it")}</button>
+            <button class="soft" on:click=move |_| p.settle(false)>{p.t("नहीं", "No")}</button>
+        </div>
+        <button class="soft" on:click=move |_| p.ask_counter(told.get_value(), true)>{if p.english.get() { format!("I am not {}", t.who) } else { format!("मैं {} नहीं हूँ", t.who) }}</button>
+    }
+}
+
+fn noted_view(p: Partner, t: Told, saved: bool) -> impl IntoView {
+    view! {
+        <p>{format!("{}, {}", t.what, rupees(t.amount))}</p>
+        <h1>{if saved { p.t("लिख लिया", "Saved") } else { p.t("काउंटर पर बता दिया है", "The counter has been told") }}</h1>
+        {(!saved).then(|| view! { <h2>{p.t("मैंने आपकी आवाज़ नहीं पहचानी। काउंटर पर अपना नाम बताइए।", "I do not know this voice. Please tell the counter who you are.")}</h2> })}
+        <button class="soft" on:click=move |_| p.home()>{p.t("ठीक है", "OK")}</button>
+    }
+}
+
+/// At the counter: expenses told to Partner by a voice it did not know.
+pub fn told(app: App) -> impl IntoView {
+    let all = RwSignal::new(Vec::<Told>::new());
+    let people = RwSignal::new(Vec::<Staff>::new());
+    spawn_local(async move {
+        loop {
+            if let Ok(now) = call::<Vec<Told>>("told", Nothing {}).await {
+                if all.with_untracked(|old| *old != now) {
+                    people.set(call::<StaffBook>("staff", Nothing {}).await.unwrap_or_default().staff);
+                    all.set(now);
+                }
+            }
+            pause(2000).await;
+        }
+    });
+    view! {
+        <Show when=move || all.with(|a| !a.is_empty())>
+            <div class="list from-partner">
+                <For each=move || all.get().into_iter().take(4) key=|t| format!("{t:?}") let:t>
+                    {
+                        let id = t.id;
+                        let known = people.with_untracked(|p| p.iter().find(|s| s.name == t.who).map(|s| s.id));
+                        let who = RwSignal::new(known.unwrap_or(0).to_string());
+                        let settle = move |keep: bool| {
+                            let staff = who.get_untracked().parse().ok().filter(|s| *s > 0);
+                            app.act("settle_told", SettleArgs { id, keep, staff }, move |ok| if ok { all.update(|a| a.retain(|t| t.id != id)) });
+                        };
+                        view! {
+                            <div class="entry">
+                                <div><b>{format!("Expense told to Partner: {}", t.what)}</b><small>{format!("{}, “{}”", t.time, t.text)}</small></div>
+                                <span class="money">{rupees(t.amount)}</span>
+                                <Show when=move || people.with(|p| !p.is_empty())>
+                                    <select aria-label="Who spent it" bind:value=who>
+                                        <option value="0">"Who spent it?"</option>
+                                        {move || people.get().into_iter().map(|s| view! { <option value=s.id.to_string()>{s.name}</option> }).collect_view()}
+                                    </select>
+                                </Show>
+                                <button on:click=move |_| settle(false)>"Not right"</button>
+                                <button class="paid" disabled=move || app.busy.get() on:click=move |_| settle(true)>"Save"</button>
+                            </div>
+                        }
+                    }
+                </For>
+            </div>
+        </Show>
     }
 }
 

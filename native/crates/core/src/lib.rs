@@ -12,9 +12,13 @@ mod partner;
 mod screens;
 mod report;
 mod seed;
+mod spent;
+mod staff;
 mod shift;
 mod spoken;
 mod stock;
+
+pub use spoken::after_partner;
 
 use bolpos_types::*;
 use chrono::{DateTime, Local, TimeZone};
@@ -64,7 +68,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 8 {
+        if version > 9 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -105,6 +109,10 @@ impl Shop {
         if version < 8 {
             tx.execute_batch(include_str!("v8.sql"))?;
             tx.execute_batch("PRAGMA user_version = 8")?;
+        }
+        if version < 9 {
+            tx.execute_batch(include_str!("v9.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 9")?;
         }
         tx.commit()?;
         Ok(Shop { db })

@@ -127,7 +127,49 @@ pub enum Heard {
     Cash,
     Upi,
     Cancel,
+    /// Money that was spent. Saved only after a yes, or at the counter when `who` is empty.
+    Expense(Told),
+    Yes,
+    No,
     Unclear,
+}
+
+/// What the screen has asked, so that a short answer is understood.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Asked {
+    #[default]
+    Nothing,
+    CashOrUpi,
+    YesOrNo,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Staff {
+    pub id: i64,
+    pub name: String,
+    /// Partner has learned the voice.
+    pub known: bool,
+}
+
+/// Something said to Partner by staff.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Told {
+    pub id: i64,
+    pub time: String,
+    pub who: String,
+    pub text: String,
+    /// What the money was for. Empty when it was not an expense.
+    pub what: String,
+    pub amount: Paise,
+    /// asked, counter, saved, dropped, or empty when it was not an expense
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StaffBook {
+    pub staff: Vec<Staff>,
+    /// Today's, the newest first.
+    pub said: Vec<Told>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -408,6 +450,8 @@ pub struct Expense {
     pub mode: String,
     /// A payment to a vendor, which stays.
     pub fixed: bool,
+    /// Who told Partner about it. Empty when it was typed.
+    pub who: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

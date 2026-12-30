@@ -467,11 +467,11 @@ fn partner_takes_an_order() {
     let mut s = shop.state().unwrap().settings;
     s.upi = "cafe@upi".into();
     shop.save_settings(s).unwrap();
-    assert_eq!(shop.partner_hear("एक चाय देना", false, false).unwrap(), Heard::NotMe);
-    assert_eq!(shop.partner_hear("हे पार्टनर", false, false).unwrap(), Heard::Hello);
-    assert_eq!(shop.partner_hear("कैश", false, false).unwrap(), Heard::NotMe);
-    assert_eq!(shop.partner_hear("कैश", false, true).unwrap(), Heard::Cash);
-    let Heard::Order { items, .. } = shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, false).unwrap() else { panic!() };
+    assert_eq!(shop.partner_hear("एक चाय देना", false, Asked::Nothing, None).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("हे पार्टनर", false, Asked::Nothing, None).unwrap(), Heard::Hello);
+    assert_eq!(shop.partner_hear("कैश", false, Asked::Nothing, None).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("कैश", false, Asked::CashOrUpi, None).unwrap(), Heard::Cash);
+    let Heard::Order { items, .. } = shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, None).unwrap() else { panic!() };
     let price = shop.partner_price(&items).unwrap();
     assert_eq!((price.lines[0].name.as_str(), price.totals.total), ("Cold Drink", 4200));
     assert!(shop.partner_orders().unwrap().is_empty(), "nothing is saved yet");
@@ -504,7 +504,7 @@ fn partner_takes_an_order() {
     // What has run out is not taken.
     let bottle = ing(&shop, "Cold drink bottle").id;
     shop.move_stock(bottle, StockMove::Counted, 0).unwrap();
-    assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, false).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
+    assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, None).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
     assert!(shop.partner_order(&items, true, None).is_err());
 }
 
@@ -556,4 +556,59 @@ fn barcodes() {
     shop.scan_pack(code, "2030-01-01").unwrap();
     let now = ing(&shop, "Cold drink bottle");
     assert_eq!((now.stock - bottle.stock, now.batches.len()), (48_000, 1));
+}
+
+#[test]
+fn staff_tell_partner_about_expenses() {
+    let mut shop = Shop::in_memory().unwrap();
+    let told = |h| if let Heard::Expense(t) = h { t } else { panic!("{h:?}") };
+    let milk = "हे पार्टनर दूध के दो सौ रुपये दिए";
+    // Nobody is on the staff list yet, so the counter only says yes.
+    let t = told(shop.partner_hear(milk, false, Asked::Nothing, None).unwrap());
+    assert_eq!((t.what.as_str(), t.amount, t.who.as_str(), shop.told().unwrap().len()), ("दूध", 20000, "", 1));
+    shop.settle_told(t.id, true, None).unwrap();
+    assert!(shop.settle_told(t.id, true, None).is_err());
+
+    shop.save_staff(0, "Ramesh").unwrap();
+    shop.save_staff(0, "Sita").unwrap();
+    assert!(shop.save_staff(0, "ramesh").is_err());
+    let id = |shop: &Shop, name: &str| shop.staff().unwrap().staff.iter().find(|s| s.name == name).unwrap().id;
+    let (ramesh, sita) = (id(&shop, "Ramesh"), id(&shop, "Sita"));
+    let (r, s, stranger) = (vec![1.0, 0.1, 0.0], vec![0.0, 1.0, 0.1], vec![0.1, 0.0, -1.0]);
+    assert!(!shop.knows_voices().unwrap());
+    assert!(shop.learn_voice(ramesh, &[r.clone(), r.clone()]).is_err());
+    assert!(shop.learn_voice(ramesh, &[r.clone(), r.clone(), s.clone()]).is_err());
+    shop.learn_voice(ramesh, &[r.clone(), vec![2.0, 0.3, 0.1], r.clone()]).unwrap();
+    shop.learn_voice(sita, &[s.clone(), s.clone(), s.clone()]).unwrap();
+
+    // A known voice says yes on Partner.
+    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap());
+    assert_eq!(t.who, "Ramesh");
+    assert!(shop.told().unwrap().is_empty());
+    assert_eq!(shop.partner_hear("हाँ सही है", false, Asked::YesOrNo, None).unwrap(), Heard::Yes);
+    shop.settle_told(t.id, true, None).unwrap();
+    // The wrong name: the counter must choose the right one.
+    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap());
+    shop.ask_counter(t.id, true).unwrap();
+    assert!(shop.settle_told(t.id, true, None).is_err());
+    shop.settle_told(t.id, true, Some(sita)).unwrap();
+    // An unknown voice goes to the counter, which drops it.
+    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&stranger)).unwrap());
+    assert_eq!(shop.told().unwrap()[0].id, t.id);
+    assert_eq!(told(shop.partner_hear(milk, false, Asked::Nothing, Some(&stranger)).unwrap()).id, t.id); // said again
+    shop.settle_told(t.id, false, None).unwrap();
+    assert!(shop.told().unwrap().is_empty());
+
+    let spent = shop.report(0).unwrap();
+    assert_eq!((spent.expenses, spent.spent.iter().map(|e| e.who.as_str()).collect::<Vec<_>>()), (60000, vec!["", "Ramesh", "Sita"]));
+    // Orders by staff are written down with the name, and those of customers are not.
+    let before = shop.staff().unwrap().said.len();
+    shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, Some(&stranger)).unwrap();
+    assert_eq!(shop.staff().unwrap().said.len(), before);
+    assert!(matches!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, Some(&s)).unwrap(), Heard::Order { .. }));
+    assert_eq!(shop.staff().unwrap().said[0].who, "Sita");
+    // Leaving takes the voice away, and the report keeps the name.
+    shop.remove_staff(ramesh).unwrap();
+    assert_eq!(told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap()).who, "");
+    assert_eq!(shop.report(0).unwrap().spent[1].who, "Ramesh");
 }

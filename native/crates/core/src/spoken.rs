@@ -232,7 +232,7 @@ pub fn understand(text: &str, menu: &[Spoken]) -> Result<Heard, String> {
 }
 
 /// The words after "Hey Partner", or None when nobody called. The engine writes the English word in many ways.
-pub(crate) fn after_partner(text: &str) -> Option<String> {
+pub fn after_partner(text: &str) -> Option<String> {
     let words = crate::command::words(text);
     let (heard, starts) = join(&words);
     let names: Vec<Vec<char>> = ["पार्टनर", "पाटनर", "पात्न", "पाठवर"].iter().map(|n| sounds(n)).collect();
@@ -252,19 +252,42 @@ pub(crate) fn after_partner(text: &str) -> Option<String> {
     Some(words[starts.iter().position(|s| *s == end)?..].join(" "))
 }
 
-/// A short answer while an order is on the screen.
-pub(crate) fn answer(text: &str) -> Option<Answer> {
+/// Looks for any of the names in a short answer.
+fn short(text: &str) -> Option<impl Fn(&str) -> bool> {
     let words = crate::command::words(text);
     if words.is_empty() || words.len() > 6 {
         return None;
     }
     let (heard, starts) = join(&words);
-    let has = |names: &str| {
+    Some(move |names: &str| {
         names.split(',').any(|name| {
             let name = join(&crate::command::words(name)).0;
             starts.iter().any(|&from| distances(&name, &heard[from..]).into_iter().enumerate().skip(1).any(|(n, d)| starts.contains(&(from + n)) && d <= if name.len() <= 2 { 0.0 } else if name.len() <= 4 { 0.5 } else { 0.9 }))
         })
-    };
+    })
+}
+
+/// "Is this right?" while an expense is on the screen.
+pub(crate) fn yes_or_no(text: &str) -> Option<Answer> {
+    let has = short(text)?;
+    if has("नहीं,नही,नो,no,गलत,कैंसल,कैंसिल,रद्द,मत") {
+        Some(Answer::No)
+    } else if has("हाँ,हां,सही,येस,यस,yes,ठीक,ओके,ok,सेव,करेक्ट") {
+        Some(Answer::Yes)
+    } else {
+        None
+    }
+}
+
+/// How far apart two words sound.
+pub(crate) fn far(a: &str, b: &str) -> f32 {
+    let (a, b) = (sounds(a), sounds(b));
+    if a.is_empty() || b.is_empty() { 9.0 } else { distances(&a, &b)[b.len()] }
+}
+
+/// A short answer while an order is on the screen.
+pub(crate) fn answer(text: &str) -> Option<Answer> {
+    let has = short(text)?;
     if has("कैंसल,कैंसिल,रद्द,नहीं चाहिए") {
         Some(Answer::Cancel)
     } else if has("यू पी आई,upi,ऑनलाइन,फोन पे,गूगल पे,पेटीएम,क्यूआर") {
@@ -567,6 +590,9 @@ mod tests {
             ("हाँ सही है", None),
         ] {
             assert_eq!(answer(heard), want, "{heard}");
+        }
+        for (heard, want) in [("हाँ सही है", Some(Answer::Yes)), ("येस", Some(Answer::Yes)), ("यस", Some(Answer::Yes)), ("हाँ", Some(Answer::Yes)), ("ढीक है सेव कर दो", Some(Answer::Yes)), ("ठीक है सिव कर दो", Some(Answer::Yes)), ("नहीं ग़लत है", Some(Answer::No)), ("ये सही नहीं है", Some(Answer::No)), ("दो चाय देना", None)] {
+            assert_eq!(yes_or_no(heard), want, "{heard}");
         }
     }
 

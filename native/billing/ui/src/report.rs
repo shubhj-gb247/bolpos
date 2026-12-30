@@ -78,7 +78,7 @@ pub fn ReportPage(app: App) -> impl IntoView {
                             <h3>"Expenses"</h3>
                             {r.spent.is_empty().then(|| pairs(vec![]))}
                             {r.spent.into_iter().map(|e| view! {
-                                <p class="sum"><span>{format!("{}, {}", e.what, e.mode)}</span><span>{rupees(e.amount)}
+                                <p class="sum"><span>{format!("{}, {}{}", e.what, e.mode, if e.who.is_empty() { String::new() } else { format!(", {}", e.who) })}</span><span>{rupees(e.amount)}
                                     {(today && !e.fixed).then(|| view! { <button class="link gap" aria-label=format!("Remove {}", e.what) on:click=move |_| app.act("remove_expense", Id { id: e.id }, |_| ())>"Remove"</button> })}</span></p>
                             }).collect_view()}
                             <h3 class="next">"Wasted"</h3>

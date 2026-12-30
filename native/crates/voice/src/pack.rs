@@ -1,5 +1,6 @@
-//! The voice pack: AI4Bharat's IndicConformer for Hindi (MIT licence) and Silero's speech detector (MIT licence).
-//! It is downloaded once instead of making every app update 200 MB.
+//! The voice pack: AI4Bharat's IndicConformer for Hindi (MIT licence), Silero's speech detector (MIT licence), and
+//! CAM++ from 3D-Speaker, which tells people apart (Apache 2.0 licence).
+//! It is downloaded once instead of making every app update 230 MB.
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
@@ -10,8 +11,9 @@ use std::{
 pub const MODEL: &str = "model.int8.onnx";
 pub const TOKENS: &str = "tokens.txt";
 pub const SPEECH: &str = "speech.onnx";
+pub const PERSON: &str = "person.onnx";
 
-struct Part {
+pub struct Part {
     name: &'static str,
     url: &'static str,
     size: u64,
@@ -19,7 +21,7 @@ struct Part {
 }
 
 // The addresses name an exact revision, and the checksum refuses anything else.
-const PARTS: [Part; 3] = [
+pub const ALL: &[Part] = &[
     Part {
         name: TOKENS,
         url: "https://huggingface.co/NiranjanYadavIN/indicconformer-sherpa-onnx/resolve/dc0fe4b4f11c4970a76b2935a4191d7da3d128cc/tokens.txt",
@@ -38,26 +40,40 @@ const PARTS: [Part; 3] = [
         size: 197595593,
         sha256: "915c71e04dd7e5378a4057fdebb252b3a587188e4e99db6d7ce0909ad5ad05fa",
     },
+    Part {
+        name: PERSON,
+        url: "https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+        size: 28281165,
+        sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+    },
 ];
+/// What orders need.
+const WORDS: &[Part] = ALL.split_at(3).0;
+/// Came with 0.9.0. Orders work without it.
+pub const PEOPLE: &[Part] = ALL.split_at(3).1;
 
-pub fn megabytes() -> u64 {
-    PARTS.iter().map(|p| p.size).sum::<u64>() / 1_000_000
+pub fn megabytes(parts: &[Part]) -> u64 {
+    parts.iter().map(|p| p.size).sum::<u64>() / 1_000_000
+}
+
+pub fn complete(dir: &Path) -> bool {
+    has(dir, WORDS)
 }
 
 /// A part gets its real name only after its checksum was right, so the size is enough here.
-pub fn complete(dir: &Path) -> bool {
-    PARTS.iter().all(|p| size(&dir.join(p.name)) == p.size)
+pub fn has(dir: &Path, parts: &[Part]) -> bool {
+    parts.iter().all(|p| size(&dir.join(p.name)) == p.size)
 }
 
 fn size(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |m| m.len())
 }
 
-pub fn download(dir: &Path, mut progress: impl FnMut(u64)) -> Result<(), String> {
+pub fn download(dir: &Path, parts: &[Part], mut progress: impl FnMut(u64)) -> Result<(), String> {
     let disk = |e: std::io::Error| format!("Could not save the voice pack: {e}");
     fs::create_dir_all(dir).map_err(disk)?;
     let mut before = 0;
-    for part in &PARTS {
+    for part in parts {
         let done = dir.join(part.name);
         if size(&done) != part.size {
             let half = dir.join(format!("{}.part", part.name));

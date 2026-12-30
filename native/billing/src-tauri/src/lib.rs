@@ -222,8 +222,39 @@ fn print(printer: String, dots: usize, slips: Vec<Vec<u8>>) -> Reply<()> {
 }
 
 #[tauri::command(async)]
-fn partner_hear(db: Db, text: String, called: bool, paying: bool) -> Reply<Heard> {
-    with(db, |s| s.partner_hear(&text, called, paying))
+fn partner_hear(db: Db, ear: Ear, text: String, called: bool, asked: Asked) -> Reply<Heard> {
+    // Whose voice it was takes a moment, so billing is not held up by it.
+    let known = (called || bolpos_core::after_partner(&text).is_some()) && with(db.clone(), |s| s.knows_voices())?;
+    let voice = if known { ear.last_voice() } else { None };
+    with(db, |s| s.partner_hear(&text, called, asked, voice.as_deref()))
+}
+#[tauri::command(async)]
+fn staff(db: Db) -> Reply<StaffBook> {
+    with(db, |s| s.staff())
+}
+#[tauri::command(async)]
+fn save_staff(db: Db, id: i64, name: String) -> Reply<Outcome> {
+    with(db, |s| s.save_staff(id, &name))
+}
+#[tauri::command(async)]
+fn remove_staff(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.remove_staff(id))
+}
+#[tauri::command(async)]
+fn learn_voice(db: Db, id: i64, prints: Vec<Vec<f32>>) -> Reply<Outcome> {
+    with(db, |s| s.learn_voice(id, &prints))
+}
+#[tauri::command(async)]
+fn told(db: Db) -> Reply<Vec<Told>> {
+    with(db, |s| s.told())
+}
+#[tauri::command(async)]
+fn ask_counter(db: Db, id: i64, wrong_name: bool) -> Reply<Outcome> {
+    with(db, |s| s.ask_counter(id, wrong_name))
+}
+#[tauri::command(async)]
+fn settle_told(db: Db, id: i64, keep: bool, staff: Option<i64>) -> Reply<Outcome> {
+    with(db, |s| s.settle_told(id, keep, staff))
 }
 #[tauri::command(async)]
 fn partner_price(db: Db, items: Vec<(i64, i64)>) -> Reply<Order> {
@@ -348,6 +379,20 @@ fn voice(ear: Ear) -> Voice {
 fn voice_download(ear: Ear) -> Reply<()> {
     ear.download()
 }
+/// Whether the voice pack can tell people apart.
+#[tauri::command(async)]
+fn knows_people(ear: Ear) -> bool {
+    ear.knows_people()
+}
+#[tauri::command(async)]
+fn people_download(ear: Ear) -> Reply<()> {
+    ear.download_people()
+}
+/// Records one sentence and returns the print of the voice, for `learn_voice`.
+#[tauri::command(async)]
+fn lesson(ear: Ear) -> Reply<Vec<f32>> {
+    ear.lesson()
+}
 /// Records one order and returns the words. The screen then sends them to `hear`.
 #[tauri::command(async)]
 fn listen(ear: Ear) -> Reply<String> {
@@ -385,7 +430,7 @@ pub fn start() {
                 w.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, buying, count_stock, waste_batch, save_vendor, remove_vendor, order_stock, cancel_order, receive_order, pay_vendor, send_order, printers, print, partner_hear, partner_price, partner_order, partner_customer, partner_orders, partner_cancel, tokens, pack, link_pack, scan_pack, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, buying, count_stock, waste_batch, save_vendor, remove_vendor, order_stock, cancel_order, receive_order, pay_vendor, send_order, printers, print, partner_hear, staff, save_staff, remove_staff, learn_voice, told, ask_counter, settle_told, knows_people, people_download, lesson, partner_price, partner_order, partner_customer, partner_orders, partner_cancel, tokens, pack, link_pack, scan_pack, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

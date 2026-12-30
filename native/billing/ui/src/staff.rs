@@ -1,0 +1,182 @@
+//! The staff list, teaching Partner each voice, and what staff told Partner today.
+use super::*;
+
+#[derive(Serialize)]
+struct SaveArgs {
+    id: i64,
+    name: String,
+}
+#[derive(Serialize)]
+struct LearnArgs {
+    id: i64,
+    prints: Vec<Vec<f32>>,
+}
+
+/// Said one after the other. They have the sounds and the length that Partner needs.
+const LESSONS: [&str; 3] = ["हे पार्टनर, आज दूध के दो सौ रुपये दिए हैं", "हे पार्टनर, दो समोसे और एक मसाला चाय दे देना", "नमस्ते, मैं यहाँ काम पर हूँ, मेरी आवाज़ याद रखना"];
+
+pub fn staff_sheet(app: App, s: Staff) -> impl IntoView {
+    app.note.set(Default::default());
+    let id = s.id;
+    let name = RwSignal::new(s.name);
+    let sure = RwSignal::new(false);
+    let save = move |e: SubmitEvent| {
+        e.prevent_default();
+        app.act("save_staff", SaveArgs { id, name: name.get() }, |_| ());
+    };
+    view! {
+        <form class="stack" on:submit=save>
+            <h2>{if id == 0 { "New staff member" } else { "Staff member" }}</h2>
+            {field("Name", "s_name", name)}
+            {sheet_error(app)}
+            {(id != 0).then(|| view! { <button type="button" class="link" on:click=move |_| if sure.get() { app.act("remove_staff", Id { id }, |_| ()) } else { sure.set(true) }>{move || if sure.get() { "Yes, remove and forget the voice" } else { "Remove from the list" }}</button> })}
+            <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Save"</button></div>
+        </form>
+    }
+}
+
+pub fn voice_sheet(app: App, s: Staff) -> impl IntoView {
+    app.note.set(Default::default());
+    let id = s.id;
+    let ready = RwSignal::new(false);
+    let prints = RwSignal::new(Vec::<Vec<f32>>::new());
+    let check = move || {
+        spawn_local(async move {
+            ready.try_set(call::<bool>("knows_people", Nothing {}).await.unwrap_or(false));
+        });
+    };
+    check();
+    let get = move |_| {
+        app.note.set(Default::default());
+        app.voice.set(Voice::Downloading(0, 0));
+        spawn_local(async move {
+            // Without any voice pack this fetches all of it.
+            let whole = call::<Voice>("voice", Nothing {}).await == Ok(Voice::Missing);
+            let done = call::<()>(if whole { "voice_download" } else { "people_download" }, Nothing {}).await;
+            app.voice.set(call::<Voice>("voice", Nothing {}).await.unwrap_or(Voice::Ready));
+            if let Err(e) = done {
+                app.note.set((e, true));
+            }
+            check();
+        });
+        spawn_local(async move {
+            pause(300).await;
+            app.watch_voice();
+        });
+    };
+    let speak = move |_| {
+        app.note.set(Default::default());
+        app.voice.set(Voice::Listening);
+        spawn_local(async move {
+            let print = call::<Vec<f32>>("lesson", Nothing {}).await;
+            app.voice.set(Voice::Ready);
+            if prints.is_disposed() {
+                return; // the sheet was closed meanwhile
+            }
+            match print {
+                Ok(p) => {
+                    prints.update(|all| all.push(p));
+                    if prints.with_untracked(|p| p.len() == LESSONS.len()) {
+                        let prints_now = prints.get_untracked();
+                        app.act("learn_voice", LearnArgs { id, prints: prints_now }, move |ok| if !ok { prints.try_set(vec![]); });
+                    }
+                }
+                Err(e) => app.note.set((e, true)),
+            }
+        });
+    };
+    let busy = move || app.busy.get() || matches!(app.voice.get(), Voice::Listening | Voice::Thinking);
+    view! {
+        <div class="stack">
+            <h2>{format!("Teach Partner the voice of {}", s.name)}</h2>
+            <Show when=move || ready.get() fallback=move || view! {
+                <p>"To tell voices apart, Partner needs one small download, about 28 MB. After that it works without internet."</p>
+                {move || if let Voice::Downloading(n, all) = app.voice.get() {
+                    Some(view! { <p>{format!("{n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> })
+                } else {
+                    None
+                }}
+            }>
+                <p>{format!("{} presses the button and says each sentence in a normal voice, standing where staff will talk to Partner.", s.name.clone())}</p>
+                <ol class="lessons">{LESSONS.iter().enumerate().map(|(i, l)| view! { <li class:done=move || { prints.with(|p| p.len()) > i } class:now=move || prints.with(|p| p.len()) == i>{*l}</li> }).collect_view()}</ol>
+                <p class="note">"The recording is not kept. This computer saves only numbers that describe the voice, and forgets them when you remove the person. Please ask the person first."</p>
+            </Show>
+            {sheet_error(app)}
+            <div class="act"><button class="plain" on:click=move |_| { spawn_local(async { let _ = call::<()>("listen_stop", Nothing {}).await; }); app.sheet.set(None) }>"Back"</button>
+                <Show when=move || ready.get() fallback=move || view! { <button disabled=move || matches!(app.voice.get(), Voice::Downloading(..)) on:click=get>"Download"</button> }>
+                    <button disabled=busy on:click=speak>{move || match app.voice.get() {
+                        Voice::Listening => "Listening…".to_owned(),
+                        Voice::Thinking => "One moment…".into(),
+                        _ => format!("Say sentence {}", prints.with(|p| p.len() + 1).min(LESSONS.len())),
+                    }}</button>
+                </Show>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn StaffPage(app: App) -> impl IntoView {
+    let book = RwSignal::new(StaffBook::default());
+    load(app, "staff", book);
+    // Partner writes here from its own window.
+    let open = RwSignal::new(true);
+    spawn_local(async move {
+        loop {
+            pause(3000).await;
+            if open.is_disposed() {
+                break;
+            }
+            if let Ok(b) = call::<StaffBook>("staff", Nothing {}).await {
+                if book.try_with_untracked(|old| *old != b) == Some(true) {
+                    book.try_set(b);
+                }
+            }
+        }
+    });
+    view! {
+        <main class="page">
+            {nav(app)}
+            <header>
+                <h1>"Staff"</h1>
+                <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Staff(Staff::default())))>"+ Staff member"</button>
+            </header>
+            {status(app)}
+            <div class="list">
+                <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here. Partner can then tell who is speaking."</p></Show>
+                <For each=move || book.get().staff key=|s| format!("{s:?}") let:s>
+                    {
+                        let (a, b) = (s.clone(), s.clone());
+                        view! {
+                            <div class="entry">
+                                <div><b>{s.name}</b><small>{if s.known { "Partner knows this voice" } else { "Partner does not know this voice yet" }}</small></div>
+                                <button on:click=move |_| app.sheet.set(Some(Sheet::Staff(a.clone())))>"Edit"</button>
+                                <button on:click=move |_| app.sheet.set(Some(Sheet::Voice(b.clone())))>{if s.known { "Teach again" } else { "Teach voice" }}</button>
+                            </div>
+                        }
+                    }
+                </For>
+            </div>
+            <h2>"Told to Partner today"</h2>
+            <div class="list">
+                <Show when=move || book.with(|b| b.said.is_empty())><p class="none">"Nothing yet. Staff can say: “Hey Partner, दूध के दो सौ रुपये दिए”"</p></Show>
+                <For each=move || book.get().said key=|t| format!("{t:?}") let:t>
+                    {
+                        let state = match t.state.as_str() {
+                            "saved" => "Saved as an expense",
+                            "dropped" => "Not saved",
+                            "asked" | "counter" => "Waiting for a yes",
+                            _ => "",
+                        };
+                        view! {
+                            <div class="entry">
+                                <div><b>{if t.who.is_empty() { "Unknown voice".to_owned() } else { t.who }}{format!(": “{}”", t.text)}</b><small>{t.time}{(!state.is_empty()).then(|| format!(", {state}"))}</small></div>
+                                {(t.amount > 0).then(|| view! { <span class="money">{rupees(t.amount)}</span> })}
+                            </div>
+                        }
+                    }
+                </For>
+            </div>
+        </main>
+    }
+}

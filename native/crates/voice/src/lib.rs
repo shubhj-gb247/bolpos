@@ -26,6 +26,9 @@ pub struct Listener {
     waiting: AtomicBool,
     wanted: AtomicBool,
     ear: Mutex<Option<Arc<OfflineRecognizer>>>,
+    people: Mutex<Option<Arc<SpeakerEmbeddingExtractor>>>,
+    /// What Partner heard last, until somebody asks whose voice it was.
+    last: Mutex<Vec<f32>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -36,7 +39,7 @@ impl Listener {
     /// `dir` is where the voice pack is kept.
     pub fn new(dir: PathBuf) -> Listener {
         let now = if pack::complete(&dir) { Voice::Ready } else { Voice::Missing };
-        Listener { dir, now: Mutex::new(now), stop: AtomicBool::new(false), waiting: AtomicBool::new(false), wanted: AtomicBool::new(false), ear: Mutex::new(None) }
+        Listener { dir, now: Mutex::new(now), stop: AtomicBool::new(false), waiting: AtomicBool::new(false), wanted: AtomicBool::new(false), ear: Mutex::new(None), people: Mutex::new(None), last: Mutex::new(Vec::new()) }
     }
 
     pub fn now(&self) -> Voice {
@@ -58,9 +61,22 @@ impl Listener {
 
     /// Fetches the voice pack. An interrupted download carries on where it stopped.
     pub fn download(&self) -> Result<(), String> {
-        self.begin(Voice::Missing, Voice::Downloading(0, pack::megabytes()))?;
-        let done = pack::download(&self.dir, |mb| *lock(&self.now) = Voice::Downloading(mb, pack::megabytes()));
-        *lock(&self.now) = if done.is_ok() { Voice::Ready } else { Voice::Missing };
+        self.fetch(Voice::Missing, pack::ALL)
+    }
+
+    /// Packs from before 0.9.0 cannot tell people apart. This adds what is missing.
+    pub fn download_people(&self) -> Result<(), String> {
+        if self.knows_people() { Ok(()) } else { self.fetch(Voice::Ready, pack::PEOPLE) }
+    }
+
+    pub fn knows_people(&self) -> bool {
+        pack::has(&self.dir, pack::PEOPLE)
+    }
+
+    fn fetch(&self, from: Voice, parts: &[pack::Part]) -> Result<(), String> {
+        self.begin(from, Voice::Downloading(0, pack::megabytes(parts)))?;
+        let done = pack::download(&self.dir, parts, |mb| *lock(&self.now) = Voice::Downloading(mb, pack::megabytes(parts)));
+        *lock(&self.now) = if done.is_ok() { Voice::Ready } else { from };
         done
     }
 
@@ -87,6 +103,54 @@ impl Listener {
 
     /// Records one order and returns what was said.
     pub fn listen(&self) -> Result<String, String> {
+        self.attend().map(|heard| heard.0)
+    }
+
+    /// Records one sentence and returns the print of the voice.
+    pub fn lesson(&self) -> Result<Vec<f32>, String> {
+        let (_, audio) = self.attend()?;
+        if audio.len() < RATE * 33 / 10 {
+            return Err("That was too short. Please say the whole sentence".into()); // about two of these seconds are silence
+        }
+        self.print_of(&audio)
+    }
+
+    /// The print of the voice that Partner heard last, once.
+    pub fn last_voice(&self) -> Option<Vec<f32>> {
+        let audio = std::mem::take(&mut *lock(&self.last));
+        if audio.is_empty() { None } else { self.print_of(&audio).ok() }
+    }
+
+    /// Numbers that are alike for the same person. The recording cannot be made again from them.
+    fn print_of(&self, audio: &[f32]) -> Result<Vec<f32>, String> {
+        const BROKEN: &str = "The voice pack cannot tell people apart yet. Download the rest of it first";
+        let ear = {
+            let mut people = lock(&self.people);
+            match &*people {
+                Some(p) => p.clone(),
+                None => {
+                    if !self.knows_people() {
+                        return Err(BROKEN.into());
+                    }
+                    let config = SpeakerEmbeddingExtractorConfig { model: Some(self.dir.join(pack::PERSON).to_string_lossy().into_owned()), num_threads: 2, ..Default::default() };
+                    let new = Arc::new(SpeakerEmbeddingExtractor::create(&config).ok_or(BROKEN)?);
+                    people.insert(new).clone()
+                }
+            }
+        };
+        // Without the silence that `record` keeps on both sides.
+        let (from, to) = (RATE * 8 / 10, audio.len().saturating_sub(RATE * 7 / 10));
+        let speech = if to > from + RATE / 2 { &audio[from..to] } else { audio };
+        let stream = ear.create_stream().ok_or(BROKEN)?;
+        stream.accept_waveform(RATE as i32, speech);
+        stream.input_finished();
+        if !ear.is_ready(&stream) {
+            return Err(NOTHING.into());
+        }
+        ear.compute(&stream).ok_or(NOTHING.into())
+    }
+
+    fn attend(&self) -> Result<(String, Vec<f32>), String> {
         self.wanted.store(true, Relaxed);
         for _ in 0..150 {
             if !self.waiting.load(Relaxed) {
@@ -110,10 +174,13 @@ impl Listener {
         self.waiting.store(true, Relaxed);
         let said = self.hear(None);
         self.waiting.store(false, Relaxed);
-        said
+        Ok(said?.map(|(text, audio)| {
+            *lock(&self.last) = audio;
+            text
+        }))
     }
 
-    fn hear(&self, patience: Option<usize>) -> Result<Option<String>, String> {
+    fn hear(&self, patience: Option<usize>) -> Result<Option<(String, Vec<f32>)>, String> {
         self.stop.store(false, Relaxed);
         let said = self.record(patience).and_then(|audio| {
             let Some(audio) = audio else { return Ok(None) };
@@ -122,7 +189,7 @@ impl Listener {
             let stream = ear.create_stream();
             stream.accept_waveform(RATE as i32, &audio);
             ear.decode(&stream);
-            Ok(stream.get_result().map(|r| r.text.trim().to_owned()).filter(|t| !t.is_empty()))
+            Ok(stream.get_result().map(|r| r.text.trim().to_owned()).filter(|t| !t.is_empty()).map(|t| (t, audio)))
         });
         *lock(&self.now) = Voice::Ready;
         said
