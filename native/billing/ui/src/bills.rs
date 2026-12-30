@@ -11,10 +11,6 @@ struct Back {
     back: u64,
 }
 #[derive(Serialize)]
-struct Id {
-    id: i64,
-}
-#[derive(Serialize)]
 struct RefundArgs {
     id: i64,
     amount: Paise,
@@ -23,7 +19,7 @@ struct RefundArgs {
 }
 
 /// Buttons to pick one of a few values.
-fn choice<T: Copy + PartialEq + Send + Sync + 'static>(picked: RwSignal<T>, all: &[(T, &'static str)]) -> impl IntoView {
+pub fn choice<T: Copy + PartialEq + Send + Sync + 'static>(picked: RwSignal<T>, all: &[(T, &'static str)]) -> impl IntoView {
     let buttons = all.iter().map(|(v, name)| {
         let (v, name) = (*v, *name);
         view! { <button type="button" aria-pressed=move || if picked.get() == v { "true" } else { "false" } class:on=move || picked.get() == v on:click=move |_| picked.set(v)>{name}</button> }
@@ -31,7 +27,7 @@ fn choice<T: Copy + PartialEq + Send + Sync + 'static>(picked: RwSignal<T>, all:
     view! { <div class="cats pick">{buttons.collect_view()}</div> }
 }
 
-const MODES: &[(PayMode, &str)] = &[(PayMode::Cash, "Cash"), (PayMode::Upi, "UPI"), (PayMode::Card, "Card")];
+pub const MODES: &[(PayMode, &str)] = &[(PayMode::Cash, "Cash"), (PayMode::Upi, "UPI"), (PayMode::Card, "Card")];
 
 pub fn discount_sheet(app: App, order: Order) -> impl IntoView {
     app.note.set(Default::default());
@@ -90,7 +86,7 @@ pub fn split_sheet(app: App, order: Order) -> impl IntoView {
         e.prevent_default();
         if let (Some(0), Some(a), Some(b), Some(c)) = (left.get(), typed(cash), typed(upi), typed(card)) {
             let parts = vec![(PayMode::Cash, a), (PayMode::Upi, b), (PayMode::Card, c)];
-            app.act("pay", Pay { key: key.get_value(), parts, expected: total }, |_| ());
+            app.act("pay", Pay { key: key.get_value(), parts, expected: total, who: None }, |_| ());
         }
     };
     view! {
@@ -123,7 +119,8 @@ pub fn refund_sheet(app: App, bill: PaidBill) -> impl IntoView {
     app.note.set(Default::default());
     let left = bill.total - bill.refunded;
     let (amount, why) = (RwSignal::new(plain(left, 2)), RwSignal::new(String::new()));
-    let mode = RwSignal::new(MODES.iter().find(|m| m.1 == bill.paid_by).map_or(PayMode::Cash, |m| m.0));
+    let mode = RwSignal::new(MODES.iter().find(|m| m.1 == bill.paid_by).map_or(if bill.khata.is_some() { PayMode::Khata } else { PayMode::Cash }, |m| m.0));
+    let modes: Vec<_> = MODES.iter().copied().chain(bill.khata.is_some().then_some((PayMode::Khata, "Khata"))).collect();
     let save = move |e: SubmitEvent| {
         e.prevent_default();
         match fixed(&amount.get(), 2) {
@@ -136,7 +133,7 @@ pub fn refund_sheet(app: App, bill: PaidBill) -> impl IntoView {
             <h2>{format!("Refund bill {}", bill.no)}</h2>
             <p>{format!("Up to {} can be given back. Stock does not change.", rupees(left))}</p>
             {field("Amount ₹", "r_amount", amount)}
-            {choice(mode, MODES)}
+            {choice(mode, &modes)}
             {field("Reason", "r_why", why)}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Refund"</button></div>
@@ -162,12 +159,12 @@ pub fn PastPage(app: App) -> impl IntoView {
     let sum = move || day.with(|d| (d.bills.len(), d.bills.iter().map(|b| b.total - b.refunded).sum::<Paise>()));
     view! {
         <main class="page">
+            {nav(app)}
             <header>
                 <h1>"Past bills"</h1>
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
                 <b class="day">{move || day.with(|d| d.day.clone())}</b>
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
-                <button class="quiet dark" on:click=move |_| app.go(Page::Billing)>"Back to billing"</button>
             </header>
             <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>
                 {move || Some(app.note.get().0).filter(|n| !n.is_empty()).unwrap_or_else(|| { let (n, s) = sum(); format!("{n} {}, {} after refunds", if n == 1 { "bill" } else { "bills" }, rupees(s)) })}
@@ -181,7 +178,7 @@ pub fn PastPage(app: App) -> impl IntoView {
                             <div class="entry">
                                 <div><b>{format!("Bill {}, {}", b.no, b.label)}</b><small>{b.items}</small></div>
                                 <span>{b.time}</span>
-                                <span class="by">{b.paid_by}</span>
+                                <span class="by">{match b.khata { Some(who) => format!("{} ({who})", b.paid_by), None => b.paid_by }}</span>
                                 <span class="money">{rupees(b.total)}{(b.refunded > 0).then(|| view! { <small class="bad">{format!("{} refunded", rupees(b.refunded))}</small> })}</span>
                                 <button on:click=move |_| app.act("reprint", Id { id }, |_| ())>"Reprint"</button>
                                 <button disabled={b.refunded >= b.total} on:click=move |_| app.sheet.set(Some(Sheet::Refund(again.clone())))>"Refund"</button>

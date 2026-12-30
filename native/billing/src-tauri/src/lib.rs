@@ -31,8 +31,8 @@ fn send_kot(db: Db, key: String) -> Reply<Outcome> {
     with(db, |s| s.send_kot(&key))
 }
 #[tauri::command(async)]
-fn pay(db: Db, key: String, parts: Vec<(PayMode, Paise)>, expected: Paise) -> Reply<Outcome> {
-    with(db, |s| s.pay(&key, &parts, expected))
+fn pay(db: Db, key: String, parts: Vec<(PayMode, Paise)>, expected: Paise, who: Option<Who>) -> Reply<Outcome> {
+    with(db, |s| s.pay(&key, &parts, expected, who.as_ref()))
 }
 #[tauri::command(async)]
 fn run(db: Db, text: String, current: String) -> Reply<Outcome> {
@@ -88,6 +88,47 @@ fn refund(db: Db, id: i64, amount: Paise, mode: PayMode, why: String) -> Reply<O
     with(db, |s| s.refund(id, amount, mode, &why))
 }
 
+#[tauri::command(async)]
+fn khata(db: Db) -> Reply<Vec<Customer>> {
+    with(db, |s| s.khata())
+}
+#[tauri::command(async)]
+fn khata_receive(db: Db, id: i64, amount: Paise, mode: PayMode) -> Reply<Outcome> {
+    with(db, |s| s.khata_receive(id, amount, mode))
+}
+#[tauri::command(async)]
+fn shifts(db: Db) -> Reply<ShiftBook> {
+    with(db, |s| s.shifts())
+}
+#[tauri::command(async)]
+fn open_shift(db: Db, opening: Paise) -> Reply<Outcome> {
+    with(db, |s| s.open_shift(opening))
+}
+#[tauri::command(async)]
+fn close_shift(db: Db, counted: Paise, why: String) -> Reply<Outcome> {
+    with(db, |s| s.close_shift(counted, &why))
+}
+#[tauri::command(async)]
+fn stock(db: Db) -> Reply<Vec<Ingredient>> {
+    with(db, |s| s.stock())
+}
+#[tauri::command(async)]
+fn move_stock(db: Db, id: i64, kind: StockMove, qty: i64) -> Reply<Outcome> {
+    with(db, |s| s.move_stock(id, kind, qty))
+}
+#[tauri::command(async)]
+fn save_ingredient(db: Db, ingredient: Ingredient) -> Reply<Outcome> {
+    with(db, |s| s.save_ingredient(ingredient))
+}
+#[tauri::command(async)]
+fn remove_ingredient(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.remove_ingredient(id))
+}
+#[tauri::command(async)]
+fn import_web(db: Db, text: String) -> Reply<Outcome> {
+    with(db, |s| s.import_web(&text))
+}
+
 type Ear<'a> = Shared<'a, Arc<Listener>>;
 
 #[tauri::command(async)]
@@ -122,7 +163,7 @@ pub fn start() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

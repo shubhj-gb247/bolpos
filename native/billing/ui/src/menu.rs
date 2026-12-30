@@ -6,10 +6,6 @@ struct SaveDish {
     dish: Dish,
 }
 #[derive(Serialize)]
-struct Id {
-    id: i64,
-}
-#[derive(Serialize)]
 struct NewIngredient {
     name: String,
     unit: String,
@@ -33,15 +29,7 @@ fn small(unit: &str) -> (&'static str, usize) {
 pub fn MenuPage(app: App) -> impl IntoView {
     let book = RwSignal::new(MenuBook::default());
     let find = RwSignal::new(String::new());
-    Effect::new(move |_| {
-        app.state.track(); // every saved change comes back as a new state
-        spawn_local(async move {
-            match call::<MenuBook>("menu_book", Nothing {}).await {
-                Ok(b) => { book.try_set(b); }
-                Err(e) => app.note.set((e, true)),
-            }
-        });
-    });
+    load(app, "menu_book", book);
     let recipe = move |d: &Dish| {
         let made = book.with(|b| {
             let part = |(id, qty): &(i64, i64)| b.ingredients.iter().find(|i| i.id == *id).map(|i| { let (u, places) = small(&i.unit); format!("{} {} {u}", i.name, plain(*qty, places)) });
@@ -56,14 +44,14 @@ pub fn MenuPage(app: App) -> impl IntoView {
     let edit = move |d: Dish| app.sheet.set(Some(Sheet::Dish(d, book.get_untracked())));
     view! {
         <main class="page">
+            {nav(app)}
             <header>
                 <h1>"Menu"</h1>
                 <input class="find" aria-label="Find a dish" placeholder="Find a dish" bind:value=find />
                 <button class="quiet" on:click=move |_| edit(Dish { gst: 5, ..Default::default() })>"+ New dish"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::PasteMenu))>"Paste a menu"</button>
-                <button class="quiet dark" on:click=move |_| app.go(Page::Billing)>"Back to billing"</button>
             </header>
-            <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>{move || app.note.get().0}</p>
+            {status(app)}
             <div class="list">
                 <Show when=move || rows().is_empty()><p class="none">"No dishes here."</p></Show>
                 <For each=rows key=|d| format!("{d:?}") let:d>

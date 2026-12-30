@@ -1,6 +1,9 @@
 //! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
 mod bills;
+mod khata;
 mod menu;
+mod shift;
+mod stock;
 
 use bolpos_types::*;
 use leptos::{ev::SubmitEvent, html, prelude::*};
@@ -44,6 +47,16 @@ struct Pay {
     key: String,
     parts: Vec<(PayMode, Paise)>,
     expected: Paise,
+    /// Whose khata, when a part goes on one.
+    who: Option<Who>,
+}
+#[derive(Serialize)]
+struct Id {
+    id: i64,
+}
+#[derive(Serialize)]
+struct Import {
+    text: String,
 }
 #[derive(Serialize)]
 struct QrFor {
@@ -69,6 +82,15 @@ enum Sheet {
     Dish(Dish, MenuBook),
     PasteMenu,
     Refund(PaidBill),
+    /// Puts the bill on a khata.
+    Khata(Order, Vec<Customer>),
+    Receive(Customer),
+    Entries(Customer),
+    MoveStock(Ingredient),
+    Ingredient(Ingredient),
+    OpenShift,
+    CloseShift(OpenShift),
+    Import,
     Slips(Vec<Slip>),
     Settings(Settings),
     /// Asks before the one-time download of the voice pack.
@@ -78,8 +100,11 @@ enum Sheet {
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Billing,
-    Menu,
     Past,
+    Khata,
+    Stock,
+    Menu,
+    Shift,
 }
 
 #[derive(Clone, Copy)]
@@ -253,6 +278,7 @@ fn Billing() -> impl IntoView {
     view! {
         <div class="app" class:away=move || app.page.get() != Page::Billing>
             <main>
+                {nav(app)}
                 <header>
                     <h1>{move || app.state.with(|s| s.settings.name.clone())}</h1>
                     <form class="say" on:submit=run>
@@ -268,9 +294,6 @@ fn Billing() -> impl IntoView {
                             }}
                         </button>
                     </form>
-                    <button class="quiet" on:click=move |_| app.go(Page::Menu)>"Menu"</button>
-                    <button class="quiet" on:click=move |_| app.go(Page::Past)>"Past bills"</button>
-                    <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
                 </header>
                 <div class="tables">
                     <For each=move || app.state.get().orders key=|o| (o.key.clone(), o.totals.total, o.unsent, o.lines.is_empty()) let:o>
@@ -314,8 +337,42 @@ fn Billing() -> impl IntoView {
         </div>
         <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
         <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
+        <Show when=move || app.page.get() == Page::Khata><khata::KhataPage app /></Show>
+        <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
+        <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         <SheetView app />
     }
+}
+
+/// The row of pages at the top of every page.
+fn nav(app: App) -> impl IntoView {
+    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Stock, "Stock"), (Page::Menu, "Menu"), (Page::Shift, "Shift")];
+    view! {
+        <nav>
+            {pages.map(|(p, name)| view! {
+                <button class:on=move || app.page.get() == p aria-current=move || (app.page.get() == p).then_some("page") on:click=move |_| app.go(p)>{name}</button>
+            }).collect_view()}
+            <button class="last" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
+        </nav>
+    }
+}
+
+/// The line that says what the last action did.
+fn status(app: App) -> impl IntoView {
+    view! { <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>{move || app.note.get().0}</p> }
+}
+
+/// Loads a page's data, and loads it again after every saved change.
+fn load<T: DeserializeOwned + Clone + Send + Sync + 'static>(app: App, cmd: &'static str, into: RwSignal<T>) {
+    Effect::new(move |_| {
+        app.state.track();
+        spawn_local(async move {
+            match call::<T>(cmd, Nothing {}).await {
+                Ok(v) => { into.try_set(v); }
+                Err(e) => app.note.set((e, true)),
+            }
+        });
+    });
 }
 
 #[component]
@@ -360,8 +417,9 @@ fn Bill(app: App) -> impl IntoView {
             </div>
             <p class="total"><span>"Total"</span><b>{move || rupees(totals().total)}</b></p>
             <div class="act"><button class="plain" disabled=move || !unsent() on:click=move |_| app.act("send_kot", Key { key: app.open.get() }, |_| ())>{move || if unsent() || lines().is_empty() { "Send KOT" } else { "KOT sent" }}</button></div>
-            <div class="act">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}
-                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Split)>"Split"</button></div>
+            <div class="act pays">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}
+                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Split)>"Split"</button>
+                <button disabled=move || lines().is_empty() on:click=move |_| khata::ask(app)>"Khata"</button></div>
         </aside>
     }
 }
@@ -387,6 +445,14 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Refund(bill) => bills::refund_sheet(app, bill).into_any(),
                     Sheet::Dish(dish, book) => menu::dish_sheet(app, dish, book).into_any(),
                     Sheet::PasteMenu => menu::paste_sheet(app).into_any(),
+                    Sheet::Khata(order, people) => khata::khata_sheet(app, order, people).into_any(),
+                    Sheet::Receive(c) => khata::receive_sheet(app, c).into_any(),
+                    Sheet::Entries(c) => khata::entries_sheet(app, c).into_any(),
+                    Sheet::MoveStock(i) => stock::move_sheet(app, i).into_any(),
+                    Sheet::Ingredient(i) => stock::ingredient_sheet(app, i).into_any(),
+                    Sheet::OpenShift => shift::open_sheet(app).into_any(),
+                    Sheet::CloseShift(s) => shift::close_sheet(app, s).into_any(),
+                    Sheet::Import => import_sheet(app).into_any(),
                     Sheet::Slips(slips) => slips_sheet(app, slips).into_any(),
                     Sheet::GetVoice => voice_sheet(app).into_any(),
                     Sheet::Settings(s) => settings_sheet(app, s).into_any(),
@@ -433,11 +499,12 @@ fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
                 PayMode::Cash => "Take the cash, then confirm.",
                 PayMode::Upi => "Check that the money has reached your UPI app, then confirm.",
                 PayMode::Card => "Check that the card machine says approved, then confirm.",
+                PayMode::Khata => "", // has its own sheet
             }}</p>
             {sheet_error(app)}
             <div class="act">
                 <button class="plain" on:click=move |_| app.sheet.set(None)>"Back"</button>
-                <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total }, |_| ())>"Received"</button>
+                <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total, who: None }, |_| ())>"Received"</button>
             </div>
         </div>
     }
@@ -514,8 +581,37 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
             {field("UPI ID", "s_upi", upi)}
             {field("Number of tables", "s_tables", tables)}
             <label class="check" for="s_incl"><input id="s_incl" type="checkbox" bind:checked=inclusive />"Menu prices already include GST"</label>
+            <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Save"</button></div>
+        </form>
+    }
+}
+
+fn import_sheet(app: App) -> impl IntoView {
+    app.note.set(Default::default());
+    let file = NodeRef::<html::Input>::new();
+    let save = move |e: SubmitEvent| {
+        e.prevent_default();
+        let Some(f) = file.get().and_then(|i| i.files()).and_then(|f| f.get(0)) else {
+            app.note.set(("Choose the backup file first".into(), true));
+            return;
+        };
+        spawn_local(async move {
+            match wasm_bindgen_futures::JsFuture::from(f.text()).await.ok().and_then(|t| t.as_string()) {
+                Some(text) => app.act("import_web", Import { text }, |_| ()),
+                None => app.note.set(("That file could not be read".into(), true)),
+            }
+        });
+    };
+    view! {
+        <form class="stack" on:submit=save>
+            <h2>"Bring in data from the web app"</h2>
+            <p>"In the web app open Settings and press Download backup. Then choose that file here."</p>
+            <p>"The menu here is replaced. Recipes, stock, shop details and khata balances come along. Old bills stay in the web app."</p>
+            <label for="i_file">"Backup file"<input id="i_file" type="file" accept=".json" node_ref=file /></label>
+            {sheet_error(app)}
+            <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Bring in"</button></div>
         </form>
     }
 }

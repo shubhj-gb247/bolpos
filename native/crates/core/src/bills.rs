@@ -1,5 +1,5 @@
 //! Discount on an open bill, and paid bills: list, reprint, refund.
-use crate::{bill_slip, clock, label, order_id, say, state, Result, Shop};
+use crate::{bill_slip, khata, clock, label, order_id, say, state, Result, Shop};
 use bolpos_types::*;
 use chrono::{DateTime, Days, Local, NaiveTime};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -56,12 +56,17 @@ impl Shop {
             }
             let (now, why) = (Local::now(), why.trim());
             tx.execute("INSERT INTO payments (order_id, mode, amount, note, at) VALUES (?, ?, ?, ?, ?)", params![id, mode.label(), -amount, why, now.timestamp_millis()])?;
+            if mode == PayMode::Khata {
+                let on: Option<i64> = tx.query_row("SELECT customer FROM khata WHERE order_id = ? AND amount > 0", [id], |r| r.get(0)).optional()?;
+                let Some(customer) = on else { return say("This bill was not on a khata") };
+                khata::note(tx, customer, -amount, Some(id), "", &format!("Refund of bill {}", b.no))?;
+            }
             let slip = Slip {
                 title: "Refund".into(),
                 head: vec![crate::settings(tx)?.name, format!("Bill {}, {}", b.no, b.label), clock(now)],
                 rows: if why.is_empty() { vec![] } else { vec![(why.into(), String::new())] },
                 sums: vec![("Refunded".into(), rupees(amount))],
-                foot: format!("Paid back by {}", mode.label()),
+                foot: if mode == PayMode::Khata { "Taken off the khata".into() } else { format!("Paid back by {}", mode.label()) },
             };
             Ok(Outcome { note: format!("{} refunded on bill {}", rupees(amount), b.no), slips: vec![slip], ..Default::default() })
         })
@@ -72,7 +77,8 @@ fn paid(db: &Connection, id: i64) -> Result<PaidBill> {
     let found = db
         .query_row(
             "SELECT bill_no, key, paid_at, total, (SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = orders.id AND amount < 0),
-             (SELECT GROUP_CONCAT(qty || ' × ' || name, ', ') FROM lines WHERE order_id = orders.id AND qty > 0)
+             (SELECT GROUP_CONCAT(qty || ' × ' || name, ', ') FROM lines WHERE order_id = orders.id AND qty > 0),
+             (SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = orders.id AND k.amount > 0)
              FROM orders WHERE id = ? AND bill_no IS NOT NULL",
             [id],
             |r| {
@@ -85,6 +91,7 @@ fn paid(db: &Connection, id: i64) -> Result<PaidBill> {
                     total: r.get(3)?,
                     refunded: r.get(4)?,
                     items: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                    khata: r.get(6)?,
                     paid_by: String::new(),
                 })
             },

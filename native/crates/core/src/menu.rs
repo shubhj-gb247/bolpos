@@ -16,12 +16,7 @@ impl Shop {
         for d in &mut dishes {
             d.recipe = recipes.query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         }
-        let ingredients = self
-            .db
-            .prepare("SELECT id, name, unit FROM ingredients ORDER BY name")?
-            .query_map([], |r| Ok(Ingredient { id: r.get(0)?, name: r.get(1)?, unit: r.get(2)? }))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(MenuBook { dishes, ingredients })
+        Ok(MenuBook { dishes, ingredients: self.stock()? })
     }
 
     /// Adds a dish (id 0) or changes one. Open bills keep the name and price they already have.
@@ -59,20 +54,10 @@ impl Shop {
     }
 
     pub fn add_ingredient(&mut self, name: &str, unit: &str) -> Result<Ingredient> {
-        let name = name.trim();
-        if name.is_empty() {
-            return say("Please enter the ingredient's name");
-        }
-        if !["kg", "L", "pc"].contains(&unit) {
-            return say("An ingredient is counted in kg, L or pc");
-        }
-        let all = self.menu_book()?.ingredients;
-        if let Some(i) = all.iter().find(|i| i.name.to_lowercase() == name.to_lowercase()) {
-            return say(format!("{} is already in the list", i.name));
-        }
         // Low 0 means "do not warn", because nobody has counted this one yet.
-        self.db.execute("INSERT INTO ingredients (name, unit, stock, low) VALUES (?, ?, 0, 0)", [name, unit])?;
-        Ok(Ingredient { id: self.db.last_insert_rowid(), name: name.into(), unit: unit.into() })
+        let mut i = Ingredient { id: 0, name: name.trim().into(), unit: unit.into(), stock: 0, low: 0 };
+        i.id = crate::stock::put(&self.db, &i)?;
+        Ok(i)
     }
 
     /// One dish per line: name, price, category, GST %. Tabs work too, so a copy from Excel can be pasted.
@@ -127,19 +112,19 @@ impl Shop {
 }
 
 /// (id, name, aliases) of every dish on the menu but this one.
-fn others(db: &Connection, id: i64) -> Result<Vec<(i64, String, String)>> {
+pub(crate) fn others(db: &Connection, id: i64) -> Result<Vec<(i64, String, String)>> {
     Ok(db
         .prepare("SELECT id, name, aliases FROM menu WHERE NOT gone AND id <> ? ORDER BY id")?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
-fn find(db: &Connection, name: &str) -> Result<Option<i64>> {
+pub(crate) fn find(db: &Connection, name: &str) -> Result<Option<i64>> {
     Ok(others(db, 0)?.into_iter().find(|o| words(&o.1) == words(name)).map(|o| o.0))
 }
 
 /// Saves name, category, price and GST.
-fn put(db: &Connection, d: &Dish) -> Result<i64> {
+pub(crate) fn put(db: &Connection, d: &Dish) -> Result<i64> {
     let (name, cat) = (d.name.trim(), d.cat.trim());
     if words(name).is_empty() {
         return say("Please enter the dish's name");
@@ -174,7 +159,7 @@ fn put(db: &Connection, d: &Dish) -> Result<i64> {
 }
 
 /// Old and open bills keep their own copy of the name. The row is renamed so the name can be used again.
-fn remove(db: &Connection, id: i64) -> Result<()> {
+pub(crate) fn remove(db: &Connection, id: i64) -> Result<()> {
     db.execute("UPDATE menu SET gone = 1, name = name || ' (removed ' || id || ')' WHERE id = ?", [id])?;
     Ok(())
 }

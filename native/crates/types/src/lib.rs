@@ -45,6 +45,10 @@ pub struct Ingredient {
     pub name: String,
     /// kg, L or pc
     pub unit: String,
+    /// In thousandths of the unit, like `low`.
+    pub stock: i64,
+    /// Warn at this level. 0 is never.
+    pub low: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -72,6 +76,8 @@ pub struct PaidBill {
     pub paid_by: String,
     pub total: Paise,
     pub refunded: Paise,
+    /// Whose khata it went on.
+    pub khata: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -123,6 +129,7 @@ pub enum PayMode {
     Cash,
     Upi,
     Card,
+    Khata,
 }
 
 impl PayMode {
@@ -131,7 +138,77 @@ impl PayMode {
             PayMode::Cash => "Cash",
             PayMode::Upi => "UPI",
             PayMode::Card => "Card",
+            PayMode::Khata => "Khata",
         }
+    }
+}
+
+/// A credit customer as typed at the till.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Who {
+    pub name: String,
+    pub phone: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Customer {
+    pub id: i64,
+    pub name: String,
+    pub phone: String,
+    pub owes: Paise,
+    /// (when, what, amount), newest first
+    pub entries: Vec<(String, String, Paise)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum StockMove {
+    Received,
+    Wasted,
+    Counted,
+}
+
+impl StockMove {
+    pub fn label(self) -> &'static str {
+        match self {
+            StockMove::Received => "Received",
+            StockMove::Wasted => "Wasted",
+            StockMove::Counted => "Counted",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpenShift {
+    pub since: String,
+    pub opening: Paise,
+    pub bills: Paise,
+    pub khata: Paise,
+    pub refunds: Paise,
+    /// What the drawer should hold now.
+    pub expected: Paise,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PastShift {
+    pub opened: String,
+    pub closed: String,
+    pub opening: Paise,
+    pub expected: Paise,
+    pub counted: Paise,
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShiftBook {
+    pub open: Option<OpenShift>,
+    pub past: Vec<PastShift>,
+}
+
+pub fn short_or_extra(diff: Paise) -> String {
+    match diff {
+        0 => "Cash matches".into(),
+        d if d < 0 => format!("{} short", rupees(-d)),
+        d => format!("{} extra", rupees(d)),
     }
 }
 
@@ -198,6 +275,9 @@ pub fn fixed(text: &str, places: usize) -> Option<i64> {
 
 /// The opposite of `fixed`: 1250 with 2 places is "12.5".
 pub fn plain(n: i64, places: usize) -> String {
+    if n < 0 {
+        return format!("-{}", plain(-n, places));
+    }
     let one = 10i64.pow(places as u32);
     let part = format!("{:0places$}", n % one);
     match part.trim_end_matches('0') {

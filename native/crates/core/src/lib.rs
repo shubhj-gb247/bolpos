@@ -1,10 +1,14 @@
 //! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
 mod bills;
 mod command;
+mod import;
+mod khata;
 mod menu;
 mod money;
 mod seed;
+mod shift;
 mod spoken;
+mod stock;
 
 use bolpos_types::*;
 use chrono::{DateTime, Local, TimeZone};
@@ -54,7 +58,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -76,7 +80,10 @@ impl Shop {
         }
         if version < 3 {
             tx.execute_batch(include_str!("v3.sql"))?;
-            tx.execute_batch("PRAGMA user_version = 3")?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("v4.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 4")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -109,8 +116,9 @@ impl Shop {
         })
     }
 
+    /// `who` is needed when a part goes on the khata.
     /// Closes the bill with one or more payments that add up to it. `expected` is the total the person saw, so a bill that changed meanwhile is not taken.
-    pub fn pay(&mut self, key: &str, parts: &[(PayMode, Paise)], expected: Paise) -> Result<Outcome> {
+    pub fn pay(&mut self, key: &str, parts: &[(PayMode, Paise)], expected: Paise, who: Option<&Who>) -> Result<Outcome> {
         self.act(|tx| {
             let Some(id) = order_id(tx, key)? else { return say(format!("{} has nothing to pay", label(key))) };
             let settings = settings(tx)?;
@@ -139,11 +147,19 @@ impl Shop {
                 params![bill, now.timestamp_millis(), mode, totals.total, serde_json::to_string(&totals).unwrap(), id],
             )?;
             for (mode, amount) in parts {
+                if *mode == PayMode::Khata {
+                    let Some(who) = who else { return say("Whose khata is it?") };
+                    let customer = khata::find_or_add(tx, who)?.0;
+                    khata::note(tx, customer, *amount, Some(id), "", &format!("Bill {bill}"))?;
+                }
                 tx.execute("INSERT INTO payments (order_id, mode, amount, at) VALUES (?, ?, ?, ?)", params![id, mode.label(), amount, now.timestamp_millis()])?;
             }
-            let low = use_stock(tx, id, bill, now)?;
+            let low = use_stock(tx, id, bill)?;
             slips.push(bill_slip(tx, id, false)?);
-            let mut note = format!("{} paid {}", label(key), rupees(totals.total));
+            let mut note = match who {
+                Some(who) if mode == PayMode::Khata.label() => format!("{}: {} on the khata of {}", label(key), rupees(totals.total), who.name.trim()),
+                _ => format!("{} paid {}", label(key), rupees(totals.total)),
+            };
             if !low.is_empty() {
                 note += &format!(". Running low: {}", low.join(", "));
             }
@@ -431,15 +447,14 @@ fn send_kot(db: &Connection, key: &str) -> Result<Option<(i64, Slip)>> {
 }
 
 /// Takes the recipes of a paid bill out of stock. Returns what is now low.
-fn use_stock(db: &Connection, order: i64, bill: i64, now: DateTime<Local>) -> Result<Vec<String>> {
+fn use_stock(db: &Connection, order: i64, bill: i64) -> Result<Vec<String>> {
     let used = db
         .prepare("SELECT r.ing, SUM(r.qty * l.qty) FROM lines l JOIN recipe r ON r.item = l.item WHERE l.order_id = ? GROUP BY r.ing")?
         .query_map([order], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
     let mut low = Vec::new();
     for (ing, qty) in used {
-        db.execute("UPDATE ingredients SET stock = stock - ? WHERE id = ?", [qty, ing])?;
-        db.execute("INSERT INTO stock_moves (ing, qty, why, at) VALUES (?, ?, ?, ?)", params![ing, -qty, format!("Bill {bill}"), now.timestamp_millis()])?;
+        stock::change(db, ing, -qty, &format!("Bill {bill}"))?;
         low.extend(db.query_row("SELECT name FROM ingredients WHERE id = ? AND low > 0 AND stock <= low", [ing], |r| r.get::<_, String>(0)).optional()?);
     }
     Ok(low)
@@ -453,7 +468,7 @@ fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
     let t: Totals = serde_json::from_str(&totals).map_err(|e| Error::Say(format!("The saved bill could not be read: {e}")))?;
     let mut head: Vec<String> = [s.address.clone(), if s.gstin.is_empty() { String::new() } else { format!("GSTIN {}", s.gstin) }].into_iter().filter(|x| !x.is_empty()).collect();
     head.push(format!("Bill {bill}, {}{}", label(&key), if copy { " (copy)" } else { "" }));
-    head.push(clock(DateTime::from_timestamp_millis(at).unwrap_or_default().with_timezone(&Local)));
+    head.push(clock_ms(at));
     let amount = |p: Paise| format!("{}{}.{:02}", if p < 0 { "-" } else { "" }, p.abs() / 100, p.abs() % 100);
     let lines = lines(db, order, &s)?.0;
     // The GST setting may have changed since, so the saved numbers say which kind of prices these were.
@@ -469,11 +484,20 @@ fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
     }
     sums.push(("Total".into(), rupees(t.total)));
     let refunded: Paise = db.query_row("SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = ? AND amount < 0", [order], |r| r.get(0))?;
+    let khata: Option<String> = db.query_row("SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = ? AND k.amount > 0", [order], |r| r.get(0)).optional()?;
     let mut foot = if t.total == 0 { "Nothing to pay. Thank you!".to_owned() } else { format!("Paid by {}. Thank you!", bills::paid_by(db, order)?) };
+    if let Some(name) = khata {
+        foot = foot.replace("Paid by Khata", &format!("On the khata of {name}"));
+    }
     if refunded > 0 {
         foot += &format!(" Refunded {}.", rupees(refunded));
     }
     Ok(Slip { title: s.name, head, rows, sums, foot })
+}
+
+/// A saved time as people read it.
+fn clock_ms(ms: i64) -> String {
+    clock(DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&Local))
 }
 
 fn clock<T: TimeZone>(t: DateTime<T>) -> String
