@@ -6,7 +6,8 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
-    net::{TcpListener, TcpStream, UdpSocket},
+    io::Read,
+    net::{Shutdown, TcpListener, TcpStream, UdpSocket},
     sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
         Arc, Mutex, OnceLock,
@@ -82,7 +83,13 @@ fn talk(mut tcp: TcpStream, version: &str, service: &dyn Service, answers: &Answ
     tcp.set_read_timeout(Some(Duration::from_secs(5)))?;
     tcp.set_write_timeout(Some(Duration::from_secs(5)))?;
     let device = String::from_utf8_lossy(&read_frame(&mut tcp, 16)?).into_owned();
-    let Some(secret) = service.secret(&device) else { return write_frame(&mut tcp, UNKNOWN) };
+    let Some(secret) = service.secret(&device) else {
+        write_frame(&mut tcp, UNKNOWN)?;
+        // Windows throws the answer away when a connection is closed with something still unread, so that is read first.
+        tcp.shutdown(Shutdown::Write)?;
+        std::io::copy(&mut tcp.take(65_536), &mut std::io::sink())?;
+        return Ok(());
+    };
     let mut fits = false;
     let mut pipe = Pipe::answer(tcp, &device, &key(&device, &secret), |theirs| {
         fits = theirs == version.as_bytes();
