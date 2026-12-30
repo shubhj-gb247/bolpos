@@ -1,7 +1,10 @@
 //! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
 mod bills;
 mod khata;
+mod kitchen;
 mod menu;
+mod printing;
+mod report;
 mod shift;
 mod stock;
 
@@ -91,6 +94,9 @@ enum Sheet {
     OpenShift,
     CloseShift(OpenShift),
     Import,
+    Expense,
+    /// The settings, and the printers installed on this computer.
+    Printer(Settings, Vec<String>),
     Slips(Vec<Slip>),
     Settings(Settings),
     /// Asks before the one-time download of the voice pack.
@@ -102,9 +108,11 @@ enum Page {
     Billing,
     Past,
     Khata,
+    Kitchen,
     Stock,
     Menu,
     Shift,
+    Report,
 }
 
 #[derive(Clone, Copy)]
@@ -198,6 +206,9 @@ impl App {
                     }
                     self.note.set((out.note, false));
                     if !out.slips.is_empty() {
+                        if self.state.with_untracked(|s| s.settings.auto_print && !s.settings.printer.is_empty()) {
+                            printing::print(self, out.slips.clone());
+                        }
                         self.sheet.set(Some(Sheet::Slips(out.slips)));
                     } else if self.sheet.get_untracked() != Some(Sheet::GetVoice) {
                         self.sheet.set(None);
@@ -319,14 +330,14 @@ fn Billing() -> impl IntoView {
                     </For>
                 </div>
                 <div class="menu">
-                    <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && shown.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone()) let:m>
+                    <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && shown.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone(), m.out) let:m>
                         {
                             let qty = Memo::new(move |_| app.order().and_then(|o| o.lines.iter().find(|l| l.item == m.id).map(|l| l.qty)).unwrap_or(0));
                             let has = move || qty.get() > 0;
                             view! {
-                                <button class:has=has on:click=move |_| app.change(m.id, 1)>
+                                <button class:has=has class:out=m.out on:click=move |_| app.change(m.id, 1)>
                                     <b>{m.name}</b>
-                                    <span>{rupees(m.price)}<Show when=has><i>{qty}</i></Show></span>
+                                    <span>{if m.out { "Out of stock".into() } else { rupees(m.price) }}<Show when=has><i>{qty}</i></Show></span>
                                 </button>
                             }
                         }
@@ -338,6 +349,8 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
         <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
         <Show when=move || app.page.get() == Page::Khata><khata::KhataPage app /></Show>
+        <Show when=move || app.page.get() == Page::Kitchen><kitchen::KitchenPage app /></Show>
+        <Show when=move || app.page.get() == Page::Report><report::ReportPage app /></Show>
         <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         <SheetView app />
@@ -346,7 +359,7 @@ fn Billing() -> impl IntoView {
 
 /// The row of pages at the top of every page.
 fn nav(app: App) -> impl IntoView {
-    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Stock, "Stock"), (Page::Menu, "Menu"), (Page::Shift, "Shift")];
+    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report")];
     view! {
         <nav>
             {pages.map(|(p, name)| view! {
@@ -452,6 +465,8 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Ingredient(i) => stock::ingredient_sheet(app, i).into_any(),
                     Sheet::OpenShift => shift::open_sheet(app).into_any(),
                     Sheet::CloseShift(s) => shift::close_sheet(app, s).into_any(),
+                    Sheet::Expense => report::expense_sheet(app).into_any(),
+                    Sheet::Printer(s, names) => printing::printer_sheet(app, s, names).into_any(),
                     Sheet::Import => import_sheet(app).into_any(),
                     Sheet::Slips(slips) => slips_sheet(app, slips).into_any(),
                     Sheet::GetVoice => voice_sheet(app).into_any(),
@@ -511,10 +526,11 @@ fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
 }
 
 fn slips_sheet(app: App, slips: Vec<Slip>) -> impl IntoView {
+    let again = slips.clone();
     let pairs = |rows: Vec<(String, String)>| rows.into_iter().map(|(a, b)| view! { <div class="row"><span>{a}</span><span>{b}</span></div> }).collect_view();
     view! {
         <div class="stack">
-            <p class="noprint note">{move || app.note.get().0}</p>
+            <p class="noprint note" class:bad=move || app.note.with(|n| n.1)>{move || app.note.get().0}</p>
             {slips.into_iter().map(|s| view! {
                 <section class="slip">
                     <h3>{s.title}</h3>
@@ -525,7 +541,7 @@ fn slips_sheet(app: App, slips: Vec<Slip>) -> impl IntoView {
                 </section>
             }).collect_view()}
             <div class="act noprint">
-                <button class="plain" on:click=move |_| { let _ = window().print(); }>"Print"</button>
+                <button class="plain" on:click=move |_| printing::print(app, again.clone())>"Print"</button>
                 <button autofocus on:click=move |_| app.sheet.set(None)>"Done"</button>
             </div>
         </div>
@@ -561,14 +577,17 @@ fn field(label: &'static str, id: &'static str, v: RwSignal<String>) -> impl Int
 
 fn settings_sheet(app: App, s: Settings) -> impl IntoView {
     app.note.set(Default::default());
+    let (old, for_printer) = (s.clone(), s.clone());
     let (name, address, gstin, upi) = (RwSignal::new(s.name), RwSignal::new(s.address), RwSignal::new(s.gstin), RwSignal::new(s.upi));
     let tables = RwSignal::new(s.tables.to_string());
     let inclusive = RwSignal::new(s.prices_include_gst);
+    let keep_selling = RwSignal::new(s.sell_without_stock);
     let save = move |e: SubmitEvent| {
         e.prevent_default();
         let settings = Settings {
             name: name.get(), address: address.get(), gstin: gstin.get(), upi: upi.get(),
             tables: tables.get().trim().parse().unwrap_or(0), prices_include_gst: inclusive.get(),
+            sell_without_stock: keep_selling.get(), ..old.clone()
         };
         app.act("save_settings", Save { settings }, |_| ());
     };
@@ -581,6 +600,14 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
             {field("UPI ID", "s_upi", upi)}
             {field("Number of tables", "s_tables", tables)}
             <label class="check" for="s_incl"><input id="s_incl" type="checkbox" bind:checked=inclusive />"Menu prices already include GST"</label>
+            <label class="check" for="s_keep"><input id="s_keep" type="checkbox" bind:checked=keep_selling />"Keep selling when stock runs out"</label>
+            <button type="button" class="link" on:click=move |_| {
+                let s = for_printer.clone();
+                spawn_local(async move {
+                    let names = call::<Vec<String>>("printers", Nothing {}).await.unwrap_or_default();
+                    app.sheet.set(Some(Sheet::Printer(s, names)));
+                });
+            }>"Printer"</button>
             <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Save"</button></div>

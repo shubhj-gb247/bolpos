@@ -54,6 +54,18 @@ pub(crate) fn all(db: &Connection) -> Result<Vec<Ingredient>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// What is left of each ingredient after the plates on open bills: (id, name, left).
+/// One that nobody has ever counted is left out, so a new recipe does not stop its dish.
+pub(crate) fn left(db: &Connection) -> Result<Vec<(i64, String, i64)>> {
+    Ok(db
+        .prepare_cached(
+            "SELECT i.id, i.name, i.stock - COALESCE((SELECT SUM(r.qty * l.qty) FROM recipe r JOIN lines l ON l.item = r.item JOIN orders o ON o.id = l.order_id WHERE r.ing = i.id AND o.bill_no IS NULL), 0)
+             FROM ingredients i WHERE i.low > 0 OR i.stock > 0 OR EXISTS (SELECT 1 FROM stock_moves s WHERE s.ing = i.id AND s.why NOT LIKE 'Bill %')",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Saves name, unit (only for a new one) and warning level. 0 means no warning.
 pub(crate) fn put(db: &Connection, i: &Ingredient) -> Result<i64> {
     let name = i.name.trim();

@@ -70,7 +70,7 @@ pub fn ShiftPage(app: App) -> impl IntoView {
                         let again = s.clone();
                         view! {
                             <h2>{format!("Open since {}", s.since)}</h2>
-                            <div>{line("Cash at the start", s.opening)}{line("Cash bills", s.bills)}{line("Cash from khata", s.khata)}{line("Cash refunds", -s.refunds)}</div>
+                            <div>{line("Cash at the start", s.opening)}{line("Cash bills", s.bills)}{line("Cash from khata", s.khata)}{line("Cash refunds", -s.refunds)}{line("Cash expenses", -s.expenses)}</div>
                             <p class="total"><span>"Should be in the drawer"</span><b>{rupees(s.expected)}</b></p>
                             <div class="act"><button on:click=move |_| app.sheet.set(Some(Sheet::CloseShift(again.clone())))>"Close shift"</button></div>
                         }.into_any()

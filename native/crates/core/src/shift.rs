@@ -30,7 +30,7 @@ impl Shop {
             let now = Local::now();
             tx.execute("UPDATE shifts SET closed_at = ?, expected = ?, counted = ?, note = ? WHERE id = ?", params![now.timestamp_millis(), s.expected, counted, why.trim(), id])?;
             let result = short_or_extra(counted - s.expected);
-            let mut rows = vec![("Opening cash".to_owned(), rupees(s.opening)), ("Cash bills".into(), rupees(s.bills)), ("Cash from khata".into(), rupees(s.khata)), ("Cash refunds".into(), rupees(-s.refunds))];
+            let mut rows = vec![("Opening cash".to_owned(), rupees(s.opening)), ("Cash bills".into(), rupees(s.bills)), ("Cash from khata".into(), rupees(s.khata)), ("Cash refunds".into(), rupees(-s.refunds)), ("Cash expenses".into(), rupees(-s.expenses))];
             if !why.trim().is_empty() {
                 rows.push((why.trim().into(), String::new()));
             }
@@ -54,5 +54,6 @@ fn open(db: &Connection) -> Result<Option<(i64, OpenShift)>> {
     let bills = sum("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mode = 'Cash' AND amount > 0 AND at >= ?")?;
     let refunds = -sum("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mode = 'Cash' AND amount < 0 AND at >= ?")?;
     let khata = -sum("SELECT COALESCE(SUM(amount), 0) FROM khata WHERE mode = 'Cash' AND at >= ?")?;
-    Ok(Some((id, OpenShift { since: clock_ms(at), opening, bills, khata, refunds, expected: opening + bills + khata - refunds })))
+    let expenses = sum("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE mode = 'Cash' AND at >= ?")?;
+    Ok(Some((id, OpenShift { since: clock_ms(at), opening, bills, khata, refunds, expenses, expected: opening + bills + khata - refunds - expenses })))
 }

@@ -3,8 +3,10 @@ mod bills;
 mod command;
 mod import;
 mod khata;
+mod kitchen;
 mod menu;
 mod money;
+mod report;
 mod seed;
 mod shift;
 mod spoken;
@@ -58,7 +60,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 4 {
+        if version > 5 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -83,7 +85,10 @@ impl Shop {
         }
         if version < 4 {
             tx.execute_batch(include_str!("v4.sql"))?;
-            tx.execute_batch("PRAGMA user_version = 4")?;
+        }
+        if version < 5 {
+            tx.execute_batch(include_str!("v5.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 5")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -287,9 +292,10 @@ fn discount(db: &Connection, order: i64) -> Result<Discount> {
 
 fn state(db: &Connection) -> Result<State> {
     let settings = settings(db)?;
+    let short = if settings.sell_without_stock { vec![] } else { short(db)? };
     let menu = db
         .prepare_cached("SELECT id, name, cat, price, off FROM menu WHERE NOT gone ORDER BY id")?
-        .query_map([], |r| Ok(MenuItem { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)?, off: r.get(4)? }))?
+        .query_map([], |r| Ok(MenuItem { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)?, off: r.get(4)?, out: short.contains(&r.get(0)?) }))?
         .collect::<rusqlite::Result<_>>()?;
     let mut open = db
         .prepare_cached("SELECT id, key, EXISTS (SELECT 1 FROM lines WHERE order_id = orders.id AND qty <> sent) FROM orders WHERE bill_no IS NULL ORDER BY id")?
@@ -315,6 +321,13 @@ fn state(db: &Connection) -> Result<State> {
         push(key, Some((id, unsent)))?;
     }
     Ok(State { settings, menu, orders })
+}
+
+/// Dishes that the stock is not enough for, one more plate each.
+fn short(db: &Connection) -> Result<Vec<i64>> {
+    let left = stock::left(db)?;
+    let recipes = db.prepare_cached("SELECT item, ing, qty FROM recipe")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>()?;
+    Ok(recipes.into_iter().filter(|(_, ing, qty)| left.iter().any(|l| l.0 == *ing && l.2 < *qty)).map(|r| r.0).collect())
 }
 
 /// Every dish with all the names staff use for it.
@@ -408,6 +421,17 @@ fn change(db: &Connection, key: &str, item: i64, by: i64) -> Result<()> {
     match db.query_row("SELECT name, off FROM menu WHERE id = ? AND NOT gone", [item], |r| Ok((r.get::<_, String>(0)?, r.get(1)?))).optional()? {
         None => return say("That item is no longer on the menu"),
         Some((name, true)) => return say(format!("{name} is switched off in Menu")),
+        Some((name, false)) if !settings(db)?.sell_without_stock => {
+            for (ing, what, left) in stock::left(db)? {
+                let one: i64 = db.query_row("SELECT qty FROM recipe WHERE item = ? AND ing = ?", [item, ing], |r| r.get(0)).optional()?.unwrap_or(0);
+                if one > 0 && one * by > left {
+                    return say(match (left / one).max(0) {
+                        0 => format!("{name} is out of stock: no {what} left"),
+                        n => format!("Only {n} more {name} can be made: {what} is running out"),
+                    });
+                }
+            }
+        }
         _ => {}
     }
     db.execute(

@@ -22,6 +22,8 @@ pub struct MenuItem {
     pub price: Paise,
     /// Not on sale for now.
     pub off: bool,
+    /// There is not enough stock for one more plate.
+    pub out: bool,
 }
 
 /// A menu item with everything the menu screen can change. Id 0 is a new one.
@@ -115,6 +117,18 @@ pub struct Settings {
     pub upi: String,
     pub tables: i64,
     pub prices_include_gst: bool,
+    /// Keep selling a dish after its ingredients have run out.
+    #[serde(default)]
+    pub sell_without_stock: bool,
+    /// `net <address>`, `name <printer>`, or empty for the system print window.
+    #[serde(default)]
+    pub printer: String,
+    /// 58 mm paper. Otherwise 80 mm.
+    #[serde(default)]
+    pub narrow: bool,
+    /// Print tickets and bills without being asked.
+    #[serde(default)]
+    pub auto_print: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -184,6 +198,7 @@ pub struct OpenShift {
     pub bills: Paise,
     pub khata: Paise,
     pub refunds: Paise,
+    pub expenses: Paise,
     /// What the drawer should hold now.
     pub expected: Paise,
 }
@@ -210,6 +225,55 @@ pub fn short_or_extra(diff: Paise) -> String {
         d if d < 0 => format!("{} short", rupees(-d)),
         d => format!("{} extra", rupees(d)),
     }
+}
+
+/// A kitchen ticket. A line below 0 is cancelled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ticket {
+    pub no: i64,
+    pub label: String,
+    pub time: String,
+    pub minutes: i64,
+    pub lines: Vec<(String, i64)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Kitchen {
+    pub waiting: Vec<Ticket>,
+    /// The last few that were marked ready.
+    pub done: Vec<Ticket>,
+    /// Which days the forecast comes from. Empty when there are no sales yet.
+    pub basis: String,
+    /// (dish, plates)
+    pub expect: Vec<(String, i64)>,
+    /// (ingredient, how much is missing)
+    pub buy: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Expense {
+    pub id: i64,
+    pub what: String,
+    pub amount: Paise,
+    pub mode: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub day: String,
+    pub bills: i64,
+    pub sales: Paise,
+    pub discounts: Paise,
+    pub gst: Paise,
+    pub refunds: Paise,
+    pub expenses: Paise,
+    /// Sales less refunds and expenses.
+    pub left: Paise,
+    pub modes: Vec<(String, Paise)>,
+    pub khata_back: Paise,
+    pub dishes: Vec<(String, i64)>,
+    pub wasted: Vec<(String, String)>,
+    pub spent: Vec<Expense>,
 }
 
 /// A paper slip: a kitchen ticket or a bill.

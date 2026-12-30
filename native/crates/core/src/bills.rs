@@ -25,15 +25,14 @@ impl Shop {
 
     /// Paid bills of one day, newest first. `back` 0 is today, 1 is yesterday.
     pub fn past_bills(&self, back: u64) -> Result<PastBills> {
-        let day = Local::now().date_naive().checked_sub_days(Days::new(back)).unwrap_or_default();
-        let start = |d: chrono::NaiveDate| d.and_time(NaiveTime::MIN).and_local_timezone(Local).earliest().map_or(0, |t| t.timestamp_millis());
+        let d = day(back);
         let rows = self
             .db
             .prepare("SELECT id FROM orders WHERE bill_no IS NOT NULL AND paid_at >= ? AND paid_at < ? ORDER BY bill_no DESC")?
-            .query_map([start(day), start(day + Days::new(1))], |r| r.get(0))?
+            .query_map([d.from, d.to], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         let bills = rows.into_iter().map(|id| paid(&self.db, id)).collect::<Result<_>>()?;
-        Ok(PastBills { day: day.format("%a, %d %b %Y").to_string(), bills })
+        Ok(PastBills { day: d.name, bills })
     }
 
     pub fn reprint(&mut self, id: i64) -> Result<Outcome> {
@@ -71,6 +70,20 @@ impl Shop {
             Ok(Outcome { note: format!("{} refunded on bill {}", rupees(amount), b.no), slips: vec![slip], ..Default::default() })
         })
     }
+}
+
+pub(crate) struct Day {
+    pub name: String,
+    pub from: i64,
+    /// The first moment of the next day.
+    pub to: i64,
+}
+
+/// `back` 0 is today, 1 is yesterday.
+pub(crate) fn day(back: u64) -> Day {
+    let day = Local::now().date_naive().checked_sub_days(Days::new(back)).unwrap_or_default();
+    let start = |d: chrono::NaiveDate| d.and_time(NaiveTime::MIN).and_local_timezone(Local).earliest().map_or(0, |t| t.timestamp_millis());
+    Day { name: day.format("%a, %d %b %Y").to_string(), from: start(day), to: start(day + Days::new(1)) }
 }
 
 fn paid(db: &Connection, id: i64) -> Result<PaidBill> {

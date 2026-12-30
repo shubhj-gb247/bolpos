@@ -129,6 +129,45 @@ fn import_web(db: Db, text: String) -> Reply<Outcome> {
     with(db, |s| s.import_web(&text))
 }
 
+#[tauri::command(async)]
+fn kitchen(db: Db) -> Reply<Kitchen> {
+    with(db, |s| s.kitchen())
+}
+#[tauri::command(async)]
+fn kot_ready(db: Db, no: i64, ready: bool) -> Reply<Outcome> {
+    with(db, |s| s.kot_ready(no, ready))
+}
+#[tauri::command(async)]
+fn report(db: Db, back: u64) -> Reply<Report> {
+    with(db, |s| s.report(back))
+}
+#[tauri::command(async)]
+fn print_report(db: Db, back: u64) -> Reply<Outcome> {
+    with(db, |s| s.print_report(back))
+}
+#[tauri::command(async)]
+fn add_expense(db: Db, what: String, amount: Paise, mode: PayMode) -> Reply<Outcome> {
+    with(db, |s| s.add_expense(&what, amount, mode))
+}
+#[tauri::command(async)]
+fn remove_expense(db: Db, id: i64) -> Reply<Outcome> {
+    with(db, |s| s.remove_expense(id))
+}
+
+#[tauri::command(async)]
+fn printers() -> Vec<String> {
+    bolpos_printer::names()
+}
+/// Slips drawn by the screen, one bit for each dot. They go out together, so two slips never mix.
+#[tauri::command(async)]
+fn print(printer: String, dots: usize, slips: Vec<Vec<u8>>) -> Reply<()> {
+    let mut data = Vec::new();
+    for s in slips {
+        data.extend(bolpos_printer::slip(dots, &s)?);
+    }
+    bolpos_printer::send(&printer, &data)
+}
+
 type Ear<'a> = Shared<'a, Arc<Listener>>;
 
 #[tauri::command(async)]
@@ -163,7 +202,7 @@ pub fn start() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, hear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![state, change, new_takeaway, send_kot, pay, run, save_settings, upi_qr, menu_book, save_dish, remove_dish, add_ingredient, paste_menu, set_discount, past_bills, reprint, refund, khata, khata_receive, shifts, open_shift, close_shift, stock, move_stock, save_ingredient, remove_ingredient, import_web, kitchen, kot_ready, report, print_report, add_expense, remove_expense, printers, print, hear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

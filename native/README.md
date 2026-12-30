@@ -7,6 +7,7 @@ The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigo
 | `crates/types` | Data shared by the core and the screens. Money is whole paise |
 | `crates/core` | The rules and the SQLite database: orders, GST, KOT, payments, stock, typed and spoken orders. No screen code |
 | `crates/voice` | Microphone and offline speech to text |
+| `crates/printer` | Sends slips to a thermal printer (ESC/POS) |
 | `billing/ui` | The billing screen, in Leptos |
 | `billing/src-tauri` | The app window. It passes each tap to the core |
 
@@ -21,7 +22,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.4.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.5.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -35,7 +36,10 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - Shift: opening cash, what the drawer should hold, and the counted cash at the end.
 - Stock: received, wasted and counted amounts, and a warning level for each ingredient. A new install starts with a sample menu and stock.
 - Settings can bring in a backup from the web app: menu, recipes, stock, shop details and khata balances, but not old bills.
-- Paying takes the recipe quantities out of stock and names what is running low.
+- Paying takes the recipe quantities out of stock and names what is running low. A dish shows "Out of stock" when open bills and stock leave too little for one more plate. Settings can turn that off. Ingredients that were never counted don't stop a dish.
+- Kitchen: tickets with waiting time and a Ready button, plates to expect today (average of the same weekday in the last 4 weeks) and what to buy for them. It is a page in this app; a second screen in the kitchen needs sync, which is not built yet.
+- Report by day: sales, how it was paid, GST, discounts, refunds, dishes, wastage and expenses. Cash expenses come off what the drawer should hold.
+- Thermal printing on 58 mm or 80 mm paper, on an installed or network printer (Settings, Printer). Slips are sent as pictures, so Hindi prints on any ESC/POS printer. Without a printer chosen, Print opens the system print window. No real printer has been tried yet.
 - Typed orders in English, Hinglish or Hindi: `table 4 do masala chai, 1 sandwich`, `parcel 2 samose`, `टेबल 4 पर दो चाय`. If one word is not understood, nothing is added.
 - Spoken orders with the microphone button, see below.
 - Every tap is saved at once, so open orders come back after a crash or power cut. The file is `~/.local/share/in.bolpos.billing/bolpos.db`.
@@ -50,5 +54,4 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 ## Not here yet
 - Taking dishes away, paying or asking questions by voice, and a wake word.
 - A manager PIN.
-- Kitchen and report screens, sync with other devices, and the Partner, staff, manager and owner apps.
-- Direct thermal printing. Print opens the system print dialog.
+- Sync with other devices, and the Partner, staff, manager and owner apps.

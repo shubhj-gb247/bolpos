@@ -252,11 +252,13 @@ fn khata_and_shift_cash() {
     let id = shop.past_bills(0).unwrap().bills[0].id;
     assert!(shop.refund(id, 100, PayMode::Khata, "").is_err());
     shop.refund(id, 3100, PayMode::Cash, "").unwrap();
-    // 500 + 100 + 231 bills, + 62 khata, - 31 refund
-    assert_eq!(shop.shifts().unwrap().open.unwrap().expected, 86200);
-    assert_eq!(shop.close_shift(86000, "tip").unwrap().note, "Shift closed. ₹2 short");
+    shop.add_expense("Milk", 4000, PayMode::Cash).unwrap();
+    shop.add_expense("LPG", 90000, PayMode::Upi).unwrap();
+    // 500 + 100 + 231 bills, + 62 khata, - 31 refund, - 40 milk
+    assert_eq!(shop.shifts().unwrap().open.unwrap().expected, 82200);
+    assert_eq!(shop.close_shift(82000, "tip").unwrap().note, "Shift closed. ₹2 short");
     let book = shop.shifts().unwrap();
-    assert!(book.open.is_none() && book.past[0].expected == 86200);
+    assert!(book.open.is_none() && book.past[0].expected == 82200);
 }
 
 #[test]
@@ -298,4 +300,66 @@ fn web_backup_is_brought_in() {
     assert!(kesar.off && kesar.aliases.is_empty(), "chai already means masala chai");
     shop.import_web(file).unwrap();
     assert_eq!(shop.khata().unwrap()[0].owes, 12050, "a second import does not double the balance");
+}
+
+#[test]
+fn dishes_stop_when_stock_runs_out() {
+    let mut shop = Shop::in_memory().unwrap();
+    let tikka = id(&shop.state().unwrap(), "Paneer Tikka"); // 200 g each, 3 kg in stock
+    let out = |s: &State| s.menu.iter().find(|m| m.id == tikka).unwrap().out;
+    shop.change("T1", tikka, 14).unwrap();
+    assert!(!out(&shop.state().unwrap()));
+    assert!(shop.change("T2", tikka, 2).unwrap_err().to_string().contains("Only 1 more"));
+    assert!(out(&shop.change("T2", tikka, 1).unwrap().state), "open bills count too");
+    assert!(shop.hear("टेबल तीन पर एक पनीर टिक्का", "T1").unwrap_err().to_string().contains("no Paneer left"));
+    assert!(!out(&shop.change("T1", tikka, -1).unwrap().state));
+    shop.change("T1", tikka, 1).unwrap();
+    let mut s = shop.state().unwrap().settings;
+    s.sell_without_stock = true;
+    shop.save_settings(s).unwrap();
+    assert!(!out(&shop.change("T1", tikka, 1).unwrap().state));
+}
+
+#[test]
+fn kitchen_and_day_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shop.db");
+    let mut shop = Shop::open(&path).unwrap();
+    assert_eq!(shop.kitchen().unwrap(), Kitchen::default());
+    shop.run("table 1 2 chai kot", "T1").unwrap();
+    shop.run("table 2 1 paneer tikka kot", "T1").unwrap();
+    let k = shop.kitchen().unwrap();
+    assert_eq!(k.waiting.iter().map(|t| (t.no, t.label.as_str(), t.lines.clone())).collect::<Vec<_>>(), [(1, "T1", vec![("Masala Chai".into(), 2)]), (2, "T2", vec![("Paneer Tikka".into(), 1)])]);
+    shop.kot_ready(1, true).unwrap();
+    let k = shop.kitchen().unwrap();
+    assert_eq!((k.waiting[0].no, k.done[0].no, k.waiting.len()), (2, 1, 1));
+    shop.kot_ready(1, false).unwrap();
+    assert_eq!(shop.kitchen().unwrap().waiting.len(), 2);
+
+    shop.set_discount("T1", Discount::Amount(1000)).unwrap();
+    shop.pay("T1", &[(PayMode::Cash, 5300)], 5300, None).unwrap(); // 50 + 2.50
+    shop.pay("T2", &[(PayMode::Upi, 23100)], 23100, None).unwrap();
+    let id = shop.past_bills(0).unwrap().bills[1].id;
+    shop.refund(id, 300, PayMode::Cash, "").unwrap();
+    shop.add_expense("Milk", 2000, PayMode::Cash).unwrap();
+    assert!(shop.add_expense(" ", 2000, PayMode::Cash).is_err() && shop.add_expense("Gas", 0, PayMode::Cash).is_err());
+    let onion = shop.stock().unwrap().into_iter().find(|i| i.name == "Onion").unwrap().id;
+    shop.move_stock(onion, StockMove::Wasted, 250).unwrap();
+    let r = shop.report(0).unwrap();
+    assert_eq!((r.bills, r.sales, r.discounts, r.refunds, r.expenses, r.left), (2, 28400, 1000, 300, 2000, 26100));
+    assert_eq!(r.modes, [("UPI".into(), 23100), ("Cash".into(), 5300)]);
+    assert_eq!(r.dishes[0], ("Masala Chai".into(), 2));
+    assert_eq!(r.wasted, [("Onion".into(), "0.25 kg".into())]);
+    assert_eq!(shop.print_report(0).unwrap().slips[0].sums[0].1, "₹261");
+    shop.remove_expense(r.spent[0].id).unwrap();
+    assert_eq!(shop.report(0).unwrap().expenses, 0);
+    assert_eq!(shop.report(1).unwrap().bills, 0);
+
+    // A week later the same weekday is expected again.
+    rusqlite::Connection::open(&path).unwrap().execute("UPDATE orders SET paid_at = paid_at - 7 * 86400000", []).unwrap();
+    let paneer = shop.stock().unwrap().into_iter().find(|i| i.name == "Paneer").unwrap().id;
+    shop.move_stock(paneer, StockMove::Counted, 50).unwrap();
+    let k = shop.kitchen().unwrap();
+    assert_eq!(k.expect, [("Masala Chai".into(), 2), ("Paneer Tikka".into(), 1)]);
+    assert_eq!(k.buy, [("Paneer".into(), "0.15 kg".into())]);
 }

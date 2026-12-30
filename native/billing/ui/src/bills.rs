@@ -7,8 +7,8 @@ struct SetDiscount {
     discount: Discount,
 }
 #[derive(Serialize)]
-struct Back {
-    back: u64,
+pub struct Back {
+    pub back: u64,
 }
 #[derive(Serialize)]
 struct RefundArgs {
