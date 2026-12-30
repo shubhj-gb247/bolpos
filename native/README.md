@@ -37,7 +37,7 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - The first press downloads a 200 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
 - The engine is AI4Bharat's IndicConformer for Hindi (MIT), run by sherpa-onnx (Apache 2.0), with Silero (MIT) noticing when the person has stopped talking. It was chosen over Whisper-based Hinglish models and Shruti because it writes down what was said by sound, also for dialect words and in noise.
 - `crates/core/src/spoken.rs` matches by sound, so mixed Hindi and English, Bhojpuri or Haryanvi numbers, joined words and misheard sounds still work. It asks again when a number has no dish, two dishes sound alike, or the count is unclear.
-- `crates/core/src/heard.tsv` holds what the engine wrote for 55 orders read by 6 computer voices. Clean: 92% right, under 1% wrong, the rest refused. With loud talk behind: 55% right, 3% wrong, the rest refused. Real people have not been measured yet.
+- `crates/core/src/heard.tsv` holds what the engine wrote for 55 orders read by 6 computer voices. Clean: 91% right, under 1% wrong, the rest refused. With loud talk behind: 54% right, 3% wrong, the rest refused. Real people have not been measured yet.
 - To hear it without the app: `cargo run -p bolpos-voice --example hear -- <folder for the voice pack>`.
 
 ## Not here yet
