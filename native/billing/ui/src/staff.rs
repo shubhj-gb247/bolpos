@@ -1,4 +1,4 @@
-//! The staff list, teaching Partner each voice, and what staff told Partner today.
+//! The staff list, teaching the app each voice, and what staff said today.
 use super::*;
 
 #[derive(Serialize)]
@@ -12,8 +12,8 @@ struct LearnArgs {
     prints: Vec<Vec<f32>>,
 }
 
-/// Said one after the other. They have the sounds and the length that Partner needs.
-const LESSONS: [&str; 3] = ["हे पार्टनर, आज दूध के दो सौ रुपये दिए हैं", "हे पार्टनर, दो समोसे और एक मसाला चाय दे देना", "नमस्ते, मैं यहाँ काम पर हूँ, मेरी आवाज़ याद रखना"];
+/// Said one after the other. They have the sounds and the length that are needed.
+const LESSONS: [&str; 3] = ["आज दूध के दो सौ रुपये दिए हैं, लिख लो भाई", "टेबल चार पर दो समोसे और एक मसाला चाय दे देना", "नमस्ते, मैं यहाँ काम पर हूँ, मेरी आवाज़ याद रखना"];
 
 pub fn staff_sheet(app: App, s: Staff) -> impl IntoView {
     app.note.set(Default::default());
@@ -88,16 +88,16 @@ pub fn voice_sheet(app: App, s: Staff) -> impl IntoView {
     let busy = move || app.busy.get() || matches!(app.voice.get(), Voice::Listening | Voice::Thinking);
     view! {
         <div class="stack">
-            <h2>{format!("Teach Partner the voice of {}", s.name)}</h2>
+            <h2>{format!("Teach BolPOS the voice of {}", s.name)}</h2>
             <Show when=move || ready.get() fallback=move || view! {
-                <p>"To tell voices apart, Partner needs one small download, about 28 MB. After that it works without internet."</p>
+                <p>"To tell voices apart, this computer needs one small download, about 28 MB. After that it works without internet."</p>
                 {move || if let Voice::Downloading(n, all) = app.voice.get() {
                     Some(view! { <p>{format!("{n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> })
                 } else {
                     None
                 }}
             }>
-                <p>{format!("{} presses the button and says each sentence in a normal voice, standing where staff will talk to Partner.", s.name.clone())}</p>
+                <p>{format!("{} presses the button and says each sentence in a normal voice, standing where staff will use the microphone.", s.name.clone())}</p>
                 <ol class="lessons">{LESSONS.iter().enumerate().map(|(i, l)| view! { <li class:done=move || { prints.with(|p| p.len()) > i } class:now=move || prints.with(|p| p.len()) == i>{*l}</li> }).collect_view()}</ol>
                 <p class="note">"The recording is not kept. This computer saves only numbers that describe the voice, and forgets them when you remove the person. Please ask the person first."</p>
             </Show>
@@ -140,16 +140,17 @@ pub fn StaffPage(app: App) -> impl IntoView {
             <header>
                 <h1>"Staff"</h1>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Staff(Staff::default())))>"+ Staff member"</button>
+                <button class="quiet" on:click=move |_| said::ask_pin(app)>"Owner's PIN"</button>
             </header>
             {status(app)}
             <div class="list">
-                <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here. Partner can then tell who is speaking."</p></Show>
+                <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here. The app can then tell who is speaking."</p></Show>
                 <For each=move || book.get().staff key=|s| format!("{s:?}") let:s>
                     {
                         let (a, b) = (s.clone(), s.clone());
                         view! {
                             <div class="entry">
-                                <div><b>{s.name}</b><small>{if s.known { "Partner knows this voice" } else { "Partner does not know this voice yet" }}</small></div>
+                                <div><b>{s.name}</b><small>{if s.known { "BolPOS knows this voice" } else { "BolPOS does not know this voice yet" }}</small></div>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Staff(a.clone())))>"Edit"</button>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Voice(b.clone())))>{if s.known { "Teach again" } else { "Teach voice" }}</button>
                             </div>
@@ -157,20 +158,22 @@ pub fn StaffPage(app: App) -> impl IntoView {
                     }
                 </For>
             </div>
-            <h2>"Told to Partner today"</h2>
+            <h2>"Said today"</h2>
             <div class="list">
-                <Show when=move || book.with(|b| b.said.is_empty())><p class="none">"Nothing yet. Staff can say: “Hey Partner, दूध के दो सौ रुपये दिए”"</p></Show>
+                <Show when=move || book.with(|b| b.said.is_empty())><p class="none">"Nothing yet. Press the microphone and say: “दूध के दो सौ रुपये दिए”"</p></Show>
                 <For each=move || book.get().said key=|t| format!("{t:?}") let:t>
                     {
                         let state = match t.state.as_str() {
-                            "saved" => "Saved as an expense",
+                            "saved" => "Saved",
+                            "owner" => "Waiting for the owner",
                             "dropped" => "Not saved",
                             "asked" | "counter" => "Waiting for a yes",
                             _ => "",
                         };
                         view! {
                             <div class="entry">
-                                <div><b>{if t.who.is_empty() { "Unknown voice".to_owned() } else { t.who }}{format!(": “{}”", t.text)}</b><small>{t.time}{(!state.is_empty()).then(|| format!(", {state}"))}</small></div>
+                                <div><b>{if t.who.is_empty() { "Somebody".to_owned() } else { t.who.clone() }}{format!(": “{}”", t.text)}</b><small>{t.time.clone()}{(!state.is_empty()).then(|| format!(", {state}"))}</small></div>
+                                {t.photo.then(|| { let whole = t.clone(); view! { <button on:click=move |_| app.sheet.set(Some(Sheet::KeptPhoto(whole.clone())))>"Photo"</button> } })}
                                 {(t.amount > 0).then(|| view! { <span class="money">{rupees(t.amount)}</span> })}
                             </div>
                         }

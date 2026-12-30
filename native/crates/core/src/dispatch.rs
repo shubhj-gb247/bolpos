@@ -75,7 +75,7 @@ impl Shop {
             order_text(id: i64) => s.order_text(id);
             cancel_order(id: i64) => s.cancel_order(id);
             receive_order(id: i64, came: Vec<Came>, paid: Paise, mode: PayMode) => s.receive_order(id, &came, paid, mode);
-            receive_bill(bill: SupplierBill, paid: Paise, mode: PayMode) => s.receive_bill(&bill, paid, mode);
+            receive_bill(bill: SupplierBill, paid: Paise, mode: PayMode, said: String, staff: i64, photo: String) => s.receive_bill(&bill, paid, mode, &said, staff, &photo);
             pay_vendor(id: i64, amount: Paise, mode: PayMode) => s.pay_vendor(id, amount, mode);
 
             staff() => s.staff();
@@ -84,10 +84,17 @@ impl Shop {
             learn_voice(id: i64, prints: Vec<Vec<f32>>) => s.learn_voice(id, &prints);
             knows_voices() => s.knows_voices();
             told() => s.told();
-            ask_counter(id: i64, wrong_name: bool) => s.ask_counter(id, wrong_name);
+            speak(text: String, current: String, voice: Option<Vec<f32>>) => s.speak(&text, &current, voice.as_deref());
+            save_noted(noted: Noted, photo: String, no_bill: bool) => s.save_noted(&noted, &photo, no_bill);
+            goods_waiting() => s.goods_waiting();
+            settle_goods(id: i64, keep: bool, pin: String) => s.settle_goods(id, keep, &pin);
+            has_owner_pin() => s.has_owner_pin();
+            save_owner_pin(old: String, new: String) => s.save_owner_pin(&old, &new);
+            set_price(id: i64, price: Paise) => s.set_price(id, price);
+            said_photo(id: i64) => s.said_photo(id);
             settle_told(id: i64, keep: bool, staff: Option<i64>) => s.settle_told(id, keep, staff);
 
-            partner_hear(text: String, called: bool, asked: Asked, voice: Option<Vec<f32>>) => s.partner_hear(&text, called, asked, voice.as_deref());
+            partner_hear(text: String, called: bool, asked: Asked) => s.partner_hear(&text, called, asked);
             partner_price(items: Vec<(i64, i64)>) => s.partner_price(&items);
             partner_order(items: Vec<(i64, i64)>, cash: bool, after: Option<i64>) => s.partner_order(&items, cash, after);
             partner_customer(id: i64, name: String, phone: String) => s.partner_customer(id, &name, &phone);

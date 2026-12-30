@@ -1,5 +1,5 @@
 //! Vendors, purchase orders and what is owed for them.
-use crate::{clock_ms, report, say, settings, stock, Result, Shop};
+use crate::{note, clock_ms, report, say, settings, stock, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -145,7 +145,8 @@ impl Shop {
     }
 
     /// Puts a supplier's bill in stock that nobody ordered here, after a person checked it. What is not paid now is owed.
-    pub fn receive_bill(&mut self, bill: &SupplierBill, paid: Paise, mode: PayMode) -> Result<Outcome> {
+    /// `said` is what was told by voice before, if anything, and `photo` the bill as JPEG in base64.
+    pub fn receive_bill(&mut self, bill: &SupplierBill, paid: Paise, mode: PayMode, said: &str, staff: i64, photo: &str) -> Result<Outcome> {
         self.act(|tx| {
             if bill.lines.is_empty() {
                 return say("There is nothing on this bill to put in stock");
@@ -194,6 +195,10 @@ impl Shop {
             if paid > 0 {
                 pay(tx, vendor, &name, paid, mode)?;
             }
+            if !said.is_empty() {
+                note::somebody(tx, staff)?;
+            }
+            note::log(tx, if said.is_empty() { "Photo of a bill" } else { said }, &format!("{} items from {name}", lines.len()), 0, staff, photo)?;
             let mut note = format!("{} items from {name} are in stock", lines.len());
             if bill.total > paid {
                 note += &format!(". {name} is owed {}", rupees(owed(tx, vendor)?));

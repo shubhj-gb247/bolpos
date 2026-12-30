@@ -50,6 +50,8 @@ pub struct Ingredient {
     pub name: String,
     /// kg, L or pc
     pub unit: String,
+    /// Other names people say, with commas between them.
+    pub aliases: String,
     /// In thousandths of the unit, like `low`.
     pub stock: i64,
     /// Warn at this level. 0 is never.
@@ -127,10 +129,6 @@ pub enum Heard {
     Cash,
     Upi,
     Cancel,
-    /// Money that was spent. Saved only after a yes, or at the counter when `who` is empty.
-    Expense(Told),
-    Yes,
-    No,
     Unclear,
 }
 
@@ -140,7 +138,6 @@ pub enum Asked {
     #[default]
     Nothing,
     CashOrUpi,
-    YesOrNo,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -151,7 +148,7 @@ pub struct Staff {
     pub known: bool,
 }
 
-/// Something said to Partner by staff.
+/// Something staff said.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Told {
     pub id: i64,
@@ -161,8 +158,51 @@ pub struct Told {
     /// What the money was for. Empty when it was not an expense.
     pub what: String,
     pub amount: Paise,
-    /// asked, counter, saved, dropped, or empty when it was not an expense
+    /// asked, counter, owner, saved, dropped, or empty when it was not an expense
     pub state: String,
+    /// There is a photo of the bill.
+    pub photo: bool,
+}
+
+/// One thing that came in, went out or was counted, as it was said.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StockSaid {
+    pub ing: i64,
+    pub name: String,
+    pub unit: String,
+    pub kind: StockMove,
+    pub qty: i64,
+}
+
+/// Stock or money that was told by voice, for a person to check.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Noted {
+    pub text: String,
+    /// What the money was for, when nothing moved.
+    pub what: String,
+    /// Cash that was paid.
+    pub amount: Paise,
+    pub moves: Vec<StockSaid>,
+    /// Who said it. 0 when the voice is not known.
+    pub staff: i64,
+}
+
+/// What a sentence at the main app asks for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Spoken {
+    /// Dishes for a table: the same words go to `run` or `hear`.
+    Order,
+    Answer(String),
+    /// To be checked, and who could have said it.
+    Check(Noted, Vec<Staff>),
+    /// The bill to take money for.
+    Pay(String, PayMode),
+    /// A new price for a dish, to be confirmed.
+    Price { id: i64, name: String, old: Paise, new: Paise },
+    /// A dish to add: its name and price.
+    NewDish(String, Paise),
+    /// The name of a page.
+    Page(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -448,6 +488,8 @@ pub struct Customer {
 pub enum StockMove {
     Received,
     Wasted,
+    /// Taken out by hand, without a bill.
+    Used,
     /// A prep item made in the kitchen.
     Made,
     Counted,
@@ -458,6 +500,7 @@ impl StockMove {
         match self {
             StockMove::Received => "Received",
             StockMove::Wasted => "Wasted",
+            StockMove::Used => "Used",
             StockMove::Made => "Made",
             StockMove::Counted => "Counted",
         }

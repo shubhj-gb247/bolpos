@@ -53,8 +53,8 @@ pub fn move_sheet(app: App, i: Ingredient) -> impl IntoView {
             <h2>{i.name}</h2>
             <p>{format!("{} {} in stock", plain(i.stock, 3), i.unit)}</p>
             {i.batches.into_iter().map(|b| view! { <p class="sum"><span class:bad={b.days <= 2}>{by(&b, &i.unit)}</span><button type="button" class="link" on:click=move |_| app.act("waste_batch", Id { id: b.id }, |_| ())>"Throw away"</button></p> }).collect_view()}
-            {choice(kind, &[first, (StockMove::Wasted, "Wasted"), (StockMove::Counted, "Counted")])}
-            <label for="q_qty">{move || format!("{} ({unit})", match kind.get() { StockMove::Received => "How much came in", StockMove::Made => "How much was made", StockMove::Wasted => "How much was wasted", StockMove::Counted => "How much is really there" })}
+            {choice(kind, &[first, (StockMove::Wasted, "Wasted"), (StockMove::Used, "Used"), (StockMove::Counted, "Counted")])}
+            <label for="q_qty">{move || format!("{} ({unit})", match kind.get() { StockMove::Received => "How much came in", StockMove::Made => "How much was made", StockMove::Wasted => "How much was wasted", StockMove::Used => "How much was used", StockMove::Counted => "How much is really there" })}
                 <input id="q_qty" autofocus inputmode="decimal" autocomplete="off" bind:value=qty /></label>
             <Show when=move || kind.get() == StockMove::Received>{field("Price for all of it ₹ (optional)", "q_price", price)}</Show>
             <Show when=comes_in><label for="q_exp">"Use before (optional)"<input id="q_exp" type="date" bind:value=expires /></label></Show>
@@ -73,6 +73,7 @@ pub fn ingredient_sheet(app: App, i: Ingredient, all: Vec<Ingredient>, vendors: 
     let ings = RwSignal::new(all.into_iter().filter(|o| o.id != i.id).collect::<Vec<_>>());
     let rows = parts(&i.parts, ings);
     let sure = RwSignal::new(false);
+    let aliases = RwSignal::new(i.aliases.clone());
     let id = i.id;
     let save = move |e: SubmitEvent| {
         e.prevent_default();
@@ -90,12 +91,13 @@ pub fn ingredient_sheet(app: App, i: Ingredient, all: Vec<Ingredient>, vendors: 
             }
         }
         let vendor = if made.get() { 0 } else { vendor.get() };
-        app.act("save_ingredient", SaveIngredient { ingredient: Ingredient { id, name: name.get(), unit: unit.get(), stock, low, cost, vendor, makes, parts: recipe, batches: vec![] } }, |_| ());
+        app.act("save_ingredient", SaveIngredient { ingredient: Ingredient { id, name: name.get(), aliases: aliases.get(), unit: unit.get(), stock, low, cost, vendor, makes, parts: recipe, batches: vec![] } }, |_| ());
     };
     view! {
         <form class="stack" on:submit=save>
             <h2>{if new { "New ingredient".into() } else { i.name }}</h2>
             {field("Name", "q_name", name)}
+            {field("Other names people say, with commas (optional)", "q_other", aliases)}
             {new.then(|| view! {
                 <label for="q_unit">"Counted in"<select id="q_unit" on:change:target=move |e| unit.set(e.target().value())><option value="kg">"kg"</option><option value="L">"litre"</option><option value="pc">"piece"</option></select></label>
                 {field("In stock now", "q_now", now)}
@@ -285,6 +287,8 @@ pub fn StockPage(app: App) -> impl IntoView {
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Count(all.get_untracked())))>"Count all"</button>
             </header>
             {status(app)}
+            <p class="hint">"Press the microphone and say: “दस किलो प्याज आया”, “दो लीटर दूध खराब हो गया”, “टमाटर खत्म”, “चीनी कितनी है?”"</p>
+            {said::waiting(app)}
             <div class="list">
                 <Show when=move || rows().is_empty()><p class="none">"Nothing here."</p></Show>
                 <For each=rows key=|i| format!("{i:?}") let:i>

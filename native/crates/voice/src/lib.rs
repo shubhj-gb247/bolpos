@@ -27,7 +27,7 @@ pub struct Listener {
     wanted: AtomicBool,
     ear: Mutex<Option<Arc<OfflineRecognizer>>>,
     people: Mutex<Option<Arc<SpeakerEmbeddingExtractor>>>,
-    /// What Partner heard last, until somebody asks whose voice it was.
+    /// What was heard last, until somebody asks whose voice it was.
     last: Mutex<Vec<f32>>,
 }
 
@@ -103,7 +103,9 @@ impl Listener {
 
     /// Records one order and returns what was said.
     pub fn listen(&self) -> Result<String, String> {
-        self.attend().map(|heard| heard.0)
+        let (text, audio) = self.attend()?;
+        *lock(&self.last) = audio;
+        Ok(text)
     }
 
     /// Records one sentence and returns the print of the voice.
@@ -115,7 +117,7 @@ impl Listener {
         self.print_of(&audio)
     }
 
-    /// The print of the voice that Partner heard last, once.
+    /// The print of the voice that was heard last, once.
     pub fn last_voice(&self) -> Option<Vec<f32>> {
         let audio = std::mem::take(&mut *lock(&self.last));
         if audio.is_empty() { None } else { self.print_of(&audio).ok() }
@@ -174,10 +176,8 @@ impl Listener {
         self.waiting.store(true, Relaxed);
         let said = self.hear(None);
         self.waiting.store(false, Relaxed);
-        Ok(said?.map(|(text, audio)| {
-            *lock(&self.last) = audio;
-            text
-        }))
+        // A customer's voice is not kept, not even for a moment.
+        Ok(said?.map(|heard| heard.0))
     }
 
     fn hear(&self, patience: Option<usize>) -> Result<Option<(String, Vec<f32>)>, String> {

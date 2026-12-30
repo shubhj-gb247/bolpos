@@ -22,7 +22,7 @@ impl Shop {
             }
             match kind {
                 StockMove::Received => receive(tx, id, qty, price, expires)?,
-                StockMove::Wasted => change(tx, id, -qty, kind.label())?,
+                StockMove::Wasted | StockMove::Used => change(tx, id, -qty, kind.label())?,
                 StockMove::Counted => change(tx, id, qty - i.stock, kind.label())?,
                 StockMove::Made => make(tx, &i, qty, expires)?,
             }
@@ -73,7 +73,7 @@ impl Shop {
             if i.makes > 0 && i.parts.is_empty() {
                 return say("Add what it is made from");
             }
-            tx.execute("UPDATE ingredients SET cost = ?, vendor = ?, makes = ? WHERE id = ?", [i.cost, i.vendor, i.makes, id])?;
+            tx.execute("UPDATE ingredients SET cost = ?, vendor = ?, makes = ?, aliases = ? WHERE id = ?", params![i.cost, i.vendor, i.makes, i.aliases.trim(), id])?;
             tx.execute("DELETE FROM prep WHERE made = ?", [id])?;
             if i.makes > 0 {
                 for (ing, qty) in &i.parts {
@@ -110,9 +110,9 @@ impl Shop {
 
 pub(crate) fn all(db: &Connection) -> Result<Vec<Ingredient>> {
     let mut all = db
-        .prepare("SELECT id, name, unit, stock, low, cost, vendor, makes FROM ingredients WHERE NOT gone ORDER BY name COLLATE NOCASE")?
+        .prepare("SELECT id, name, unit, stock, low, cost, vendor, makes, aliases FROM ingredients WHERE NOT gone ORDER BY name COLLATE NOCASE")?
         .query_map([], |r| {
-            Ok(Ingredient { id: r.get(0)?, name: r.get(1)?, unit: r.get(2)?, stock: r.get(3)?, low: r.get(4)?, cost: r.get(5)?, vendor: r.get(6)?, makes: r.get(7)?, ..Default::default() })
+            Ok(Ingredient { id: r.get(0)?, name: r.get(1)?, unit: r.get(2)?, stock: r.get(3)?, low: r.get(4)?, cost: r.get(5)?, vendor: r.get(6)?, makes: r.get(7)?, aliases: r.get(8)?, ..Default::default() })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let today = Local::now().date_naive();

@@ -24,7 +24,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.10.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.11.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -74,6 +74,8 @@ Buy, Bill photo reads a printed or handwritten supplier bill and fills in vendor
 - Tried only with pretended answers so far, not with a real key and real bills.
 
 ## Partner
+Partner is for customers only. Staff use the main app.
+
 It uses this computer's microphone.
 - It listens all the time, on this computer only, and drops everything that does not start with "Hey Partner" or follow a press of its button. The billing microphone button goes first when both want to listen.
 - The spoken order is shown with − and +, then "cash" or "UPI" is said or pressed. A slip marked NOT PAID YET is printed if a printer is chosen.
@@ -83,13 +85,22 @@ It uses this computer's microphone.
 - It speaks its replies when the computer has a Hindi (or English) voice installed. Otherwise it shows them.
 - `crates/core/src/partner.rs` has the rules, `billing/ui/src/partner.rs` the screen.
 
+## Voice first
+The microphone on every page of the main app (or F2) takes orders and everything else. The same words can be typed in the box on the Billing page. Orders go straight on the bill. Everything else is shown first, and one click saves it.
+- Stock: "दस किलो प्याज आया", "डेढ़ लीटर दूध खराब हो गया", "आधा किलो मक्खन इस्तेमाल हुआ", "टमाटर खत्म", "तीन लीटर तेल बचा है", "चीनी कितनी है?". Common ingredients are known by their Hindi names, and each can have more names (Stock, Edit).
+- Goods that came in need a photo of the bill, from a file or the computer's camera. With the online AI set up, the bill is read and compared with what was said, and every difference is shown. Without it, the person compares.
+- Without a bill it is a photo of the goods, and they go in stock when the owner approves on the Stock page. The owner's PIN is set on the Staff page. Until then anybody can approve. Cash paid for such goods counts as an expense at once.
+- Cash expenses: "दूध के दो सौ रुपये दिए".
+- Menu: "मसाला चाय का दाम पैंतीस रुपये करो", "मेन्यू में नया आइटम पनीर रोल एक सौ बीस रुपये".
+- "टेबल चार कैश" opens the payment, "रिपोर्ट दिखाओ" opens a page.
+- Refunds and deleting are not done by voice.
+- Of 92 sentences in 4 computer voices, 83 were understood, 1 gave a wrong dish name to correct on the screen, and 8 were refused. Real people have not been measured yet.
+- `crates/core/src/note.rs` decides what a sentence is about; `moved.rs` reads stock, `spent.rs` money, `dishes.rs` the menu.
+
 ### Staff
-- The Staff page keeps the list. "Teach voice" records three sentences, and Partner then knows the person. CAM++ from 3D-Speaker (Apache 2.0) does this on this computer; voice packs from before 0.9.0 fetch it once (28 MB). Only numbers that describe the voice are saved, no recording, and they are deleted with the person.
-- "Hey Partner, दूध के दो सौ रुपये दिए" is a cash expense. Partner shows the name, the thing and the amount, and saves it after "हाँ" or a press. It then stands in the day report and the shift with the name.
-- A voice it does not know, a wrong name, or no answer within a minute goes to the top of the billing page, where the counter chooses who it was. Nothing is saved without a yes.
-- What staff say to Partner is listed on the Staff page for the day and kept for 90 days. What customers say is not kept.
+- The Staff page keeps the list. "Teach voice" records three sentences, and the app then fills in who is speaking. CAM++ from 3D-Speaker (Apache 2.0) does this on this computer; voice packs from before 0.9.0 fetch it once (28 MB). Only numbers that describe the voice are saved, no recording, and they are deleted with the person.
+- A voice it does not know is chosen from the list. What was said, by whom, and the photo are listed on the Staff page for the day and kept for 90 days.
 - Measured on recordings of 65 Hindi speakers with some noise added, 6 of them as staff: 96 of 100 sentences get the right name, and 6 of 100 from strangers get a name by mistake. That is why the name is always shown. Not yet measured with real people at a counter. It does not guard against somebody playing a recording.
-- `crates/core/src/spent.rs` reads the amounts, `crates/core/src/staff.rs` has the rules.
 
 ## Voice
 - The first press downloads a 230 MB voice pack from Hugging Face, once. After that it works without internet. Recordings stay in memory and are never saved or sent.
@@ -99,8 +110,7 @@ It uses this computer's microphone.
 - To hear it without the app: `cargo run -p bolpos-voice --example hear -- <folder for the voice pack>`.
 
 ## Not here yet
-- Taking dishes away or asking questions by voice.
-- A manager PIN.
+- Taking dishes off a bill by voice.
+- A manager PIN for refunds and discounts.
 - Partner on a Raspberry Pi or Android.
-- Stock updates by voice.
 - The staff, manager and owner apps.

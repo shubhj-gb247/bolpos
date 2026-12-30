@@ -1,4 +1,4 @@
-// Opens the built Windows app and takes one typed order to payment, one spoken order, one through Partner to the token display, and an expense told by staff.
+// Opens the built Windows app and takes one typed order to payment, one spoken order, one through Partner to the token display, an expense told by staff, and goods without a bill.
 // node smoke.mjs <bolpos-billing.exe> <screenshot.png>   (needs playwright-core)
 import {execFileSync, spawn} from "node:child_process";
 import {copyFileSync, existsSync, writeFileSync} from "node:fs";
@@ -36,7 +36,7 @@ try {
   await page.getByText("T4: 2 × Masala Chai, 1 × Paneer Tikka").waitFor({timeout: 60000});
   await page.locator(".total", {hasText: "₹294"}).waitFor();
 
-  // Partner learns a voice: "Hey Partner, safai wale ko sadhe teen sau rupaye diye", three times.
+  // The app learns a voice: "Hey Partner, safai wale ko sadhe teen sau rupaye diye", three times.
   await page.getByRole("button", {name: "Staff", exact: true}).click();
   await page.getByRole("button", {name: "+ Staff member"}).click();
   await page.getByLabel("Name").fill("Ramesh");
@@ -44,7 +44,7 @@ try {
   await page.getByRole("button", {name: "Teach voice"}).click();
   say("expense.wav");
   for (const n of [1, 2, 3]) await page.getByRole("button", {name: `Say sentence ${n}`}).click({timeout: 60000});
-  await page.getByText("Partner knows this voice").waitFor({timeout: 60000});
+  await page.getByText("BolPOS knows this voice").waitFor({timeout: 60000});
   await page.getByRole("button", {name: "Billing", exact: true}).click();
 
   // A customer at Partner: "Hey Partner, do samose aur ek masala chai dena", cash, then the token.
@@ -74,19 +74,35 @@ try {
   const board = browser.contexts()[0].waitForEvent("page");
   await page.getByRole("button", {name: "Open Token display"}).click();
   await (await board).getByText("P1", {exact: true}).waitFor({timeout: 60000});
-  // The same voice tells Partner about money it spent.
-  say("expense.wav");
-  await partner.getByText("₹350").waitFor();
-  await partner.getByText("Ramesh", {exact: true}).waitFor();
   await partner.screenshot({path: shot});
+  // The same voice tells the main app about money it spent.
+  await page.getByRole("button", {name: "Billing", exact: true}).click();
+  say("expense.wav");
+  await page.getByRole("button", {name: "Speak an order"}).click();
+  await page.getByText("Is this right?").waitFor({timeout: 60000});
   writeFileSync(said, quiet);
-  await partner.waitForTimeout(12000);
-  await partner.getByRole("button", {name: "हाँ, लिख लीजिए"}).click();
+  if (await page.getByLabel("Cash paid ₹").inputValue() !== "350") throw new Error("The amount was not understood");
+  if (await page.getByLabel("Said by").locator("option:checked").textContent() !== "Ramesh") throw new Error("The voice was not known");
+  await page.getByRole("button", {name: "Yes, save"}).click();
+  await page.getByText("₹350 saved").first().waitFor();
+  // Goods without a bill, typed, with a photo, and approved.
+  await page.getByLabel("Type an order").fill("10 kg pyaaz aaya hai");
+  await page.getByRole("button", {name: "Add", exact: true}).click();
+  await page.getByLabel("Said by").selectOption({label: "Ramesh"});
+  await page.locator("#b_file").setInputFiles(path.resolve("billing/src-tauri/icons/icon.png"));
+  await page.getByAltText("The photo you added").waitFor();
+  await page.getByLabel(/There is no bill/).check();
+  await page.getByRole("button", {name: "Send to the owner"}).click();
+  await page.getByRole("button", {name: "Stock", exact: true}).click();
+  await page.getByRole("button", {name: "Owner: look"}).click();
+  await page.getByAltText("The photo that was added").waitFor();
+  await page.getByRole("button", {name: "Approve"}).click();
+  await page.getByText("Onion 10 kg received. In stock now").first().waitFor();
   await page.getByRole("button", {name: "Report", exact: true}).click();
   await page.getByText(/, Cash, Ramesh/).waitFor();
   const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");
   if (!existsSync(db)) throw new Error("No database at " + db);
-  console.log("Typed order paid and saved, spoken order understood, Partner gave a token, the token display shows it, an expense was saved for the voice that told it");
+  console.log("Typed order paid and saved, spoken order understood, Partner gave a token, the token display shows it, an expense was saved for the voice that told it, goods without a bill were approved");
 } catch (e) {
   // Show what was really on the screen: the page if we reached it, otherwise the whole desktop.
   const last = page?.context().pages().at(-1);

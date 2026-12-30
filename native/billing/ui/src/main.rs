@@ -9,6 +9,7 @@ mod partner;
 mod photo;
 mod printing;
 mod report;
+mod said;
 mod screens;
 mod shift;
 mod staff;
@@ -28,8 +29,8 @@ extern "C" {
 
 /// What this computer does itself. Everything else goes to the shop's data, which can be on another computer.
 const OWN: &[&str] = &[
-    "send_order", "partner_hear", "link", "devices", "add_device", "remove_device", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
-    "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "voice", "voice_download", "listen", "listen_stop",
+    "send_order", "link", "devices", "add_device", "remove_device", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
+    "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "speak", "voice", "voice_download", "listen", "listen_stop",
 ];
 
 #[derive(Serialize)]
@@ -143,7 +144,16 @@ enum Sheet {
     Ai(bool),
     Photo,
     /// What was read, the photo, and what the lines can go into.
-    Check(SupplierBill, String, Vec<Ingredient>, Vec<Vendor>),
+    Check(SupplierBill, photo::Shot, Vec<Ingredient>, Vec<Vendor>, Option<(Noted, Vec<Staff>)>),
+    /// Stock or money that was said, and who could have said it.
+    Noted(Noted, Vec<Staff>),
+    /// A dish, its price now and the new one.
+    Price(i64, String, Paise, Paise),
+    /// Goods without a bill, for the owner.
+    Goods(Told),
+    KeptPhoto(Told),
+    /// Whether there is one already.
+    OwnerPin(bool),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -169,6 +179,8 @@ struct App {
     sheet: RwSignal<Option<Sheet>>,
     busy: RwSignal<bool>,
     voice: RwSignal<Voice>,
+    /// What is typed, or was heard.
+    text: RwSignal<String>,
 }
 
 impl App {
@@ -181,6 +193,7 @@ impl App {
             sheet: RwSignal::new(None),
             busy: RwSignal::new(false),
             voice: RwSignal::new(Voice::Missing),
+            text: RwSignal::new(String::new()),
         };
         app.watch_voice();
         app.watch_changes();
@@ -222,7 +235,7 @@ impl App {
     }
 
     /// The microphone button: starts listening, or ends it early.
-    fn mic(self, text: RwSignal<String>) {
+    fn mic(self) {
         match self.voice.get_untracked() {
             Voice::Missing => self.sheet.set(Some(Sheet::GetVoice)),
             Voice::Listening => spawn_local(async { let _ = call::<()>("listen_stop", Nothing {}).await; }),
@@ -234,11 +247,7 @@ impl App {
                     let said = call::<String>("listen", Nothing {}).await;
                     self.voice.set(Voice::Ready);
                     match said {
-                        // If the order is refused, what was heard stays in the box to be corrected.
-                        Ok(said) => {
-                            text.set(said.clone());
-                            self.act("hear", Run { text: said, current: self.open.get_untracked() }, move |ok| if ok { text.set(String::new()) });
-                        }
+                        Ok(said) => self.understand(said, true),
                         Err(e) => self.note.set((e, true)),
                     }
                 });
@@ -365,6 +374,10 @@ fn Billing() -> impl IntoView {
     screens::follow(app);
     // A barcode scanner types like a keyboard, whatever was touched last.
     let keys = window_event_listener(leptos::ev::keydown, move |e| {
+        if e.key() == "F2" && app.sheet.with_untracked(Option::is_none) {
+            e.prevent_default();
+            return app.mic();
+        }
         let typing = document().active_element().is_some_and(|a| matches!(a.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"));
         if app.page.get_untracked() == Page::Billing && app.sheet.with_untracked(Option::is_none) && !typing && !e.ctrl_key() && !e.alt_key() && e.key().chars().count() == 1 && e.key() != " " {
             if let Some(say) = document().get_element_by_id("say").and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok()) {
@@ -373,34 +386,13 @@ fn Billing() -> impl IntoView {
         }
     });
     on_cleanup(move || keys.remove());
-    let text = RwSignal::new(String::new());
-    let run = move |e: SubmitEvent| {
-        e.prevent_default();
-        if !text.with(|t| t.trim().is_empty()) {
-            // A refused order stays in the box to be corrected.
-            app.act("run", Run { text: text.get(), current: app.open.get() }, move |ok| if ok { text.set(String::new()) });
-        }
-    };
-
     view! {
         <div class="app" class:away=move || app.page.get() != Page::Billing>
             <main>
                 {nav(app)}
                 <header>
                     <h1>{move || app.state.with(|s| s.settings.name.clone())}</h1>
-                    <form class="say" on:submit=run>
-                        <input id="say" aria-label="Type an order" autocomplete="off" placeholder="Speak or type: table 4 two masala chai" bind:value=text />
-                        <button>"Add"</button>
-                        <button type="button" class="mic" class:live=move || app.voice.get() == Voice::Listening disabled=move || app.voice.get() == Voice::Thinking
-                            aria-label=move || if app.voice.get() == Voice::Listening { "Stop listening" } else { "Speak an order" } on:click=move |_| app.mic(text)>
-                            {move || match app.voice.get() {
-                                Voice::Listening => view! { <span>"Listening…"</span> }.into_any(),
-                                Voice::Thinking => view! { <span>"One moment…"</span> }.into_any(),
-                                Voice::Downloading(n, all) if all > 0 => view! { <span>{n * 100 / all}"%"</span> }.into_any(),
-                                _ => view! { <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg> }.into_any(),
-                            }}
-                        </button>
-                    </form>
+                    {said::bar(app, "Speak or type: table 4 two masala chai, 10 kilo pyaaz aaya")}
                 </header>
                 {partner::waiting(app)}
                 {partner::told(app)}
@@ -457,18 +449,20 @@ fn Billing() -> impl IntoView {
     }
 }
 
+const PAGES: [(Page, &str); 10] = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
+
 /// The row of pages at the top of every page.
 fn nav(app: App) -> impl IntoView {
-    let pages = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
     if devices::role() == Some(Role::Kitchen) {
         return view! { <nav><button class="last" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer"</button></nav> }.into_any();
     }
     view! {
         <nav>
-            {pages.map(|(p, name)| view! {
+            {PAGES.map(|(p, name)| view! {
                 <button class:on=move || app.page.get() == p aria-current=move || (app.page.get() == p).then_some("page") on:click=move |_| app.go(p)>{name}</button>
             }).collect_view()}
             <button class="last" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
+            {move || (app.page.get() != Page::Billing).then(|| said::mic(app))}
         </nav>
     }.into_any()
 }
@@ -553,7 +547,7 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
                     Sheet::Pay(mode, order) => pay_sheet(app, mode, order).into_any(),
                     Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
@@ -587,7 +581,12 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::ThisDevice => devices::this_sheet(app).into_any(),
                     Sheet::Ai(has) => devices::ai_sheet(app, has).into_any(),
                     Sheet::Photo => photo::photo_sheet(app).into_any(),
-                    Sheet::Check(b, picture, stock, vendors) => photo::check_sheet(app, b, picture, stock, vendors).into_any(),
+                    Sheet::Check(b, shot, stock, vendors, said) => photo::check_sheet(app, b, shot, stock, vendors, said).into_any(),
+                    Sheet::Noted(n, people) => said::noted_sheet(app, n, people).into_any(),
+                    Sheet::Price(id, name, old, new) => said::price_sheet(app, id, name, old, new).into_any(),
+                    Sheet::Goods(t) => said::goods_sheet(app, t).into_any(),
+                    Sheet::KeptPhoto(t) => said::photo_sheet(app, t).into_any(),
+                    Sheet::OwnerPin(has) => said::pin_sheet(app, has).into_any(),
                     Sheet::Settings(s) => settings_sheet(app, s).into_any(),
                 })}
             </dialog>

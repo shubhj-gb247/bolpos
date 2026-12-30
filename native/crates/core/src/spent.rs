@@ -1,6 +1,6 @@
 //! "दूध के दो सौ रुपये दिए": what the money was for, and how much.
 use crate::{command::words, spoken};
-use bolpos_types::Paise;
+use bolpos_types::{fixed, Paise};
 
 const NUMBERS: &[(i64, &str)] = &[
     (1, "एक वन"), (2, "दो टू"), (3, "तीन थ्री"), (4, "चार फोर"), (5, "पांच फाइव"), (6, "छह छः छे सिक्स"), (7, "सात सेवन"), (8, "आठ एट"), (9, "नौ नाइन"), (10, "दस टेन"),
@@ -128,6 +128,44 @@ pub(crate) fn read_expense(text: &str) -> Option<(String, Paise)> {
     };
     let what = [trim((0..from).collect()), trim((to..words.len()).collect())].join(" ").trim().to_owned();
     (!what.is_empty() && what.chars().count() <= 60).then_some((what, paise))
+}
+
+pub(crate) fn rupees_word(word: &str) -> bool {
+    word == "₹" || (word.parse::<i64>().is_err() && read(word) == Word::Rupees)
+}
+
+/// Typed in Latin letters. By sound too much would be a number: "the" is close to three.
+fn latin(word: &str) -> Word {
+    match word {
+        "hundred" | "sau" => Word::Hundred,
+        "thousand" | "hazar" | "hazaar" => Word::Thousand,
+        _ => crate::command::number(word).map_or(Word::Other, |n| Word::Number(n * 4)),
+    }
+}
+
+/// The number these words start with, in thousandths, and how many words it takes. The number is None when it is not clear.
+pub(crate) fn number_at(words: &[String]) -> Option<(Option<i64>, usize)> {
+    let first = words.first()?;
+    let next = words.get(1).map(String::as_str).unwrap_or_default();
+    if first.contains('.') {
+        return Some((fixed(first, 3), 1));
+    }
+    match first.as_str() {
+        "पर" | "पे" => return None, // sounds like "four"
+        "आधा" | "आधी" | "आधे" | "half" | "aadha" | "adha" => return Some((Some(500), 1)),
+        "पौन" | "पौना" => return Some((Some(750), 1)),
+        // Without a unit it is bread.
+        "पाव" | "पाँव" | "paav" | "pav" if any(next, "किलो लीटर kilo kg") => return Some((Some(250), 1)),
+        "एक" if next == "पाव" => return Some((Some(250), 2)),
+        _ => {}
+    }
+    let run: Vec<Word> = words.iter().map(|w| if w.starts_with(|c: char| c.is_ascii_alphabetic()) { latin(w) } else { read(w) }).take_while(|w| !matches!(w, Word::Rupees | Word::Other)).collect();
+    match run.as_slice() {
+        [] => None,
+        // "सवा किलो"
+        [Word::Plus(q)] => Some((Some((4 + q) * 250), 1)),
+        _ => Some((amount(&run).map(|paise| paise * 10), run.len())),
+    }
 }
 
 #[cfg(test)]

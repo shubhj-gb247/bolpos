@@ -1,7 +1,6 @@
-//! The people who work here, telling them apart by voice, and expenses they tell Partner.
+//! The people who work here, and telling them apart by voice.
 use crate::{bills::day, clock_ms, report, say, Result, Shop};
 use bolpos_types::*;
-use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// How alike two voices must be (1 is the same). Measured with 65 Hindi speakers, 6 of them as staff:
@@ -9,9 +8,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 const SAME: f32 = 0.52;
 /// Recordings used to learn one voice.
 const LESSONS: usize = 3;
-/// How long Partner waits for a yes before the counter is asked instead.
-const PATIENCE: i64 = 60_000;
-const MONTHS: i64 = 90 * 24 * 3_600_000;
 
 fn alike(a: &[f32], b: &[f32]) -> f32 {
     let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f32>();
@@ -28,7 +24,7 @@ fn voices(db: &Connection) -> Result<Vec<(i64, String, Vec<f32>)>> {
 }
 
 /// Whose voice this is, if it is one of the staff.
-fn whose(db: &Connection, voice: &[f32]) -> Result<Option<(i64, String)>> {
+pub(crate) fn whose(db: &Connection, voice: &[f32]) -> Result<Option<(i64, String)>> {
     let best = voices(db)?.into_iter().map(|(id, name, v)| (alike(&v, voice), id, name)).max_by(|a, b| a.0.total_cmp(&b.0));
     Ok(best.filter(|b| b.0 >= SAME).map(|b| (b.1, b.2)))
 }
@@ -97,46 +93,9 @@ impl Shop {
         Ok(!voices(&self.db)?.is_empty())
     }
 
-    /// Writes down what a member of staff said. An expense also waits for a yes: here from staff, at the counter from anybody else.
-    pub(crate) fn note_said(&mut self, text: &str, voice: Option<&[f32]>, spent: Option<(String, Paise)>, is_order: bool) -> Result<Option<Told>> {
-        let who = match voice {
-            Some(v) => whose(&self.db, v)?,
-            None => None,
-        };
-        // "पचास रुपये वाली चाय" from a customer is an order. From staff it is money, and they are asked.
-        let spent = spent.filter(|_| !is_order || who.is_some());
-        if who.is_none() && spent.is_none() {
-            return Ok(None); // customers are not written down
-        }
-        let now = Local::now().timestamp_millis();
-        let state = match (&spent, &who) {
-            (None, _) => "",
-            (_, Some(_)) => "asked",
-            (_, None) => "counter",
-        };
-        let (what, amount) = spent.unwrap_or_default();
-        // Said twice because the first time was not answered: still one expense.
-        let again = "UPDATE said SET at = ?1, staff = ?2, text = ?3, state = ?4 WHERE id = (SELECT id FROM said WHERE what = ?5 AND amount = ?6 AND state IN ('asked', 'counter') AND at > ?1 - 120000 AND ?5 <> '') RETURNING id";
-        let args = params![now, who.as_ref().map(|w| w.0), text, state, what, amount];
-        if let Some(id) = self.db.query_row(again, args, |r| r.get(0)).optional()? {
-            return Ok(Some(Told { id, what, amount, who: who.map(|w| w.1).unwrap_or_default(), ..Default::default() }));
-        }
-        self.db.execute("DELETE FROM said WHERE at < ?", [now - MONTHS])?;
-        self.db.execute("INSERT INTO said (at, staff, text, what, amount, state) VALUES (?, ?, ?, ?, ?, ?)", params![now, who.as_ref().map(|w| w.0), text, what, amount, state])?;
-        Ok(Some(Told { id: self.db.last_insert_rowid(), what, amount, who: who.map(|w| w.1).unwrap_or_default(), ..Default::default() }))
-    }
-
-    /// Expenses that the counter must look at: a voice Partner did not know, or nobody said yes.
+    /// Expenses told to Partner before 0.11.0, which nobody has settled yet.
     pub fn told(&self) -> Result<Vec<Told>> {
-        said(&self.db, "(s.state = 'counter' OR (s.state = 'asked' AND s.at < ?1))", Local::now().timestamp_millis() - PATIENCE)
-    }
-
-    /// "That is not me", or no answer: the counter decides.
-    pub fn ask_counter(&mut self, id: i64, wrong_name: bool) -> Result<Outcome> {
-        self.act(|tx| {
-            tx.execute("UPDATE said SET state = 'counter', staff = CASE WHEN ? THEN NULL ELSE staff END WHERE id = ? AND state = 'asked'", params![wrong_name, id])?;
-            Ok(Outcome::default())
-        })
+        said(&self.db, "s.state IN ('asked', 'counter') AND s.at > ?1", 0)
     }
 
     /// Saves the expense that Partner heard, or drops it. `staff` is who the counter says it was.
@@ -162,11 +121,11 @@ impl Shop {
 }
 
 /// `filter` uses ?1. The newest first.
-fn said(db: &Connection, filter: &str, value: i64) -> Result<Vec<Told>> {
+pub(crate) fn said(db: &Connection, filter: &str, value: i64) -> Result<Vec<Told>> {
     Ok(db
-        .prepare_cached(&format!("SELECT s.id, s.at, s.text, s.what, s.amount, s.state, f.name FROM said s LEFT JOIN staff f ON f.id = s.staff WHERE {filter} ORDER BY s.id DESC LIMIT 200"))?
+        .prepare_cached(&format!("SELECT s.id, s.at, s.text, s.what, s.amount, s.state, f.name, EXISTS (SELECT 1 FROM photos WHERE said = s.id) FROM said s LEFT JOIN staff f ON f.id = s.staff WHERE {filter} ORDER BY s.id DESC LIMIT 200"))?
         .query_map([value], |r| {
-            Ok(Told { id: r.get(0)?, time: clock_ms(r.get(1)?), text: r.get(2)?, what: r.get(3)?, amount: r.get(4)?, state: r.get(5)?, who: r.get::<_, Option<String>>(6)?.unwrap_or_default() })
+            Ok(Told { id: r.get(0)?, time: clock_ms(r.get(1)?), text: r.get(2)?, what: r.get(3)?, amount: r.get(4)?, state: r.get(5)?, who: r.get::<_, Option<String>>(6)?.unwrap_or_default(), photo: r.get(7)? })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }

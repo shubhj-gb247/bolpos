@@ -37,12 +37,12 @@ fn send_order(till: At, id: i64) -> Reply<()> {
     open::that_detached(link).map_err(|e| format!("WhatsApp could not be opened: {e}"))
 }
 
+/// What a sentence asks for. When it was said aloud, the voice tells who it was.
 #[tauri::command(async)]
-fn partner_hear(till: At, ear: Ear, text: String, called: bool, asked: Asked) -> Reply<Heard> {
-    // Whose voice it was takes a moment, so billing is not held up by it. The recording stays on this computer.
-    let known = (called || bolpos_core::after_partner(&text).is_some()) && till.ask("knows_voices", json!({}))?;
-    let voice = if known { ear.last_voice() } else { None };
-    till.ask("partner_hear", json!({ "text": text, "called": called, "asked": asked, "voice": voice }))
+fn speak(till: At, ear: Ear, text: String, current: String, aloud: bool) -> Reply<Spoken> {
+    // The recording stays on this computer. Taking it also forgets it.
+    let voice = if aloud && till.ask("knows_voices", json!({}))? { ear.last_voice() } else { None };
+    till.ask("speak", json!({ "text": text, "current": current, "voice": voice }))
 }
 
 /// What this computer is, asked once at the start.
@@ -219,7 +219,7 @@ pub fn start() {
                 w.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![shop, send_order, partner_hear, link, devices, add_device, remove_device, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

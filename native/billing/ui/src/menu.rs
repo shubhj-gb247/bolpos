@@ -127,7 +127,7 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
 
     let code = RwSignal::new(d.barcode.clone());
     let (name, cat, aliases) = (RwSignal::new(d.name.clone()), RwSignal::new(d.cat), RwSignal::new(d.aliases));
-    let price = RwSignal::new(if id == 0 { String::new() } else { plain(d.price, 2) });
+    let price = RwSignal::new(if d.price == 0 { String::new() } else { plain(d.price, 2) });
     let gst = RwSignal::new(d.gst.to_string());
     let mut rates = vec![0, 5, 18, 40];
     if !rates.contains(&d.gst) {

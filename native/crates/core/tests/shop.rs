@@ -467,11 +467,11 @@ fn partner_takes_an_order() {
     let mut s = shop.state().unwrap().settings;
     s.upi = "cafe@upi".into();
     shop.save_settings(s).unwrap();
-    assert_eq!(shop.partner_hear("एक चाय देना", false, Asked::Nothing, None).unwrap(), Heard::NotMe);
-    assert_eq!(shop.partner_hear("हे पार्टनर", false, Asked::Nothing, None).unwrap(), Heard::Hello);
-    assert_eq!(shop.partner_hear("कैश", false, Asked::Nothing, None).unwrap(), Heard::NotMe);
-    assert_eq!(shop.partner_hear("कैश", false, Asked::CashOrUpi, None).unwrap(), Heard::Cash);
-    let Heard::Order { items, .. } = shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, None).unwrap() else { panic!() };
+    assert_eq!(shop.partner_hear("एक चाय देना", false, Asked::Nothing).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("हे पार्टनर", false, Asked::Nothing).unwrap(), Heard::Hello);
+    assert_eq!(shop.partner_hear("कैश", false, Asked::Nothing).unwrap(), Heard::NotMe);
+    assert_eq!(shop.partner_hear("कैश", false, Asked::CashOrUpi).unwrap(), Heard::Cash);
+    let Heard::Order { items, .. } = shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing).unwrap() else { panic!() };
     let price = shop.partner_price(&items).unwrap();
     assert_eq!((price.lines[0].name.as_str(), price.totals.total), ("Cold Drink", 4200));
     assert!(shop.partner_orders().unwrap().is_empty(), "nothing is saved yet");
@@ -504,7 +504,7 @@ fn partner_takes_an_order() {
     // What has run out is not taken.
     let bottle = ing(&shop, "Cold drink bottle").id;
     shop.move_stock(bottle, StockMove::Counted, 0).unwrap();
-    assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, None).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
+    assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
     assert!(shop.partner_order(&items, true, None).is_err());
 }
 
@@ -559,15 +559,15 @@ fn barcodes() {
 }
 
 #[test]
-fn staff_tell_partner_about_expenses() {
+fn said_to_the_main_app() {
     let mut shop = Shop::in_memory().unwrap();
-    let told = |h| if let Heard::Expense(t) = h { t } else { panic!("{h:?}") };
+    let check = |s: Spoken| if let Spoken::Check(n, _) = s { n } else { panic!("{s:?}") };
+    let left = |shop: &Shop, name: &str| shop.stock().unwrap().iter().find(|i| i.name == name).unwrap().stock;
     let milk = "हे पार्टनर दूध के दो सौ रुपये दिए";
-    // Nobody is on the staff list yet, so the counter only says yes.
-    let t = told(shop.partner_hear(milk, false, Asked::Nothing, None).unwrap());
-    assert_eq!((t.what.as_str(), t.amount, t.who.as_str(), shop.told().unwrap().len()), ("दूध", 20000, "", 1));
-    shop.settle_told(t.id, true, None).unwrap();
-    assert!(shop.settle_told(t.id, true, None).is_err());
+    // Nobody is on the staff list yet, so nobody has to be chosen.
+    let n = check(shop.speak(milk, "T1", None).unwrap());
+    assert_eq!((n.what.as_str(), n.amount, n.staff), ("दूध", 20000, 0));
+    shop.save_noted(&n, "", false).unwrap();
 
     shop.save_staff(0, "Ramesh").unwrap();
     shop.save_staff(0, "Sita").unwrap();
@@ -581,35 +581,74 @@ fn staff_tell_partner_about_expenses() {
     shop.learn_voice(ramesh, &[r.clone(), vec![2.0, 0.3, 0.1], r.clone()]).unwrap();
     shop.learn_voice(sita, &[s.clone(), s.clone(), s.clone()]).unwrap();
 
-    // A known voice says yes on Partner.
-    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap());
-    assert_eq!(t.who, "Ramesh");
-    assert!(shop.told().unwrap().is_empty());
-    assert_eq!(shop.partner_hear("हाँ सही है", false, Asked::YesOrNo, None).unwrap(), Heard::Yes);
-    shop.settle_told(t.id, true, None).unwrap();
-    // The wrong name: the counter must choose the right one.
-    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap());
-    shop.ask_counter(t.id, true).unwrap();
-    assert!(shop.settle_told(t.id, true, None).is_err());
-    shop.settle_told(t.id, true, Some(sita)).unwrap();
-    // An unknown voice goes to the counter, which drops it.
-    let t = told(shop.partner_hear(milk, false, Asked::Nothing, Some(&stranger)).unwrap());
-    assert_eq!(shop.told().unwrap()[0].id, t.id);
-    assert_eq!(told(shop.partner_hear(milk, false, Asked::Nothing, Some(&stranger)).unwrap()).id, t.id); // said again
-    shop.settle_told(t.id, false, None).unwrap();
-    assert!(shop.told().unwrap().is_empty());
+    let n = check(shop.speak(milk, "T1", Some(&r)).unwrap());
+    assert_eq!(n.staff, ramesh);
+    shop.save_noted(&n, "", false).unwrap();
+    // A strange voice: somebody must be chosen.
+    let mut n = check(shop.speak(milk, "T1", Some(&stranger)).unwrap());
+    assert_eq!(shop.save_noted(&n, "", false).unwrap_err().to_string(), "Choose who said it");
+    n.staff = sita;
+    shop.save_noted(&n, "", false).unwrap();
+    let day = shop.report(0).unwrap();
+    assert_eq!((day.expenses, day.spent.iter().map(|e| e.who.as_str()).collect::<Vec<_>>()), (60000, vec!["", "Ramesh", "Sita"]));
 
-    let spent = shop.report(0).unwrap();
-    assert_eq!((spent.expenses, spent.spent.iter().map(|e| e.who.as_str()).collect::<Vec<_>>()), (60000, vec!["", "Ramesh", "Sita"]));
-    // Orders by staff are written down with the name, and those of customers are not.
-    let before = shop.staff().unwrap().said.len();
-    shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, Some(&stranger)).unwrap();
-    assert_eq!(shop.staff().unwrap().said.len(), before);
-    assert!(matches!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, Asked::Nothing, Some(&s)).unwrap(), Heard::Order { .. }));
-    assert_eq!(shop.staff().unwrap().said[0].who, "Sita");
+    // Goods with a bill: only with its photo.
+    let onion = left(&shop, "Onion");
+    let n = check(shop.speak("दस किलो प्याज तीन सौ रुपये का आया", "T1", Some(&r)).unwrap());
+    assert_eq!(shop.save_noted(&n, "", false).unwrap_err().to_string(), "Add a photo of the bill");
+    assert_eq!((left(&shop, "Onion"), shop.report(0).unwrap().expenses), (onion, 60000), "nothing is half saved");
+    shop.save_noted(&n, "QUJD", false).unwrap();
+    assert_eq!((left(&shop, "Onion"), shop.report(0).unwrap().expenses), (onion + 10_000, 90000));
+    let last = shop.staff().unwrap().said[0].clone();
+    assert_eq!((last.who.as_str(), last.what.as_str(), last.photo), ("Ramesh", "Onion 10 kg received", true));
+    assert_eq!(shop.said_photo(last.id).unwrap().as_deref(), Some("QUJD"));
+
+    // Goods without one wait for the owner.
+    shop.save_owner_pin("", "12").unwrap_err();
+    shop.save_owner_pin("", "4321").unwrap();
+    assert!(shop.save_owner_pin("1", "1111").is_err() && shop.has_owner_pin().unwrap());
+    let n = check(shop.speak("पांच किलो आलू आया", "T1", Some(&s)).unwrap());
+    let potato = left(&shop, "Potato");
+    assert_eq!(shop.save_noted(&n, "", true).unwrap_err().to_string(), "Add a photo of the goods");
+    for keep in [true, false] {
+        shop.save_noted(&n, "QUJD", true).unwrap();
+        let wait = shop.goods_waiting().unwrap();
+        assert_eq!((wait.len(), wait[0].who.as_str(), wait[0].photo), (1, "Sita", true));
+        assert!(shop.settle_goods(wait[0].id, keep, "0000").is_err());
+        shop.settle_goods(wait[0].id, keep, "4321").unwrap();
+        assert!(shop.settle_goods(wait[0].id, keep, "4321").is_err());
+        assert_eq!(left(&shop, "Potato"), potato + 5_000, "the second one was refused");
+    }
+
+    // Wasted, used and finished need no photo.
+    let tomato = left(&shop, "Tomato");
+    shop.save_noted(&check(shop.speak("दो किलो टमाटर खराब हो गए", "T1", Some(&s)).unwrap()), "", false).unwrap();
+    shop.save_noted(&check(shop.speak("एक किलो टमाटर इस्तेमाल हुआ", "T1", Some(&s)).unwrap()), "", false).unwrap();
+    assert_eq!((left(&shop, "Tomato"), shop.report(0).unwrap().wasted.len()), (tomato - 3_000, 1));
+    shop.save_noted(&check(shop.speak("टमाटर खत्म", "T1", Some(&s)).unwrap()), "", false).unwrap();
+    assert_eq!(left(&shop, "Tomato"), 0);
+    // A name of their own.
+    let mut i = shop.stock().unwrap().into_iter().find(|i| i.name == "Oil").unwrap();
+    i.aliases = "रिफाइंड".into();
+    shop.save_ingredient(i).unwrap();
+    assert_eq!(check(shop.speak("दो लीटर रिफाइंड गिर गया", "T1", None).unwrap()).moves[0].name, "Oil");
+
+    // The rest of the day.
+    assert_eq!(shop.speak("प्याज कितना है", "T1", None).unwrap(), Spoken::Answer(format!("Onion: {} kg in stock", plain(onion + 10_000, 3))));
+    assert_eq!(shop.speak("टेबल दो पर एक चाय", "T1", None).unwrap(), Spoken::Order);
+    assert_eq!(shop.speak("केओटी भेजो", "T1", None).unwrap(), Spoken::Order);
+    assert_eq!(shop.speak("रिपोर्ट दिखाओ", "T1", None).unwrap(), Spoken::Page("Report".into()));
+    shop.hear("टेबल दो पर एक चाय", "T1").unwrap();
+    assert_eq!(shop.speak("टेबल दो कैश", "T1", None).unwrap(), Spoken::Pay("T2".into(), PayMode::Cash));
+    assert_eq!(shop.speak("यूपीआई पेमेंट", "T2", None).unwrap(), Spoken::Pay("T2".into(), PayMode::Upi));
+    assert_eq!(shop.speak("मसाला चाय का दाम पैंतीस रुपये करो", "T1", None).unwrap(), Spoken::Price { id: 1, name: "Masala Chai".into(), old: 3000, new: 3500 });
+    shop.set_price(1, 3500).unwrap();
+    assert_eq!(shop.state().unwrap().menu.iter().find(|m| m.id == 1).unwrap().price, 3500);
+    assert_eq!(shop.speak("मेन्यू में नया आइटम लस्सी पचास रुपये", "T1", None).unwrap(), Spoken::NewDish("लस्सी".into(), 5000));
+
     // Leaving takes the voice away, and the report keeps the name.
     shop.remove_staff(ramesh).unwrap();
-    assert_eq!(told(shop.partner_hear(milk, false, Asked::Nothing, Some(&r)).unwrap()).who, "");
+    assert_eq!(check(shop.speak(milk, "T1", Some(&r)).unwrap()).staff, 0);
     assert_eq!(shop.report(0).unwrap().spent[1].who, "Ramesh");
 }
 
@@ -637,7 +676,8 @@ fn commands_by_name() {
     assert!(after > before);
     shop.call("state", json!({})).unwrap();
     assert_eq!(shop.changes(), after);
-    shop.call("ask_counter", json!({ "id": 99, "wrongName": true })).unwrap();
+    let note = json!({ "text": "x", "what": "Gas", "amount": 100, "moves": [], "staff": 0 });
+    shop.call("save_noted", json!({ "noted": note, "photo": "", "noBill": false })).unwrap();
     assert!(shop.call("change", json!({ "key": "T2" })).is_err());
     assert_eq!(shop.call("ai_key", json!({})).unwrap_err(), "There is no command ai_key");
 }
@@ -648,17 +688,17 @@ fn a_supplier_bill_goes_in_stock_once() {
     let milk = shop.stock().unwrap().into_iter().find(|i| i.unit == "L").unwrap();
     let line = |ing, name: &str, qty, price| BillLine { ing, name: name.into(), unit: "kg".into(), qty, price, sure: true, ..Default::default() };
     let mut bill = SupplierBill { vendor_name: "Sharma Dairy".into(), no: "A-17".into(), lines: vec![line(milk.id, "", 10_000, 60_000), line(0, "Khoya", 2_000, 80_000)], total: 147_000, ..Default::default() };
-    assert!(shop.receive_bill(&bill, 200_000, PayMode::Cash).is_err());
-    shop.receive_bill(&bill, 47_000, PayMode::Cash).unwrap();
+    assert!(shop.receive_bill(&bill, 200_000, PayMode::Cash, "", 0, "").is_err());
+    shop.receive_bill(&bill, 47_000, PayMode::Cash, "", 0, "").unwrap();
     let find = |shop: &Shop, name: &str| shop.stock().unwrap().into_iter().find(|i| i.name == name).unwrap();
     assert_eq!((find(&shop, &milk.name).stock - milk.stock, find(&shop, &milk.name).cost), (10_000, 6_000));
     let v = shop.buying().unwrap().vendors.into_iter().find(|v| v.name == "Sharma Dairy").unwrap();
     assert_eq!((v.owed, find(&shop, "Khoya").stock, find(&shop, "Khoya").vendor), (100_000, 2_000, v.id));
     // The same bill again, and one with a line nobody could read: nothing changes.
-    assert_eq!(shop.receive_bill(&bill, 0, PayMode::Cash).unwrap_err().to_string(), "Bill A-17 from Sharma Dairy is already in stock");
+    assert_eq!(shop.receive_bill(&bill, 0, PayMode::Cash, "", 0, "").unwrap_err().to_string(), "Bill A-17 from Sharma Dairy is already in stock");
     bill.no = "A-18".into();
     bill.lines[1] = line(milk.id, "", 0, 0);
-    assert!(shop.receive_bill(&bill, 0, PayMode::Cash).is_err());
+    assert!(shop.receive_bill(&bill, 0, PayMode::Cash, "", 0, "").is_err());
     assert_eq!(find(&shop, &milk.name).stock - milk.stock, 10_000);
     assert!(shop.save_ai_key("hello").is_err());
     shop.save_ai_key(" sk-ant-test ").unwrap();

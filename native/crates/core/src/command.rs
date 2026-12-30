@@ -60,7 +60,7 @@ pub(crate) fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn number(w: &str) -> Option<i64> {
+pub(crate) fn number(w: &str) -> Option<i64> {
     w.parse().ok().or_else(|| NUMBERS.iter().find(|(_, names)| names.contains(&w)).map(|(n, _)| *n))
 }
 

@@ -267,22 +267,19 @@ fn short(text: &str) -> Option<impl Fn(&str) -> bool> {
     })
 }
 
-/// "Is this right?" while an expense is on the screen.
-pub(crate) fn yes_or_no(text: &str) -> Option<Answer> {
-    let has = short(text)?;
-    if has("नहीं,नही,नो,no,गलत,कैंसल,कैंसिल,रद्द,मत") {
-        Some(Answer::No)
-    } else if has("हाँ,हां,सही,येस,यस,yes,ठीक,ओके,ok,सेव,करेक्ट") {
-        Some(Answer::Yes)
-    } else {
-        None
-    }
-}
-
 /// How far apart two words sound.
 pub(crate) fn far(a: &str, b: &str) -> f32 {
     let (a, b) = (sounds(a), sounds(b));
     if a.is_empty() || b.is_empty() { 9.0 } else { distances(&a, &b)[b.len()] }
+}
+
+/// How far these words sound from a name. None when it is not that name.
+pub(crate) fn near(heard: &[String], name: &str) -> Option<f32> {
+    let (heard, name) = (join(heard).0, join(&crate::command::words(name)).0);
+    if heard.len() < 2 || name.len() < 2 || heard.contains(&'#') {
+        return None;
+    }
+    Some(distances(&name, &heard)[heard.len()]).filter(|d| *d <= allowed(name.len()))
 }
 
 /// A short answer while an order is on the screen.
@@ -590,9 +587,6 @@ mod tests {
             ("हाँ सही है", None),
         ] {
             assert_eq!(answer(heard), want, "{heard}");
-        }
-        for (heard, want) in [("हाँ सही है", Some(Answer::Yes)), ("येस", Some(Answer::Yes)), ("यस", Some(Answer::Yes)), ("हाँ", Some(Answer::Yes)), ("ढीक है सेव कर दो", Some(Answer::Yes)), ("ठीक है सिव कर दो", Some(Answer::Yes)), ("नहीं ग़लत है", Some(Answer::No)), ("ये सही नहीं है", Some(Answer::No)), ("दो चाय देना", None)] {
-            assert_eq!(yes_or_no(heard), want, "{heard}");
         }
     }
 

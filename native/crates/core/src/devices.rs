@@ -11,7 +11,7 @@ pub fn may(role: Role, cmd: &str) -> bool {
         Role::Kitchen => matches!(cmd, "state" | "version" | "kitchen" | "kot_ready"),
         // `print` is the slip with the order.
         Role::Partner | Role::Kiosk => {
-            matches!(cmd, "state" | "version" | "print" | "tokens" | "partner_hear" | "partner_price" | "partner_order" | "partner_customer" | "partner_orders" | "partner_cancel" | "knows_voices" | "ask_counter" | "settle_told")
+            matches!(cmd, "state" | "version" | "print" | "tokens" | "partner_hear" | "partner_price" | "partner_order" | "partner_customer" | "partner_orders" | "partner_cancel")
         }
         Role::Tokens => matches!(cmd, "state" | "version" | "tokens"),
     }
