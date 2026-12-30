@@ -97,7 +97,7 @@ try {
   await page.getByRole("button", {name: "Owner: look"}).click();
   await page.getByAltText("The photo that was added").waitFor();
   await page.getByRole("button", {name: "Approve"}).click();
-  await page.getByText("Onion 10 kg received. In stock now").first().waitFor();
+  await page.getByRole("status").filter({hasText: "Onion 10 kg received. In stock now"}).waitFor();
   await page.getByRole("button", {name: "Report", exact: true}).click();
   await page.getByText(/, Cash, Ramesh/).waitFor();
   const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");
