@@ -1,5 +1,5 @@
 //! Duty times, attendance, and what the owner's and the staff's phones show.
-use crate::{bills::day, note, report, say, stock, Error, Result, Shop};
+use crate::{bills::day, moved, note, report, say, staff::said, stock, Error, Result, Shop};
 use bolpos_types::*;
 use chrono::{DateTime, Datelike, Local, Timelike};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -8,6 +8,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 const PLACE: &str = "place";
 /// Somebody who is still in after this long forgot to check out.
 const FORGOT: i64 = 16 * 3_600_000;
+/// A staff phone lists the goods of today and this many days before.
+const GOODS_DAYS: u64 = 6;
+/// The same photo again within this time is the same delivery: the phone did not hear the first answer.
+const AGAIN: i64 = 3_600_000;
 /// How long a check-out can be taken back.
 const UNDO: i64 = 10 * 60_000;
 
@@ -168,6 +172,7 @@ impl Shop {
                 .prepare_cached("SELECT id, what, amount, mode, fixed FROM expenses WHERE staff = ? AND at >= ? ORDER BY id DESC")?
                 .query_map([staff, d.from], |r| Ok(Expense { id: r.get(0)?, what: r.get(1)?, amount: r.get(2)?, mode: r.get(3)?, fixed: r.get(4)?, who: String::new() }))?
                 .collect::<rusqlite::Result<_>>()?,
+            goods: said(&self.db, &format!("s.staff = ?1 AND s.at >= {} AND EXISTS (SELECT 1 FROM photos WHERE said = s.id)", day(GOODS_DAYS).from), staff)?,
         })
     }
 
@@ -196,6 +201,52 @@ impl Shop {
                 return say("अब इसे वापस नहीं ले सकते");
             }
             Ok(Outcome::default())
+        })
+    }
+
+    /// "दस किलो प्याज": what came in, for the staff member to check. On this page the word "came" may be left out.
+    pub fn my_goods_read(&self, text: &str) -> Result<Vec<StockSaid>> {
+        let stock = stock::all(&self.db)?;
+        let read = |t: &str| moved::read_stock(t, &stock);
+        let found = match read(text) {
+            Ok(Some(moved::Said::Moved(m, _))) => m,
+            _ => match read(&format!("{text} आया")) {
+                Ok(Some(moved::Said::Moved(m, _))) => m,
+                _ => return say("समझ नहीं आया। ऐसे लिखें: दस किलो प्याज, पाँच लीटर दूध"),
+            },
+        };
+        if found.iter().any(|m| m.kind != StockMove::Received) {
+            return say("यहाँ सिर्फ़ आया हुआ सामान लिखें");
+        }
+        Ok(found)
+    }
+
+    /// Goods that came in, with a photo of the bill. Without a bill it is a photo of the goods, and the owner decides.
+    pub fn my_goods(&mut self, staff: i64, text: &str, moves: Vec<StockSaid>, paid: Paise, photo: &str, no_bill: bool) -> Result<Outcome> {
+        name(&self.db, staff)?;
+        if moves.is_empty() || moves.iter().any(|m| m.kind != StockMove::Received || m.qty <= 0) {
+            return say("क्या आया और कितना, यह लिखें");
+        }
+        if photo.is_empty() {
+            return say(if no_bill { "सामान की फोटो लगाएँ" } else { "बिल की फोटो लगाएँ" });
+        }
+        let twice: bool = self.db.query_row("SELECT EXISTS (SELECT 1 FROM photos p JOIN said s ON s.id = p.said WHERE s.staff = ? AND s.at > ? AND p.jpeg = ?)", params![staff, now() - AGAIN, photo], |r| r.get(0))?;
+        if twice {
+            return Ok(Outcome { note: "यह सामान पहले ही पहुँच गया है".into(), ..Default::default() });
+        }
+        let done = self.save_noted(&Noted { text: text.trim().to_owned(), what: String::new(), amount: paid, moves, staff }, photo, no_bill)?;
+        Ok(Outcome { note: if no_bill { "भेज दिया। मालिक के हाँ कहने पर स्टॉक में जुड़ेगा" } else { "स्टॉक में जुड़ गया" }.into(), ..done })
+    }
+
+    /// The menu on the owner's phone, also what is switched off.
+    pub fn owner_menu(&self) -> Result<Vec<MenuItem>> {
+        Ok(self.state()?.menu)
+    }
+
+    pub fn owner_off(&mut self, id: i64, off: bool) -> Result<Outcome> {
+        self.act(|tx| {
+            let Some(name) = tx.query_row("UPDATE menu SET off = ? WHERE id = ? AND NOT gone RETURNING name", params![off, id], |r| r.get::<_, String>(0)).optional()? else { return say("That dish is not on the menu any more") };
+            Ok(Outcome { note: format!("{name} is {}", if off { "switched off" } else { "on sale again" }), ..Default::default() })
         })
     }
 

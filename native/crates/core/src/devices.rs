@@ -15,9 +15,9 @@ pub fn may(role: Role, cmd: &str) -> bool {
             matches!(cmd, "state" | "version" | "print" | "tokens" | "partner_hear" | "partner_price" | "partner_order" | "partner_customer" | "partner_orders" | "partner_cancel")
         }
         Role::Tokens => matches!(cmd, "state" | "version" | "tokens"),
-        Role::Owner => matches!(cmd, "version" | "owner_home" | "owner_settle" | "save_duty" | "save_place" | "said_photo"),
+        Role::Owner => matches!(cmd, "version" | "owner_home" | "owner_settle" | "save_duty" | "save_place" | "said_photo" | "owner_menu" | "owner_off" | "set_price" | "save_dish" | "past_bills"),
         // Always about the person the phone belongs to, see `Known`.
-        Role::Staff => matches!(cmd, "version" | "my_day" | "my_check" | "my_undo" | "my_expense"),
+        Role::Staff => matches!(cmd, "version" | "my_day" | "my_check" | "my_undo" | "my_expense" | "my_goods_read" | "my_goods"),
     }
 }
 

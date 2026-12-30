@@ -46,14 +46,15 @@ pub fn Staff(role: RwSignal<Option<Role>>) -> impl IntoView {
     });
     view! {
         {move || page.get().eq(&0).then(|| here(day, lost, note, busy, role))}
-        {move || page.get().eq(&1).then(|| spent(day, lost, note, busy))}
+        {move || page.get().eq(&1).then(|| goods::goods(day, lost, note, busy))}
+        {move || page.get().eq(&2).then(|| spent(day, lost, note, busy))}
         <Show when=move || note.with(|n| !n.0.is_empty())><p class="note" class:bad=move || note.with(|n| n.1) role="status">{move || note.get().0}</p></Show>
         {lost_bar(lost)}
-        {tabs(page, vec![("हाज़िरी", "M4 11l8-7 8 7v9H4zM10 20v-6h4v6", Signal::stored(0)), ("खर्चा", "M7 5h10M7 9h10M7 13h3a4 4 0 0 0 0-8M7 13l7 7", Signal::stored(0))])}
+        {tabs(page, vec![("हाज़िरी", "M4 11l8-7 8 7v9H4zM10 20v-6h4v6", Signal::stored(0)), ("सामान", BOX, Signal::stored(0)), ("खर्चा", "M7 5h10M7 9h10M7 13h3a4 4 0 0 0 0-8M7 13l7 7", Signal::stored(0))])}
     }
 }
 
-async fn act(cmd: &'static str, args: impl Serialize, day: RwSignal<Option<MyDay>>, lost: RwSignal<String>, note: Note) -> bool {
+pub async fn act(cmd: &'static str, args: impl Serialize, day: RwSignal<Option<MyDay>>, lost: RwSignal<String>, note: Note) -> bool {
     let done = shop::<Done>(cmd, args).await;
     let ok = done.is_ok();
     note.set(match done {

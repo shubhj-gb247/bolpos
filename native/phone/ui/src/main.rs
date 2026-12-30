@@ -1,4 +1,6 @@
 //! The phone screens of the owner (English) and the staff (Hindi). They only show and ask: every rule is on the billing computer.
+mod goods;
+mod menu;
 mod owner;
 mod staff;
 

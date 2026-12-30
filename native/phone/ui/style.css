@@ -33,7 +33,7 @@ main>*{flex:none}
 .three{display:flex;gap:8px;font-size:15px}
 .three>div{flex:1}
 .three b{display:block;font-size:21px;font-weight:700;line-height:1.2}
-.rows>div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--line)}
+.rows>div{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;border-top:1px solid var(--line);padding:6px 0}
 .rows h2{padding-bottom:8px}
 .rows>div>:last-child{text-align:right;flex:none;max-width:60%}
 .day{display:flex;align-items:center;gap:10px;min-height:58px;border-top:1px solid var(--line);padding:7px 0}
@@ -61,3 +61,23 @@ nav{display:flex;background:#fff;padding:8px 8px calc(10px + env(safe-area-inset
 nav button{flex:1;min-height:52px;background:none;color:#5b616d;font-size:14px;font-weight:500;display:flex;flex-direction:column;align-items:center;gap:2px;position:relative}
 nav [aria-current]{color:var(--ink);font-weight:700}
 nav i{position:absolute;top:0;left:calc(50% + 8px);background:var(--bad);color:#fff;font-style:normal;font-size:12px;font-weight:700;line-height:18px;min-width:18px;border-radius:9px;padding:0 4px}
+.rows>.first{border-top:0}
+.on{min-width:92px;min-height:44px;border-radius:10px;font-weight:700;background:var(--bg);padding:0 10px}
+.dish{display:flex;align-items:center;gap:10px;min-height:56px;border-top:1px solid var(--line)}
+.dish>.name{flex:1;background:none;text-align:left;min-height:52px;padding:4px 0;line-height:1.25}
+.price{flex:1 0 100%;display:flex;gap:8px;align-items:end;padding-bottom:10px}
+.price label{flex:1}
+.price button{width:auto;min-width:96px;min-height:50px}
+.dish.open{flex-wrap:wrap}
+.got{display:flex;align-items:center;gap:8px;min-height:54px;border-top:1px solid var(--line)}
+.got b{flex:1}
+.got span{width:22px}
+.got input{width:86px;margin:0;text-align:right}
+.got button{width:44px;height:44px;border-radius:10px;background:var(--bg);font-size:20px;font-weight:700;padding:0;flex:none}
+.file{flex:1;min-height:54px;border-radius:12px;background:var(--ink);color:#fff;font-size:17px;font-weight:700;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px 12px;line-height:1.2;cursor:pointer;position:relative}
+.file.pale{background:var(--bg);color:var(--ink)}
+.file input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0}
+.file:focus-within{outline:3px solid var(--ink);outline-offset:2px}
+.tick{display:flex;align-items:center;gap:12px;min-height:48px;font-size:16px}
+.tick input{width:24px;height:24px;margin:0;accent-color:var(--ink);flex:none}
+.good{color:#1d6b3c}

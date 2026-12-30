@@ -15,20 +15,20 @@ struct Place {
     spot: Spot,
 }
 #[derive(Serialize)]
-struct Id {
-    id: i64,
+pub struct Id {
+    pub id: i64,
 }
 
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const STEP: i64 = 30;
 
 #[derive(Clone, Copy)]
-struct App {
+pub struct App {
     home: RwSignal<Option<OwnerHome>>,
     back: RwSignal<u64>,
-    lost: RwSignal<String>,
-    note: Note,
-    busy: RwSignal<bool>,
+    pub lost: RwSignal<String>,
+    pub note: Note,
+    pub busy: RwSignal<bool>,
 }
 
 impl App {
@@ -36,7 +36,7 @@ impl App {
         refresh(&move || ("owner_home", Args::Back { back: self.back.get_untracked() }), self.home, self.lost).await;
     }
 
-    fn act(self, cmd: &'static str, args: impl Serialize + 'static) {
+    pub fn act(self, cmd: &'static str, args: impl Serialize + 'static) {
         self.busy.set(true);
         spawn_local(async move {
             match shop::<Done>(cmd, args).await {
@@ -64,13 +64,15 @@ pub fn Owner(role: RwSignal<Option<Role>>) -> impl IntoView {
         {move || page.get().eq(&0).then(|| report(app))}
         {move || page.get().eq(&1).then(|| team(app))}
         {move || page.get().eq(&2).then(|| stock(app))}
-        {move || page.get().eq(&3).then(|| alerts(app, role))}
+        {move || page.get().eq(&3).then(|| menu::menu(app))}
+        {move || page.get().eq(&4).then(|| alerts(app, role))}
         <Show when=move || app.note.with(|n| !n.0.is_empty())><p class="note" class:bad=move || app.note.with(|n| n.1) role="status">{move || app.note.get().0}</p></Show>
         {lost_bar(app.lost)}
         {tabs(page, vec![
             ("Report", "M5 20v-8M12 20V5M19 20v-5", Signal::stored(0)),
             ("Staff", PERSON, Signal::stored(0)),
             ("Stock", BOX, Signal::stored(0)),
+            ("Menu", "M6 3v7a3 3 0 0 0 6 0V3M9 3v18M18 21V3a5 5 0 0 0-3 5v6h3", Signal::stored(0)),
             ("Alerts", "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4", waiting),
         ])}
     }
@@ -110,11 +112,43 @@ fn report(app: App) -> impl IntoView {
             })}
             {move || list("Not paid yet", h.get().open.into_iter().map(|(n, a)| (n, rupees(a))).collect())}
             {move || list("Paid by", h.get().report.modes.into_iter().map(|(n, a)| (n, rupees(a))).collect())}
+            {bills(app)}
             {move || list("Expenses", h.get().report.spent.into_iter().map(|e| (if e.who.is_empty() { e.what } else { format!("{}, {}", e.what, e.who) }, rupees(e.amount))).collect())}
             {move || list("Sold", h.get().report.dishes.into_iter().map(|(n, q)| (n, q.to_string())).collect())}
             {move || list("Thrown away", h.get().report.wasted)}
             {move || list("Count differences", h.get().report.differences)}
         </main>
+    }
+}
+
+/// Every paid bill of the day, when asked for.
+fn bills(app: App) -> impl IntoView {
+    let (on, all) = (RwSignal::new(false), RwSignal::new(None::<PastBills>));
+    let count = Memo::new(move |_| app.home.with(|h| h.as_ref().map_or(0, |h| h.report.bills)));
+    Effect::new(move |_| {
+        count.track();
+        let back = app.back.get();
+        if on.get() {
+            spawn_local(async move {
+                let got = shop::<PastBills>("past_bills", Args::Back { back }).await;
+                if app.back.get_untracked() == back {
+                    match got {
+                        Ok(b) => _ = all.try_set(Some(b)),
+                        Err(e) => app.note.set((e, true)),
+                    }
+                }
+            });
+        }
+    });
+    view! {
+        <Show when=move || { count.get() > 0 }>
+            <section class="card rows"><div class="between first"><h2>"Bills"</h2><button class="link" aria-expanded=move || on.get().to_string() on:click=move |_| on.update(|o| *o = !*o)>{move || if on.get() { "Hide".into() } else { format!("Show all {}", count.get()) }}</button></div>
+                {move || on.get().then(|| all.get().map(|b| b.bills.into_iter().map(|b| view! {
+                    <div><span><b>{format!("Bill {}, {}", b.no, b.label)}</b><br/>{b.items}<br/><span class="mute">{format!("{}, {}{}", b.time, b.paid_by, b.khata.map(|k| format!(", khata of {k}")).unwrap_or_default())}</span></span>
+                        <span><b>{rupees(b.total)}</b>{(b.refunded > 0).then(|| view! { <br/><span class="bad">{format!("{} refunded", rupees(b.refunded))}</span> })}</span></div>
+                }).collect_view()))}
+            </section>
+        </Show>
     }
 }
 

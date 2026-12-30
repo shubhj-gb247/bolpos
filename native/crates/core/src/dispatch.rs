@@ -106,10 +106,14 @@ impl Shop {
             owner_settle(id: i64, keep: bool) => s.owner_settle(id, keep);
             save_duty(id: i64, week: Week) => s.save_duty(id, week);
             save_place(spot: Spot) => s.save_place(spot);
+            owner_menu() => s.owner_menu();
+            owner_off(id: i64, off: bool) => s.owner_off(id, off);
             my_day(staff: i64) => s.my_day(staff);
             my_check(staff: i64, leave: bool, spot: Option<Spot>) => s.my_check(staff, leave, spot);
             my_undo(staff: i64) => s.my_undo(staff);
             my_expense(staff: i64, what: String, amount: Paise) => s.my_expense(staff, &what, amount);
+            my_goods_read(text: String) => s.my_goods_read(&text);
+            my_goods(staff: i64, text: String, moves: Vec<StockSaid>, paid: Paise, photo: String, no_bill: bool) => s.my_goods(staff, &text, moves, paid, &photo, no_bill);
         }
     }
 }

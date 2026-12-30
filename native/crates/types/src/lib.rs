@@ -434,6 +434,8 @@ pub struct MyDay {
     pub visits: Vec<Visit>,
     /// What they paid in cash today.
     pub spent: Vec<Expense>,
+    /// Goods they told about in the last days, the newest first.
+    pub goods: Vec<Told>,
 }
 
 /// Minutes after midnight as "9:00 am".

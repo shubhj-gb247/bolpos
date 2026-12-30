@@ -748,6 +748,25 @@ fn duty_and_attendance() {
 
     shop.my_expense(ravi, "दूध", 20000).unwrap();
     assert!(shop.my_expense(ravi, "", 20000).is_err() && shop.my_expense(99, "x", 1).is_err());
+    // Goods from the phone: with a bill they go in stock, without one the owner decides, and the same photo counts once.
+    let onion = |shop: &Shop| shop.stock().unwrap().into_iter().find(|i| i.name == "Onion").unwrap().stock;
+    let before = onion(&shop);
+    let read = shop.my_goods_read("दस किलो प्याज").unwrap();
+    assert_eq!((read.len(), read[0].qty), (1, 10_000));
+    assert!(shop.my_goods_read("दस किलो प्याज खराब हो गया").is_err() && shop.my_goods_read("नमस्ते").is_err());
+    assert!(shop.my_goods(ravi, "", read.clone(), 0, "", false).is_err() && shop.my_goods(99, "", read.clone(), 0, "a", false).is_err());
+    shop.my_goods(ravi, "दस किलो प्याज", read.clone(), 0, "a", false).unwrap();
+    shop.my_goods(ravi, "दस किलो प्याज", read.clone(), 0, "a", false).unwrap();
+    assert_eq!(onion(&shop), before + 10_000);
+    shop.my_goods(ravi, "दस किलो प्याज", read, 0, "b", true).unwrap();
+    assert_eq!(onion(&shop), before + 10_000);
+    let goods = shop.my_day(ravi).unwrap().goods;
+    assert_eq!(goods.iter().map(|g| g.state.as_str()).collect::<Vec<_>>(), ["owner", "saved"]);
+    shop.owner_settle(goods[0].id, true).unwrap();
+    assert_eq!(onion(&shop), before + 20_000);
+    let dish = shop.owner_menu().unwrap()[0].id;
+    shop.owner_off(dish, true).unwrap();
+    assert!(shop.owner_menu().unwrap().iter().any(|m| m.id == dish && m.off) && shop.owner_off(9999, true).is_err());
     let home = shop.owner_home(0).unwrap();
     assert!(home.has_place && home.team[0].now_in && home.team[0].today == Some((0, 1440)));
     assert_eq!((home.report.spent[0].who.as_str(), shop.my_day(ravi).unwrap().spent.len()), ("Ravi", 1));
