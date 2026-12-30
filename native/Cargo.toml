@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/types", "crates/core", "billing/ui", "billing/src-tauri"]
+default-members = ["crates/types", "crates/core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+bolpos-types = { path = "crates/types" }
+bolpos-core = { path = "crates/core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# The screens are downloaded into the webview at start, so size matters more than speed there.
+[profile.release.package.bolpos-billing-ui]
+opt-level = "s"

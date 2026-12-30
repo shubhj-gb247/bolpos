@@ -1,0 +1,409 @@
+//! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
+mod command;
+mod money;
+mod seed;
+
+use bolpos_types::*;
+use chrono::{DateTime, Local, TimeZone};
+use command::{Place, Spoken};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use std::{fmt, path::Path};
+
+#[derive(Debug)]
+pub enum Error {
+    /// Something the person can fix. Safe to show as it is.
+    Say(String),
+    Db(rusqlite::Error),
+}
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        Error::Db(e)
+    }
+}
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Say(s) => f.write_str(s),
+            Error::Db(e) => write!(f, "Could not save: {e}"),
+        }
+    }
+}
+impl std::error::Error for Error {}
+type Result<T> = std::result::Result<T, Error>;
+fn say<T>(s: impl Into<String>) -> Result<T> {
+    Err(Error::Say(s.into()))
+}
+
+pub struct Shop {
+    db: Connection,
+}
+
+impl Shop {
+    pub fn open(path: &Path) -> Result<Shop> {
+        Self::ready(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Shop> {
+        Self::ready(Connection::open_in_memory()?)
+    }
+
+    fn ready(mut db: Connection) -> Result<Shop> {
+        // FULL: a paid bill survives a power cut.
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            0 => {
+                let tx = db.transaction()?;
+                tx.execute_batch(include_str!("schema.sql"))?;
+                write_settings(
+                    &tx,
+                    &Settings { name: "Chai & Bites Cafe".into(), address: "Shop 4, Main Road".into(), tables: 6, ..Default::default() },
+                )?;
+                seed::fill(&tx)?;
+                tx.execute_batch("PRAGMA user_version = 1")?;
+                tx.commit()?;
+            }
+            1 => {}
+            _ => return say("This data was saved by a newer BolPOS. Please update the app."),
+        }
+        Ok(Shop { db })
+    }
+
+    pub fn state(&self) -> Result<State> {
+        state(&self.db)
+    }
+
+    /// Adds or takes away `by` plates of an item.
+    pub fn change(&mut self, key: &str, item: i64, by: i64) -> Result<Outcome> {
+        self.act(|tx| {
+            change(tx, key, item, by)?;
+            Ok(Outcome { open: Some(key.into()), ..Default::default() })
+        })
+    }
+
+    pub fn new_takeaway(&mut self) -> Result<Outcome> {
+        self.act(|tx| {
+            let key = new_takeaway(tx)?;
+            Ok(Outcome { note: format!("{} opened", label(&key)), open: Some(key), ..Default::default() })
+        })
+    }
+
+    /// Tells the kitchen what changed since the last ticket, cancelled plates included.
+    pub fn send_kot(&mut self, key: &str) -> Result<Outcome> {
+        self.act(|tx| match send_kot(tx, key)? {
+            Some((no, slip)) => Ok(Outcome { note: format!("KOT {no} sent for {}", label(key)), open: open_or_first(tx, key)?, slips: vec![slip], ..Default::default() }),
+            None => say("Nothing new for the kitchen"),
+        })
+    }
+
+    /// Closes the bill. `expected` is the total the person saw, so a bill that changed meanwhile is not taken.
+    pub fn pay(&mut self, key: &str, mode: PayMode, expected: Paise) -> Result<Outcome> {
+        self.act(|tx| {
+            let Some(id) = order_id(tx, key)? else { return say(format!("{} has nothing to pay", label(key))) };
+            let settings = settings(tx)?;
+            let (lines, totals) = lines(tx, id, &settings)?;
+            if lines.is_empty() {
+                return say(format!("{} has nothing to pay", label(key)));
+            }
+            if totals.total != expected {
+                return say(format!("The bill is now {}. Please check it again", rupees(totals.total)));
+            }
+            let mut slips: Vec<Slip> = send_kot(tx, key)?.into_iter().map(|(_, s)| s).collect();
+            let now = Local::now();
+            let bill: i64 = tx.query_row("SELECT COALESCE(MAX(bill_no), 0) + 1 FROM orders", [], |r| r.get(0))?;
+            tx.execute(
+                "UPDATE orders SET bill_no = ?, paid_at = ?, mode = ?, total = ?, totals = ? WHERE id = ?",
+                params![bill, now.timestamp_millis(), mode.label(), totals.total, serde_json::to_string(&totals).unwrap(), id],
+            )?;
+            let low = use_stock(tx, id, bill, now)?;
+            slips.push(bill_slip(&settings, key, bill, now, tx, id, &totals, mode)?);
+            let mut note = format!("{} paid {} by {}", label(key), rupees(totals.total), mode.label());
+            if !low.is_empty() {
+                note += &format!(". Running low: {}", low.join(", "));
+            }
+            Ok(Outcome { note, open: open_or_first(tx, key)?, slips, ..Default::default() })
+        })
+    }
+
+    /// Runs a typed (later: spoken) order. `current` is used when no table is named.
+    pub fn run(&mut self, text: &str, current: &str) -> Result<Outcome> {
+        self.act(|tx| {
+            let menu = tx
+                .prepare("SELECT id, name, aliases FROM menu")?
+                .query_map([], |r| {
+                    let mut names = vec![r.get::<_, String>(1)?];
+                    names.extend(r.get::<_, String>(2)?.split(',').map(|s| s.trim().to_owned()));
+                    Ok(Spoken { id: r.get(0)?, names })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let cmd = command::parse(text, &menu).map_err(Error::Say)?;
+            let key = match cmd.place {
+                Some(Place::Table(n)) => format!("T{n}"),
+                Some(Place::Takeaway) => new_takeaway(tx)?,
+                None => current.to_owned(),
+            };
+            check_key(tx, &key)?;
+            for (item, qty) in &cmd.items {
+                change(tx, &key, *item, *qty)?;
+            }
+            let mut out = Outcome { open: Some(key.clone()), ..Default::default() };
+            let plates: i64 = cmd.items.iter().map(|(_, q)| q).sum();
+            out.note = if plates > 0 { format!("{plates} added to {}", label(&key)) } else { label(&key) };
+            if cmd.kot {
+                let Some((no, slip)) = send_kot(tx, &key)? else { return say("Nothing new for the kitchen") };
+                out.note += &format!(", KOT {no} sent");
+                out.slips.push(slip);
+                out.open = open_or_first(tx, &key)?;
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn save_settings(&mut self, mut s: Settings) -> Result<Outcome> {
+        for f in [&mut s.name, &mut s.address, &mut s.gstin, &mut s.upi] {
+            *f = f.trim().to_owned();
+        }
+        if s.name.is_empty() {
+            return say("Please enter the restaurant's name");
+        }
+        if !(1..=60).contains(&s.tables) {
+            return say("Tables must be between 1 and 60");
+        }
+        if !s.upi.is_empty() && !is_upi_id(&s.upi) {
+            return say("That UPI ID does not look right. It should look like name@bank");
+        }
+        self.act(|tx| {
+            write_settings(tx, &s)?;
+            Ok(Outcome { note: "Settings saved".into(), ..Default::default() })
+        })
+    }
+
+    /// The payment QR for an order, or None until the shop has a UPI ID.
+    pub fn upi_qr(&self, key: &str) -> Result<Option<Qr>> {
+        let s = settings(&self.db)?;
+        let Some(id) = order_id(&self.db, key)? else { return Ok(None) };
+        let total = lines(&self.db, id, &s)?.1.total;
+        if s.upi.is_empty() || total == 0 {
+            return Ok(None);
+        }
+        let link = format!("upi://pay?pa={}&pn={}&am={}.{:02}&cu=INR&tn={}", encode(&s.upi), encode(&s.name), total / 100, total % 100, encode(&label(key)));
+        let code = qrcode::QrCode::new(link).map_err(|e| Error::Say(format!("Could not make the QR: {e}")))?;
+        let size = code.width();
+        let mut path = String::new();
+        for (i, c) in code.to_colors().iter().enumerate() {
+            if *c == qrcode::Color::Dark {
+                path += &format!("M{} {}h1v1h-1z", i % size, i / size);
+            }
+        }
+        Ok(Some(Qr { path, size }))
+    }
+
+    /// Everything in one action is saved together or not at all.
+    fn act(&mut self, f: impl FnOnce(&Transaction) -> Result<Outcome>) -> Result<Outcome> {
+        let tx = self.db.transaction()?;
+        let mut out = f(&tx)?;
+        out.state = state(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+}
+
+pub fn label(key: &str) -> String {
+    if key.starts_with('P') { format!("Takeaway {key}") } else { key.to_owned() }
+}
+
+fn is_upi_id(s: &str) -> bool {
+    let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
+    s.split_once('@').is_some_and(|(a, b)| ok(a) && ok(b))
+}
+
+fn encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~@".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn settings(db: &Connection) -> Result<Settings> {
+    let json: String = db.query_row("SELECT json FROM settings", [], |r| r.get(0))?;
+    serde_json::from_str(&json).map_err(|e| Error::Say(format!("The saved settings could not be read: {e}")))
+}
+
+fn write_settings(db: &Connection, s: &Settings) -> Result<()> {
+    db.execute("INSERT OR REPLACE INTO settings VALUES (1, ?)", [serde_json::to_string(s).unwrap()])?;
+    Ok(())
+}
+
+fn order_id(db: &Connection, key: &str) -> Result<Option<i64>> {
+    Ok(db.query_row("SELECT id FROM orders WHERE key = ? AND bill_no IS NULL", [key], |r| r.get(0)).optional()?)
+}
+
+fn lines(db: &Connection, order: i64, s: &Settings) -> Result<(Vec<Line>, Totals)> {
+    let rows = db
+        .prepare_cached("SELECT item, name, qty, price, gst FROM lines WHERE order_id = ? AND qty > 0 ORDER BY rowid")?
+        .query_map([order], |r| Ok((Line { item: r.get(0)?, name: r.get(1)?, qty: r.get(2)?, amount: 0 }, r.get(3)?, r.get(4)?)))?
+        .collect::<rusqlite::Result<Vec<(Line, i64, i64)>>>()?;
+    let totals = money::totals(rows.iter().map(|(l, price, gst)| (*price, l.qty, *gst)), s.prices_include_gst);
+    Ok((rows.into_iter().map(|(l, price, _)| Line { amount: price * l.qty, ..l }).collect(), totals))
+}
+
+fn state(db: &Connection) -> Result<State> {
+    let settings = settings(db)?;
+    let menu = db
+        .prepare_cached("SELECT id, name, cat, price FROM menu ORDER BY id")?
+        .query_map([], |r| Ok(MenuItem { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut open = db
+        .prepare_cached("SELECT id, key, EXISTS (SELECT 1 FROM lines WHERE order_id = orders.id AND qty <> sent) FROM orders WHERE bill_no IS NULL ORDER BY id")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, String, bool)>>>()?;
+    let mut orders = Vec::new();
+    let mut push = |key: String, found: Option<(i64, bool)>| -> Result<()> {
+        let (lines, totals) = match found {
+            Some((id, _)) => lines(db, id, &settings)?,
+            None => Default::default(),
+        };
+        orders.push(Order { label: label(&key), key, lines, totals, unsent: found.is_some_and(|f| f.1) });
+        Ok(())
+    };
+    for n in 1..=settings.tables {
+        let key = format!("T{n}");
+        let found = open.iter().position(|o| o.1 == key).map(|i| open.remove(i));
+        push(key, found.map(|(id, _, u)| (id, u)))?;
+    }
+    // Takeaways, and any table still open after the table count was lowered.
+    for (id, key, unsent) in open {
+        push(key, Some((id, unsent)))?;
+    }
+    Ok(State { settings, menu, orders })
+}
+
+fn check_key(db: &Connection, key: &str) -> Result<()> {
+    if order_id(db, key)?.is_some() {
+        return Ok(());
+    }
+    match key.strip_prefix('T').and_then(|n| n.parse::<i64>().ok()) {
+        Some(n) if (1..=settings(db)?.tables).contains(&n) => Ok(()),
+        _ => say(format!("There is no {}", label(key))),
+    }
+}
+
+fn open_order(db: &Connection, key: &str) -> Result<i64> {
+    let now = Local::now();
+    db.execute("INSERT INTO orders (key, opened_at, day) VALUES (?, ?, ?)", params![key, now.timestamp_millis(), now.format("%Y-%m-%d").to_string()])?;
+    Ok(db.last_insert_rowid())
+}
+
+/// Takeaway numbers start again at P1 each day, skipping any still open from yesterday.
+/// A number opened but never used is handed out first, so empty ones do not pile up.
+fn new_takeaway(db: &Connection) -> Result<String> {
+    let unused = "SELECT key FROM orders WHERE key LIKE 'P%' AND bill_no IS NULL AND NOT EXISTS (SELECT 1 FROM lines WHERE order_id = orders.id) ORDER BY id";
+    if let Some(key) = db.query_row(unused, [], |r| r.get(0)).optional()? {
+        return Ok(key);
+    }
+    let day = Local::now().format("%Y-%m-%d").to_string();
+    let mut n: i64 = db.query_row("SELECT COALESCE(MAX(CAST(SUBSTR(key, 2) AS INTEGER)), 0) + 1 FROM orders WHERE key LIKE 'P%' AND day = ?", [day], |r| r.get(0))?;
+    while order_id(db, &format!("P{n}"))?.is_some() {
+        n += 1;
+    }
+    let key = format!("P{n}");
+    open_order(db, &key)?;
+    Ok(key)
+}
+
+fn change(db: &Connection, key: &str, item: i64, by: i64) -> Result<()> {
+    check_key(db, key)?;
+    let found = order_id(db, key)?;
+    let has: i64 = match found {
+        Some(id) => db.query_row("SELECT qty FROM lines WHERE order_id = ? AND item = ?", [id, item], |r| r.get(0)).optional()?.unwrap_or(0),
+        None => 0,
+    };
+    let want = has + by;
+    if want < 0 {
+        return Ok(()); // a second tap on − after the item is gone
+    }
+    if want > 999 {
+        return say("That is more than 999 plates");
+    }
+    let id = match found {
+        Some(id) => id,
+        None if want == 0 => return Ok(()),
+        None => open_order(db, key)?,
+    };
+    let done = db.execute(
+        "INSERT INTO lines (order_id, item, name, price, gst, qty) SELECT ?1, id, name, price, gst, ?3 FROM menu WHERE id = ?2
+         ON CONFLICT (order_id, item) DO UPDATE SET qty = ?3",
+        [id, item, want],
+    )?;
+    if done == 0 {
+        return say("That item is no longer on the menu");
+    }
+    tidy(db, id)
+}
+
+/// Drops lines the kitchen never heard of, and frees a table that has nothing left.
+/// An empty takeaway stays, so its number is not lost while the person is still choosing.
+fn tidy(db: &Connection, id: i64) -> Result<()> {
+    db.execute("DELETE FROM lines WHERE order_id = ? AND qty = 0 AND sent = 0", [id])?;
+    db.execute("DELETE FROM orders WHERE id = ?1 AND key LIKE 'T%' AND NOT EXISTS (SELECT 1 FROM lines WHERE order_id = ?1)", [id])?;
+    Ok(())
+}
+
+fn send_kot(db: &Connection, key: &str) -> Result<Option<(i64, Slip)>> {
+    let Some(id) = order_id(db, key)? else { return Ok(None) };
+    let changes = db
+        .prepare("SELECT name, qty - sent FROM lines WHERE order_id = ? AND qty <> sent ORDER BY rowid")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    let now = Local::now();
+    db.execute("INSERT INTO kots (key, at, lines) VALUES (?, ?, ?)", params![key, now.timestamp_millis(), serde_json::to_string(&changes).unwrap()])?;
+    let no = db.last_insert_rowid();
+    db.execute("UPDATE lines SET sent = qty WHERE order_id = ?", [id])?;
+    tidy(db, id)?;
+    // A takeaway whose whole order was cancelled is over too.
+    db.execute("DELETE FROM orders WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM lines WHERE order_id = ?1)", [id])?;
+    let rows = changes.into_iter().map(|(name, n)| if n > 0 { (format!("{n} × {name}"), String::new()) } else { (format!("CANCEL {} × {name}", -n), String::new()) }).collect();
+    Ok(Some((no, Slip { title: label(key), head: vec![format!("KOT {no}"), clock(now)], rows, sums: vec![], foot: String::new() })))
+}
+
+/// Takes the recipes of a paid bill out of stock. Returns what is now low.
+fn use_stock(db: &Connection, order: i64, bill: i64, now: DateTime<Local>) -> Result<Vec<String>> {
+    let used = db
+        .prepare("SELECT r.ing, SUM(r.qty * l.qty) FROM lines l JOIN recipe r ON r.item = l.item WHERE l.order_id = ? GROUP BY r.ing")?
+        .query_map([order], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+    let mut low = Vec::new();
+    for (ing, qty) in used {
+        db.execute("UPDATE ingredients SET stock = stock - ? WHERE id = ?", [qty, ing])?;
+        db.execute("INSERT INTO stock_moves (ing, qty, why, at) VALUES (?, ?, ?, ?)", params![ing, -qty, format!("Bill {bill}"), now.timestamp_millis()])?;
+        low.extend(db.query_row("SELECT name FROM ingredients WHERE id = ? AND stock <= low", [ing], |r| r.get::<_, String>(0)).optional()?);
+    }
+    Ok(low)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bill_slip(s: &Settings, key: &str, bill: i64, now: DateTime<Local>, db: &Connection, order: i64, t: &Totals, mode: PayMode) -> Result<Slip> {
+    let mut head: Vec<String> = [s.address.clone(), if s.gstin.is_empty() { String::new() } else { format!("GSTIN {}", s.gstin) }].into_iter().filter(|x| !x.is_empty()).collect();
+    head.push(format!("Bill {bill}, {}", label(key)));
+    head.push(clock(now));
+    let amount = |p: Paise| format!("{}{}.{:02}", if p < 0 { "-" } else { "" }, p.abs() / 100, p.abs() % 100);
+    let rows = lines(db, order, s)?.0.into_iter().map(|l| (format!("{} × {}", l.qty, l.name), amount(l.amount))).collect();
+    let mut sums = vec![(if s.prices_include_gst { "Before GST" } else { "Subtotal" }.to_owned(), amount(t.sub)), ("CGST".into(), amount(t.cgst)), ("SGST".into(), amount(t.sgst))];
+    if t.round != 0 {
+        sums.push(("Round off".into(), amount(t.round)));
+    }
+    sums.push(("Total".into(), rupees(t.total)));
+    Ok(Slip { title: s.name.clone(), head, rows, sums, foot: format!("Paid by {}. Thank you!", mode.label()) })
+}
+
+fn clock<T: TimeZone>(t: DateTime<T>) -> String
+where
+    T::Offset: fmt::Display,
+{
+    t.format("%d %b %Y, %-I:%M %P").to_string()
+}
+
+/// After a takeaway ends the screen goes back to the first table; a table stays selected.
+fn open_or_first(db: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(Some(if check_key(db, key).is_ok() { key.to_owned() } else { "T1".to_owned() }))
+}

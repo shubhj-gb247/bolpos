@@ -1,0 +1,77 @@
+/* Marigold. Fonts ship inside the app, so it looks the same with no internet. */
+@font-face{font-family:"Anek Latin";src:url(/assets/anek-latin-latin-wght-normal.woff2) format("woff2");font-weight:100 800}
+@font-face{font-family:"Anek Latin";src:url(/assets/anek-latin-latin-ext-wght-normal.woff2) format("woff2");font-weight:100 800;unicode-range:U+0100-02BA,U+1E00-1E9F,U+20A0-20C0}
+@font-face{font-family:"Anek Devanagari";src:url(/assets/anek-devanagari-devanagari-wght-normal.woff2) format("woff2");font-weight:100 800;unicode-range:U+0900-097F,U+1CD0-1CF9,U+200C-200D,U+20B9,U+25CC,U+A830-A839,U+A8E0-A8FF}
+:root{--ink:#16181d;--mute:#4d5360;--bg:#eceef1;--line:#e2e5e9;--gold:#ffb703;--pale:#ffe7a8;--bad:#b3261e}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 "Anek Latin","Anek Devanagari",sans-serif;-webkit-user-select:none;user-select:none}
+button,input{font:inherit;color:inherit}
+button{border:0;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+h1,h2,p{margin:0}
+.app{display:flex;height:100%}
+main{flex:1;padding:20px 24px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}
+header h1{font-size:26px;font-weight:800;flex:1 1 200px}
+.say{flex:1 1 380px;display:flex;background:var(--ink);border-radius:26px;overflow:hidden}
+.say input{flex:1;height:52px;border:0;background:none;color:#fff;padding:0 8px 0 22px;font-size:17px;-webkit-user-select:text;user-select:text;outline-offset:-5px;outline-color:var(--gold)}
+.say input::placeholder{color:#c3c7cf}
+.say button{background:var(--gold);color:var(--ink);font-weight:700;padding:0 22px;margin:5px;border-radius:21px}
+.quiet{background:#fff;height:52px;border-radius:26px;padding:0 20px;font-size:17px;font-weight:600}
+.tables,.cats{display:flex;flex-wrap:wrap;gap:8px}
+.tables button{flex:1 0 auto;min-width:96px;max-width:180px;min-height:64px;border-radius:12px;padding:8px 12px;text-align:left;line-height:1.2;background:#dfe2e7;color:var(--mute);font-size:15px}
+.tables b{display:block;font-size:17px;font-weight:700;white-space:nowrap}
+.tables .busy{background:#fff;color:var(--ink)}
+.tables .on{background:var(--gold);color:var(--ink)}
+.cats button{height:44px;padding:0 20px;border-radius:22px;background:#fff;font-size:17px;font-weight:600}
+.cats .on{background:var(--ink);color:#fff}
+.menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.menu button{height:140px;border-radius:14px;background:#fff;padding:14px;text-align:left;display:flex;flex-direction:column;justify-content:space-between}
+.menu button.has{background:var(--pale)}
+.menu button:active{background:var(--gold)}
+.menu b{font-size:20px;font-weight:700;line-height:1.15}
+.menu span{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:500;min-height:30px}
+.menu i{font-style:normal;font-size:17px;font-weight:700;background:var(--ink);color:#fff;border-radius:15px;min-width:30px;padding:0 8px;height:30px;line-height:31px;text-align:center}
+aside{width:380px;flex:none;background:#fff;padding:22px 24px;display:flex;flex-direction:column;gap:14px}
+aside h2{font-size:34px;font-weight:800;line-height:1.1}
+.note{font-size:16px;color:var(--mute);min-height:22px}
+.note.bad{color:var(--bad);font-weight:600}
+.lines{flex:1;overflow-y:auto;margin:0 -4px;padding:0 4px}
+.line{display:flex;align-items:center;gap:8px;min-height:60px;border-bottom:1px solid var(--line);font-size:17px;font-weight:600;line-height:1.2}
+.line>span:first-child{flex:1}
+.line button{width:44px;height:44px;border-radius:10px;background:var(--bg);font-size:22px;font-weight:600;padding:0;flex:none}
+.line b{width:26px;text-align:center;font-size:18px;flex:none}
+.line>span:last-child{min-width:62px;text-align:right}
+.sum{display:flex;justify-content:space-between;font-size:16px;color:var(--mute)}
+.total{display:flex;justify-content:space-between;align-items:baseline;font-size:22px;font-weight:700}
+.total b{font-size:54px;font-weight:800;line-height:1}
+.act{display:flex;gap:8px}
+.act button{flex:1;min-height:60px;border-radius:12px;font-size:19px;font-weight:700;background:var(--gold)}
+.act .plain{background:#fff;box-shadow:inset 0 0 0 2px var(--ink)}
+dialog{border:0;border-radius:18px;padding:26px 28px;width:440px;max-width:calc(100% - 32px);max-height:calc(100% - 32px);color:var(--ink);overflow-y:auto}
+dialog::backdrop{background:rgba(22,24,29,.55)}
+dialog h2{font-size:26px;font-weight:800;line-height:1.15}
+.stack{display:flex;flex-direction:column;gap:14px}
+.big{font-size:64px;font-weight:800;line-height:1}
+.qr{width:240px;height:240px;align-self:center}
+label{display:block;font-size:16px;font-weight:600}
+label input:not([type=checkbox]){display:block;width:100%;height:48px;margin-top:4px;border:2px solid #8a909c;border-radius:10px;padding:0 12px;font-size:17px;background:#fff;-webkit-user-select:text;user-select:text}
+.check{display:flex;align-items:center;gap:12px;min-height:44px}
+.check input{width:24px;height:24px;accent-color:var(--ink)}
+.slip{border:1px dashed #8a909c;border-radius:4px;padding:14px 16px;font-size:16px}
+.slip h3{margin:0;font-size:22px;text-align:center;line-height:1.2}
+.slip .head,.slip .foot{text-align:center}
+.slip .row{display:flex;justify-content:space-between;gap:12px}
+.slip .rows{border-block:1px dashed #8a909c;margin:8px 0;padding:8px 0;font-weight:600}
+.slip .sums .row:last-child{font-size:20px;font-weight:800}
+@media(max-width:900px){.app{display:block;height:auto}main{overflow:visible}aside{width:auto}.lines{max-height:none}}
+@media print{
+  @page{margin:4mm}
+  html,body,.app{height:auto;background:#fff}
+  .app{display:none}
+  dialog{position:static;width:72mm;max-width:none;max-height:none;padding:0;margin:0;overflow:visible}
+  dialog>:not(.stack),.noprint{display:none!important}
+  .slip{border:0;padding:0 0 6mm;break-after:page}
+}

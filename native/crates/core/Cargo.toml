@@ -1,0 +1,16 @@
+[package]
+name = "bolpos-core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bolpos-types.workspace = true
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# "bundled" builds SQLite in, so the same database engine ships on Linux, the Pi and Android.
+rusqlite = { version = "0.44", features = ["bundled"] }
+qrcode = { version = "0.15", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
