@@ -6,7 +6,7 @@ import path from "node:path";
 import {chromium} from "playwright-core";
 
 const [exe, shot] = process.argv.slice(2);
-const app = spawn(path.resolve(exe), {env: {...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222"}, stdio: "inherit"});
+const app = spawn(path.resolve(exe), {stdio: "inherit"});
 let page;
 try {
   let browser;

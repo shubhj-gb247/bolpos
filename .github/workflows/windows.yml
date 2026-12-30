@@ -41,6 +41,8 @@ jobs:
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/smoke" playwright-core@1
           cp billing/smoke.mjs "$RUNNER_TEMP/smoke/"
+          # Lets the test reach the page. WebView2 ignores the environment variable here, so use its policy key.
+          powershell -NoProfile -Command 'New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" | New-ItemProperty -Name bolpos-billing.exe -Value "--remote-debugging-port=9222"'
           node "$RUNNER_TEMP/smoke/smoke.mjs" target/release/bolpos-billing.exe "$RUNNER_TEMP/screen.png"
       - uses: actions/upload-artifact@v4
         if: always()
