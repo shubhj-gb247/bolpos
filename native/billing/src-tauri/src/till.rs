@@ -211,6 +211,13 @@ impl Service for Visitors {
                 }
                 Ok(out)
             }
+            "owner_refund" => {
+                let mut out = self.0.run(cmd, args)?;
+                if let Some(Value::Array(s)) = out.get_mut("slips").map(Value::take) {
+                    lock(&self.0.slips).extend(s);
+                }
+                Ok(out)
+            }
             _ => self.0.run(cmd, args),
         }
     }

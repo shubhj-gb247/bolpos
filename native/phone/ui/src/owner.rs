@@ -37,10 +37,18 @@ impl App {
     }
 
     pub fn act(self, cmd: &'static str, args: impl Serialize + 'static) {
+        self.act_then(cmd, args, || ());
+    }
+
+    /// `then` runs only when it worked.
+    pub fn act_then(self, cmd: &'static str, args: impl Serialize + 'static, then: impl FnOnce() + 'static) {
         self.busy.set(true);
         spawn_local(async move {
             match shop::<Done>(cmd, args).await {
-                Ok(d) => self.note.set((d.note, false)),
+                Ok(d) => {
+                    self.note.set((d.note, false));
+                    then();
+                }
                 Err(e) => self.note.set((e, true)),
             }
             self.reload().await;
@@ -123,12 +131,13 @@ fn report(app: App) -> impl IntoView {
 
 /// Every paid bill of the day, when asked for.
 fn bills(app: App) -> impl IntoView {
-    let (on, all) = (RwSignal::new(false), RwSignal::new(None::<PastBills>));
+    let (on, all, open) = (RwSignal::new(false), RwSignal::new(None::<PastBills>), RwSignal::new(0i64));
     let count = Memo::new(move |_| app.home.with(|h| h.as_ref().map_or(0, |h| h.report.bills)));
     Effect::new(move |_| {
         count.track();
         let back = app.back.get();
-        if on.get() {
+        // Also after a refund.
+        if on.get() && !app.busy.get() {
             spawn_local(async move {
                 let got = shop::<PastBills>("past_bills", Args::Back { back }).await;
                 if app.back.get_untracked() == back {
@@ -143,10 +152,13 @@ fn bills(app: App) -> impl IntoView {
     view! {
         <Show when=move || { count.get() > 0 }>
             <section class="card rows"><div class="between first"><h2>"Bills"</h2><button class="link" aria-expanded=move || on.get().to_string() on:click=move |_| on.update(|o| *o = !*o)>{move || if on.get() { "Hide".into() } else { format!("Show all {}", count.get()) }}</button></div>
-                {move || on.get().then(|| all.get().map(|b| b.bills.into_iter().map(|b| view! {
+                <For each=move || on.get().then(|| all.get()).flatten().map(|b| b.bills).unwrap_or_default() key=|b| (b.id, b.refunded) let:b>{
+                    let (id, left, form) = (b.id, b.total - b.refunded, b.clone());
+                    view! {
                     <div><span><b>{format!("Bill {}, {}", b.no, b.label)}</b><br/>{b.items}<br/><span class="mute">{format!("{}, {}{}", b.time, b.paid_by, b.khata.map(|k| format!(", khata of {k}")).unwrap_or_default())}</span></span>
-                        <span><b>{rupees(b.total)}</b>{(b.refunded > 0).then(|| view! { <br/><span class="bad">{format!("{} refunded", rupees(b.refunded))}</span> })}</span></div>
-                }).collect_view()))}
+                        <span><b>{rupees(b.total)}</b>{(b.refunded > 0).then(|| view! { <br/><span class="bad">{format!("{} refunded", rupees(b.refunded))}</span> })}{(left > 0).then(|| view! { <br/><button class="link" aria-expanded=move || (open.get() == id).to_string() on:click=move |_| open.update(|o| *o = if *o == id { 0 } else { id })>{move || if open.get() == id { "Close" } else { "Refund" }}</button> })}</span></div>
+                    <Show when=move || open.get() == id>{change::refund(app, form.clone(), open)}</Show>
+                }}</For>
             </section>
         </Show>
     }
@@ -332,6 +344,7 @@ fn alerts(app: App, role: RwSignal<Option<Role>>) -> impl IntoView {
                     </section>
                 }
             }</For>
+            <section class="card">{change::shop_form(app)}</section>
             <section class="card"><p>"Goods that came without a supplier's bill wait here until you approve them."</p><Leave role ask="Disconnect this phone" sure="Yes, disconnect. A new code is needed after that" /></section>
         </main>
     }

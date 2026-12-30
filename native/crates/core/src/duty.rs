@@ -271,6 +271,25 @@ impl Shop {
         })
     }
 
+    /// `refunded` is what the phone showed as given back so far, so that a repeated tap does not pay twice.
+    pub fn owner_refund(&mut self, id: i64, amount: Paise, mode: PayMode, why: &str, refunded: Paise) -> Result<Outcome> {
+        let now: Paise = self.db.query_row("SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = ? AND amount < 0", [id], |r| r.get(0))?;
+        if now != refunded {
+            return say("This bill was already refunded a moment ago. Please look at it again");
+        }
+        self.refund(id, amount, mode, why)
+    }
+
+    pub fn owner_shop(&self) -> Result<Settings> {
+        Ok(self.state()?.settings)
+    }
+
+    /// Where customers' money goes and the printer can only be changed at the billing computer.
+    pub fn owner_save_shop(&mut self, new: Settings) -> Result<Outcome> {
+        let old = self.state()?.settings;
+        self.save_settings(Settings { upi: old.upi, printer: old.printer, narrow: old.narrow, auto_print: old.auto_print, ..new })
+    }
+
     pub fn my_expense(&mut self, staff: i64, what: &str, amount: Paise) -> Result<Outcome> {
         self.act(|tx| {
             name(tx, staff)?;

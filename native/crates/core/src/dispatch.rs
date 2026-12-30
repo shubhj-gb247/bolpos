@@ -110,6 +110,9 @@ impl Shop {
             manager_paid(id: i64, expected: Paise) => s.manager_paid(id, expected);
             owner_menu() => s.owner_menu();
             owner_off(id: i64, off: bool) => s.owner_off(id, off);
+            owner_refund(id: i64, amount: Paise, mode: PayMode, why: String, refunded: Paise) => s.owner_refund(id, amount, mode, &why, refunded);
+            owner_shop() => s.owner_shop();
+            owner_save_shop(settings: Settings) => s.owner_save_shop(settings);
             my_day(staff: i64) => s.my_day(staff);
             my_check(staff: i64, leave: bool, spot: Option<Spot>) => s.my_check(staff, leave, spot);
             my_undo(staff: i64) => s.my_undo(staff);

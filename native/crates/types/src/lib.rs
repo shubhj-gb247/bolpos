@@ -768,6 +768,15 @@ pub fn fixed(text: &str, places: usize) -> Option<i64> {
     format!("{whole}{part:0<places$}").parse().ok()
 }
 
+/// Recipes are typed in grams, ml or pieces: (what to show, decimals that fit in a thousandth of the unit).
+pub fn small(unit: &str) -> (&'static str, usize) {
+    match unit {
+        "kg" => ("g", 0),
+        "L" => ("ml", 0),
+        _ => ("pc", 3),
+    }
+}
+
 /// The opposite of `fixed`: 1250 with 2 places is "12.5".
 pub fn plain(n: i64, places: usize) -> String {
     if n < 0 {

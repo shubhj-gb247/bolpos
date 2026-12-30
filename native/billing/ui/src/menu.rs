@@ -16,15 +16,6 @@ struct Paste {
     replace: bool,
 }
 
-/// Recipes are typed in grams, ml or pieces: (what to show, decimals that fit in a thousandth of the unit).
-fn small(unit: &str) -> (&'static str, usize) {
-    match unit {
-        "kg" => ("g", 0),
-        "L" => ("ml", 0),
-        _ => ("pc", 3),
-    }
-}
-
 /// One row for each ingredient of a recipe: a key for the screen, the ingredient, the amount as typed.
 pub type Parts = RwSignal<Vec<(usize, RwSignal<i64>, RwSignal<String>)>>;
 type Ings = RwSignal<Vec<Ingredient>>;

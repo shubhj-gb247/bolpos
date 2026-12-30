@@ -27,7 +27,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.14.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.15.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -71,7 +71,7 @@ The same app on another computer can be a second billing counter, the kitchen sc
 
 ## Phones
 One phone app for the owner, the manager and the staff. The code typed in decides which one it is. On the billing computer: Settings, Other computers and phones, add a phone.
-- Owner: the day's report, who is at work, bills not paid yet, the paid bills of a day, duty times, stock, the menu (prices, on sale or not, new dishes), and approving goods that came without a bill. The owner's PIN has to be set, and typed to make the code. Its code is shown only until the phone has used it.
+- Owner: the day's report, who is at work, bills not paid yet, the paid bills of a day with refunds, duty times, stock, the menu (prices, recipes, GST, on sale or not, new dishes), the restaurant's name, address, tables and GST setting, and approving goods that came without a bill. The owner's PIN has to be set, and typed to make the code. Its code is shown only until the phone has used it.
 - Manager: who is at work and who is late, stock without costs, and confirming cash or UPI for orders from Partner and the kiosk. No sales. The slips print at the billing computer when automatic printing is on. If the owner has a PIN, it is needed to add this phone.
 - Staff (in Hindi): check in and out, this week's duty, cash expenses, and goods that came in: typed (or spoken into the phone's keyboard), checked, and sent with a photo. With a photo of the bill they go in stock at once. Without a bill the owner decides. The online AI does not read these photos yet. The phone belongs to one person of the Staff page and can only write for that person. Removing the person stops the phone.
 - Check-in asks for the location only when the button is pressed. Only the distance from the restaurant is kept. A phone can be made to give a wrong location, so this is a help for the owner, not a proof.
@@ -146,5 +146,5 @@ The microphone on every page of the main app (or F2) takes orders and everything
 - Taking dishes off a bill by voice.
 - A manager PIN for refunds and discounts.
 - Partner on a Raspberry Pi or Android.
-- In the phone app: recipes, refunds and settings (owner), its own microphone, and messages while the app is closed.
+- In the phone app: its own microphone, and messages while the app is closed. The UPI ID and the printer can only be changed at the billing computer, on purpose.
 - The phone app on a real phone has not been tried yet, nor the relay on a real server.

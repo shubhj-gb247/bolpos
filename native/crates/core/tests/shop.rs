@@ -768,6 +768,19 @@ fn duty_and_attendance() {
     let dish = shop.owner_menu().unwrap()[0].id;
     shop.owner_off(dish, true).unwrap();
     assert!(shop.owner_menu().unwrap().iter().any(|m| m.id == dish && m.off) && shop.owner_off(9999, true).is_err());
+    // Refund, recipe and settings from the owner's phone.
+    shop.owner_off(dish, false).unwrap();
+    shop.change("T1", dish, 1).unwrap();
+    let total = shop.state().unwrap().orders.iter().find(|o| o.key == "T1").unwrap().totals.total;
+    shop.pay("T1", &[(PayMode::Cash, total)], total, None).unwrap();
+    let bill = shop.past_bills(0).unwrap().bills[0].clone();
+    shop.owner_refund(bill.id, 100, PayMode::Cash, "", 0).unwrap();
+    assert!(shop.owner_refund(bill.id, 100, PayMode::Cash, "", 0).is_err());
+    assert_eq!(shop.past_bills(0).unwrap().bills[0].refunded, 100);
+    shop.save_settings(Settings { upi: "shop@bank".into(), ..shop.owner_shop().unwrap() }).unwrap();
+    shop.owner_save_shop(Settings { name: "New name".into(), upi: "thief@bank".into(), printer: "net x".into(), ..shop.owner_shop().unwrap() }).unwrap();
+    let s = shop.owner_shop().unwrap();
+    assert_eq!((s.name.as_str(), s.upi.as_str(), s.printer.as_str()), ("New name", "shop@bank", ""));
     let home = shop.owner_home(0).unwrap();
     assert!(home.has_place && home.team[0].now_in && home.team[0].today == Some((0, 1440)));
     assert_eq!((home.report.spent[0].who.as_str(), shop.my_day(ravi).unwrap().spent.len()), ("Ravi", 1));

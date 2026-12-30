@@ -4,7 +4,7 @@ members = ["crates/types", "crates/core", "crates/voice", "crates/printer", "cra
 default-members = ["crates/types", "crates/core", "crates/printer", "crates/link", "crates/reader", "relay"]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2021"
 publish = false
 

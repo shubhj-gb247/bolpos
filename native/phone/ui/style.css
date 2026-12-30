@@ -6,7 +6,7 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.4 "Anek Latin","Anek Devanagari",sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 button{border:0;cursor:pointer;touch-action:manipulation}
 button:disabled{opacity:.5}
 :focus-visible{outline:3px solid var(--ink);outline-offset:2px}
@@ -51,7 +51,7 @@ main>*{flex:none}
 .act{display:flex;gap:8px}
 .link{background:none;text-decoration:underline;font-weight:600;min-height:44px;padding:0;text-align:left}
 label{font-size:15px;display:block}
-input{display:block;width:100%;height:50px;margin-top:4px;border:2px solid #8a909c;border-radius:10px;padding:0 12px;font-size:17px;background:#fff;-webkit-user-select:text;user-select:text}
+input,select{display:block;width:100%;height:50px;margin-top:4px;border:2px solid #8a909c;border-radius:10px;padding:0 12px;font-size:17px;background:#fff;-webkit-user-select:text;user-select:text}
 img{width:100%;max-height:50vh;object-fit:contain;border-radius:10px;background:var(--bg)}
 .bad{color:var(--bad)}
 .mute{color:var(--mute);font-size:15px}
@@ -81,3 +81,12 @@ nav i{position:absolute;top:0;left:calc(50% + 8px);background:var(--bad);color:#
 .tick{display:flex;align-items:center;gap:12px;min-height:48px;font-size:16px}
 .tick input{width:24px;height:24px;margin:0;accent-color:var(--ink);flex:none}
 .good{color:#1d6b3c}
+.away{display:none}
+.wide{flex:1 0 100%}
+.ing{display:flex;align-items:center;gap:8px}
+.ing select,.ing input{margin:0}
+.ing select{flex:1}
+.ing input{width:84px;text-align:right}
+.ing span{width:24px}
+.ing button{width:44px;height:44px;border-radius:10px;background:var(--bg);font-size:20px;font-weight:700;padding:0;flex:none}
+.refund{padding:4px 0 14px}

@@ -38,6 +38,7 @@ pub fn menu(app: App) -> impl IntoView {
         c.dedup();
         c
     });
+    let dish = RwSignal::new(None::<(Dish, Vec<Ingredient>)>);
     let off = move || all.with(|a| a.as_ref().map_or(0, |a| a.iter().filter(|m| m.off).count()));
     let row = move |id: i64| {
         let m = Memo::new(move |_| shown.with(|s| s.iter().find(|m| m.id == id).cloned()));
@@ -62,13 +63,15 @@ pub fn menu(app: App) -> impl IntoView {
                 <button class="on" class:bad=move || m().off disabled=app.busy aria-label=move || format!("{}: {}", m().name, if m().off { "switch on" } else { "switch off" }) on:click=move |_| app.act("owner_off", Off { id, off: !m().off })>{move || if m().off { "Off" } else { "On sale" }}</button>
                 <Show when=move || open.get() == id>
                     <form class="price" on:submit=save><label>"New price ₹"<input inputmode="decimal" autocomplete="off" bind:value=price /></label><button class="main" disabled=app.busy>"Save"</button></form>
+                    <button class="link wide" on:click=move |_| change::open_dish(app, id, dish)>"Change the recipe, GST or name"</button>
                 </Show>
             </div>
         }
     };
     view! {
         <header><p>{move || match off() { _ if all.with(|a| a.is_none()) => "…".into(), 0 => "Everything is on sale".into(), 1 => "1 dish is switched off".into(), n => format!("{n} dishes are switched off") }}</p><h1 class="small">"Menu"</h1></header>
-        <main>
+        <Show when=move || dish.with(|d| d.is_some())><main>{move || dish.get().map(|(d, i)| change::dish_form(app, d, i, dish))}</main></Show>
+        <main class:away=move || dish.with(|d| d.is_some())>
             <section class="card stack"><label for="find">"Find a dish"<input id="find" type="search" autocomplete="off" bind:value=find /></label></section>
             <For each=move || cats.get() key=|c| c.clone() let:cat>{
                 let c = cat.clone();
@@ -118,7 +121,7 @@ fn add(app: App, all: RwSignal<Option<Vec<MenuItem>>>) -> impl IntoView {
             <label for="d_cat">"Group"<input id="d_cat" list="d_cats" autocomplete="off" bind:value=cat /></label>
             <datalist id="d_cats">{move || cats.get().into_iter().map(|c| view! { <option value=c></option> }).collect_view()}</datalist>
             <label for="d_price">"Price ₹"<input id="d_price" inputmode="decimal" autocomplete="off" bind:value=price /></label>
-            <p class="mute">"GST is set to 5%. Change that, and add the recipe, on the billing computer."</p>
+            <p class="mute">"GST is set to 5%. Tap the dish afterwards to change that and to add its recipe."</p>
             <button class="main" disabled=app.busy>"Add to the menu"</button>
         </form>
     }
