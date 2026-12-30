@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#c2410c"><title>Partner</title><link rel="icon" href="icon.svg"><link rel="manifest" href="partner.webmanifest">
+<style>
+/*UICSS*/
+body{font-size:20px}main{min-height:100vh;display:flex;flex-direction:column;padding:20px;max-width:1000px;margin:auto}#screen{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:16px}
+#screen h1{font-size:clamp(30px,6vw,54px);margin:0;line-height:1.15}#screen p{margin:0}.orb{width:180px;height:180px;border-radius:50%;border:none;background:var(--brand);color:#fff;font-size:72px}.sub{color:var(--mute)}
+.lines{width:100%;max-width:640px}.lines td{padding:12px 6px;font-size:22px}.qty button{padding:4px 16px;font-size:22px}.acts{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}.acts button{font-size:22px;padding:16px 28px}.token{font-size:clamp(90px,22vw,180px);font-weight:800;color:var(--ok);line-height:1}
+.strip{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding-top:12px;border-top:1px solid var(--line)}.strip button{font-size:16px}.form{width:100%;max-width:440px;text-align:left}#screen img{image-rendering:pixelated;width:min(320px,70vw)}#heard{font-style:italic;color:var(--mute);min-height:30px}
+#print{display:none}@media print{body *{visibility:hidden}#print,#print *{visibility:visible}#print{display:block;position:absolute;left:0;top:0;width:72mm;font-family:monospace;font-size:13px;color:#000;text-align:left}#print td{border:none;padding:1px 0}#print .c{text-align:center}#print hr{border:none;border-top:1px dashed #000}#print img{width:38mm;image-rendering:pixelated}}
+</style></head><body>
+<main><div class="row"><b id="shop" class="grow"></b><select id="lang" class="sm" aria-label="Language"><option value="hi-IN">हिन्दी</option><option value="en-IN">English</option><option value="mr-IN">मराठी</option><option value="gu-IN">ગુજરાતી</option><option value="pa-IN">ਪੰਜਾਬੀ</option><option value="bn-IN">বাংলা</option><option value="ta-IN">தமிழ்</option><option value="te-IN">తెలుగు</option><option value="kn-IN">ಕನ್ನಡ</option><option value="ml-IN">മലയാളം</option></select></div>
+<div id="screen" aria-live="polite"></div><div id="heard"></div><div class="strip" id="strip"></div></main>
+<div class="ov" id="ov"><div class="box" id="ovBox"></div></div><div id="toast"></div><div id="print"></div>
+<script>
+/*QRLIB*/
+</script><script>
+/*CORE*/
+/*UTIL*/
+/*CLIENT*/
+</script><script>
+"use strict";
+let S = {menu: [], ingredients: [], settings: {}}; const canMake = m => !m.off;
+/*PARSE*/
+let lang = localStorage.getItem("bolpos_partner_lang") || "hi-IN", cart = [], view = "home", order = null, parent = null, shop = {}, stop = null, idle = null, recd = null, voices = false, busy = false;
+const HI = {
+  tap: "बोलिए \"Hey Partner\"", ex: "जैसे: \"Hey Partner, एक कोल्ड ड्रिंक चाहिए\"", or: "या माइक दबाइए", yes: "जी, बोलिए", listening: "सुन रहा हूँ…", order: "आपका ऑर्डर", confirm: "हाँ, सही है", more: "और जोड़ें", cancel: "रद्द करें", total: "कुल", how: "पेमेंट कैसे करेंगे?", cash: "💵 कैश", online: "📱 UPI", slip: "ऑर्डर नंबर", payCash: "काउंटर पर कैश दीजिए", yourName: "आपका नाम", yourPhone: "मोबाइल नंबर", showQR: "QR दिखाओ", scan: "UPI से स्कैन कीजिए", scanPhone: "फ़ोन से स्कैन करके भी भर सकते हैं", wait: "पेमेंट मिलते ही टोकन आ जाएगा", token: "आपका टोकन", serve: "सर्विंग काउंटर से ऑर्डर लीजिए", again: "कुछ और चाहिए? फिर बोलिए \"Hey Partner\". उसका पेमेंट और टोकन अलग होगा.", sorry: "माफ़ कीजिए, समझ नहीं आया. फिर से बोलिए.", out: "अभी नहीं है", back: "वापस", note: "नाम और नंबर इस ऑर्डर के लिए सेव होंगे।", noMenu: "मेन्यू अभी तैयार नहीं है", nospeech: "इस ब्राउज़र में आवाज़ नहीं चलती. Chrome में खोलिए.", start: "शुरू करें", paidWait: "बाकी ऑर्डर", ready: "तैयार", unknown: "आवाज़ पहचानी नहीं गई. स्टाफ ऐप से डालिए.", saved: "रिकॉर्ड हो गया", review: "मैनेजर के पास भेज दिया", say2: (a) => `आपका ऑर्डर: ${a}. सही है?`, sayTotal: n => `कुल ${n} रुपये. कैश या यू पी आई?`, sayToken: t => `पेमेंट मिल गया. आपका टोकन नंबर है ${t.replace("P", "पी ")}. काउंटर से ऑर्डर लीजिए.`};
+const EN = {
+  tap: "Say \"Hey Partner\"", ex: "Like: \"Hey Partner, one cold drink please\"", or: "or tap the mic", yes: "Yes, tell me", listening: "Listening…", order: "Your order", confirm: "Yes, that's right", more: "Add more", cancel: "Cancel", total: "Total", how: "How would you like to pay?", cash: "💵 Cash", online: "📱 UPI", slip: "Order number", payCash: "Please pay cash at the counter", yourName: "Your name", yourPhone: "Mobile number", showQR: "Show QR", scan: "Scan with any UPI app", scanPhone: "Or scan to fill this on your phone", wait: "Your token appears once the payment is received", token: "Your token", serve: "Collect your order at the serving counter", again: "Want something else? Say \"Hey Partner\" again. It gets its own payment and token.", sorry: "Sorry, I didn't get that. Please say it again.", out: "not available", back: "Back", note: "Your name and number are saved for this order.", noMenu: "The menu is not ready yet", nospeech: "Voice does not work in this browser. Open it in Chrome.", start: "Start", paidWait: "Open orders", ready: "ready", unknown: "I don't recognise your voice. Please use the staff app.", saved: "Recorded", review: "Sent to the manager to check", say2: a => `Your order: ${a}. Is that right?`, sayTotal: n => `Total ${n} rupees. Cash or U P I?`, sayToken: t => `Payment received. Your token number is ${t}. Please collect at the counter.`};
+const T = () => lang === "en-IN" ? EN : HI, speak = t => { pauseWake(); return BP.say(t, lang === "en-IN" ? "en-IN" : "hi-IN").then(startWake); };
+const show = (v, h) => { view = v; $("#screen").innerHTML = h; clearTimeout(idle); if (!["home", "start"].includes(v)) idle = setTimeout(home, v === "form" ? 120000 : v === "qr" ? 180000 : 60000); };
+function home() { cart = []; order = null; parent = null; $("#heard").textContent = ""; show("home", `<h1>${T().tap}</h1><p class="sub">${T().ex}</p><button class="orb" id="orb" onclick="talk()" aria-label="${esc(T().or)}">🎤</button><p class="sub">${T().or}</p>`); startWake(); }
+
+// ---- wake word: "Hey Partner" ----
+let wake = null, wakeOn = false;
+const WAKE = /(?:\b(?:hey|hi|hello|he|ay|a|ok|okay)\s+)?\b(?:partner|partnar|pardner|partener)\b|(?:(?:हे|हेय|हाय|ए|अरे|ओके|हैलो|हेलो)\s*)?(?:पार्टनर|पाटनर|पार्टनार)/i;
+const splitWake = t => { const m = t.match(WAKE); return m ? t.slice(m.index + m[0].length).replace(/^[\s,.।!]+/, "") : null; };
+function pauseWake() { wakeOn = false; if (wake) { const w = wake; wake = null; try { w.abort(); } catch (e) {} } }
+function startWake() {
+  if (wake || busy || stop || BP.talking() || view === "start" || !BP.SR()) return; wakeOn = true; const R = BP.SR(), w = wake = new R(); w.lang = lang; w.continuous = true; w.interimResults = true; let hit = null, q;
+  const fire = () => { if (hit == null || wake !== w) return; const text = hit; pauseWake(); text ? heard(text) : (speak(T().yes).then(talk)); };
+  w.onresult = e => { const rest = splitWake(BP.join(e.results)); if (rest == null) return; hit = rest; $("#heard").textContent = "🎤 " + rest; clearTimeout(q); q = setTimeout(fire, rest ? 1700 : 1200); };
+  w.onerror = e => { if (e.error === "not-allowed") { wakeOn = false; toast("Microphone is blocked. Allow it in the browser.", 6000); } }; w.onend = () => { if (wake === w) wake = null; if (hit != null && wakeOn) { clearTimeout(q); wakeOn = false; hit ? heard(hit) : talk(); } else if (wakeOn) setTimeout(startWake, 400); };
+  if (recd) recd.clear(); try { w.start(); } catch (e) { wake = null; }
+}
+function talk() {
+  if (stop) { stop(); return; } pauseWake(); if (!BP.SR()) return toast(T().nospeech, 5000); if (recd) recd.clear(); const o = $("#orb"); if (o) o.classList.add("live"); $("#heard").textContent = T().listening;
+  stop = BP.listen({lang, onPart: t => $("#heard").textContent = "🎤 " + t, onEnd: (t, err) => { stop = null; const o = $("#orb"); if (o) o.classList.remove("live"); if (err && err !== "busy") toast(err === "not-allowed" ? "Microphone is blocked. Allow it in the browser." : "Voice error: " + err); if (t) heard(splitWake(t) || t); else { $("#heard").textContent = ""; startWake(); } }});
+}
+
+// ---- what was said ----
+const YES = /^\s*(yes|yeah|yep|ok|okay|haan|han|ha|sahi|theek|thik|correct|right|done|confirm|हाँ|हां|हा|जी|सही|ठीक|ओके|बस)(\s|$)/i, NO = /\b(cancel|no|nahi|nahin|galat)\b|नहीं|रद्द|कैंसल|गलत/i, CASH = /\b(cash|nakad)\b|कैश|नकद/i, UPI = /\b(upi|online|qr|gpay|google pay|phonepe|paytm)\b|यूपीआई|ऑनलाइन|क्यूआर|फोनपे|पेटीएम/i;
+async function heard(text) {
+  $("#heard").textContent = "\"" + text + "\""; if (busy) return; busy = true; pauseWake();
+  try {
+    if (view === "confirm" && YES.test(text)) return await place(); if (view === "confirm" && NO.test(text) && text.split(" ").length < 4) return home();
+    if (view === "pay" && CASH.test(text)) return await payCash(); if (view === "pay" && UPI.test(text)) return form();
+    const staff = parseCommand(text); if (["expense", "stock"].includes(staff.type) && (staff.type === "expense" || (staff.lines.length && staff.lines.every(l => l.ing) && /\b(add|added|received|aaya|aayi|aaye|purchased?|bought)\b|आया|आई|आए|मिला|जोड़/i.test(text)))) return await staffSays(staff, text);
+    let r = parseCustomer(text); const good = r.lines.length && r.lines.every(l => l.item || l.out);
+    if (!good && BP.aiReady()) { try { const a = await BP.ai("command", {text, customer: true, items: [], menu: S.menu.map(m => m.name)}); if (a.action === "order") r = {lines: a.lines.map(l => { const m = S.menu.find(m => m.name.toLowerCase() === l.name.toLowerCase()), q = Math.max(1, Math.round(l.qty || 1)); return {qty: q, heard: l.name, item: m && !m.off ? m : null, out: m && m.off ? m : null}; })}; } catch (e) {} }
+    const ok = r.lines.filter(l => l.item), out = r.lines.filter(l => l.out);
+    if (!ok.length) { if (out.length) speak(out.map(l => l.out.name).join(", ") + " " + T().out); else speak(S.menu.length ? T().sorry : T().noMenu); return; }
+    if (!["confirm"].includes(view)) { if (order && order.status !== "cancelled") parent = order.id; cart = []; }
+    for (const l of ok) { const q = Math.max(1, Math.round(l.qty)), c = cart.find(c => c.m.id === l.item.id); c ? c.qty += q : cart.push({m: l.item, qty: Math.min(q, 99)}); }
+    const miss = r.lines.filter(l => !l.item && !l.out).map(l => l.heard); confirmView(out, miss); speak(T().say2(cart.map(c => c.qty + " " + c.m.name).join(", ")) + (out.length ? " " + out.map(l => l.out.name).join(", ") + " " + T().out : ""));
+  } catch (e) { toast(e.message, 5000); } finally { busy = false; startWake(); }
+}
+function confirmView(out = [], miss = []) {
+  if (!cart.length) return home();
+  show("confirm", `<h1>${T().order}</h1><table class="lines">${cart.map((c, k) => `<tr><td style="text-align:left">${esc(c.m.name)}</td><td class="qty"><button onclick="step(${k},-1)" aria-label="less">−</button> <b>${c.qty}</b> <button onclick="step(${k},1)" aria-label="more">+</button></td><td class="n">${rs(c.m.price * c.qty)}</td></tr>`).join("")}</table>
+    ${out.length ? `<p style="color:var(--bad)">${out.map(l => esc(l.out.name)).join(", ")}: ${T().out}</p>` : ""}${miss.length ? `<p class="sub">? ${miss.map(esc).join(", ")}</p>` : ""}
+    <p class="big">${T().total} ${rs(BolCore.orderTotal(cart.map(c => ({...c.m, qty: c.qty})), shop.incl))}</p><div class="acts"><button class="ok" onclick="place()">${T().confirm}</button><button onclick="talk()">🎤 ${T().more}</button><button class="bad" onclick="home()">${T().cancel}</button></div>`);
+}
+function step(k, d) { cart[k].qty = Math.min(99, cart[k].qty + d); if (cart[k].qty < 1) cart.splice(k, 1); confirmView(); }
+let placing = false;
+const place = guard(async () => { if (placing || !cart.length) return; placing = true; try { order = await BP.api("order.new", {lines: cart.map(c => ({mid: c.m.id, qty: c.qty})), parent}); } finally { placing = false; } cart = []; slip(order); payView(); speak(T().sayTotal(order.total)); poll(); });
+const payUrl = o => location.href.replace(/[^/]*(\?.*)?(#.*)?$/, "") + "pay.html#" + o.id;
+function slip(o) { // the पर्ची: printed as soon as the order is confirmed, clearly marked as not yet paid
+  $("#print").innerHTML = `<div class="c"><b style="font-size:15px">${esc(o.shop)}</b><br><b style="font-size:26px">#${o.no}</b><br>${new Date(o.t).toLocaleString("en-IN")}${o.parentNo ? `<br>Add-on to #${o.parentNo}` : ""}</div><hr><table>${o.lines.map(l => `<tr><td>${l.qty} x ${esc(l.name)}</td><td class="n">${(l.qty * l.price).toFixed(2)}</td></tr>`).join("")}</table><hr><table><tr><td><b>TOTAL${shop.incl ? "" : " (with GST)"}</b></td><td class="n"><b>Rs ${o.total.toFixed(2)}</b></td></tr></table><hr><div class="c"><b>NOT PAID YET</b><br>Pay cash at the counter${o.upi ? BP.mode === "server" ? `<br>or scan to pay by UPI<br><img src="${qrImg(payUrl(o), 4)}">` : " or by UPI at the Partner" : ""}</div>`; setTimeout(() => { try { window.print(); } catch (e) {} }, 60); }
+function payView() { show("pay", `<p class="sub">${T().slip}</p><h1>#${order.no}</h1><p class="big">${rs(order.total)}</p><h2>${T().how}</h2><div class="acts"><button class="p" onclick="payCash()">${T().cash}</button>${order.upi ? `<button class="p" onclick="form()">${T().online}</button>` : ""}<button class="bad" onclick="cancelOrder()">${T().cancel}</button></div>`); }
+const cancelOrder = guard(async () => { await BP.api("order.cancel", {id: order.id}); home(); poll(); });
+const payCash = guard(async () => { order = await BP.api("order.cash", {id: order.id}); show("cash", `<p class="sub">${T().slip}</p><h1>#${order.no}</h1><p class="big">${rs(order.total)}</p><h2>${T().payCash}</h2><p class="sub">${T().wait}</p><button onclick="payView()">${T().back}</button>`); speak(T().payCash); });
+function form() { show("form", `<p class="big">#${order.no} · ${rs(order.total)}</p><form class="form" onsubmit="event.preventDefault();sendForm()"><label class="f">${T().yourName}<input id="cn" autocomplete="off" maxlength="60" required></label><label class="f">${T().yourPhone}<input id="cp" type="tel" inputmode="numeric" autocomplete="off" maxlength="14" required></label><p class="mute">${T().note}</p><div class="row" style="margin-top:10px"><button class="p grow">${T().showQR}</button><button type="button" onclick="payView()">${T().back}</button></div></form>${BP.mode === "server" ? `<p class="sub">${T().scanPhone}</p><img src="${qrImg(payUrl(order), 4)}" alt="" style="width:170px">` : ""}`); $("#cn").focus(); }
+const sendForm = guard(async () => { order = await BP.api("order.customer", {id: order.id, name: $("#cn").value, phone: $("#cp").value}); qrView(); speak(T().scan); });
+function qrView() { show("qr", `<p class="big">#${order.no} · ${rs(order.total)}</p><img src="${qrImg(order.link)}" alt="UPI QR"><h2>${T().scan}</h2><p class="sub">${T().wait}</p>`); }
+function tokenView(o) { order = o; show("token", `<p class="sub">#${o.no} · ${T().token}</p><div class="token">${esc(o.token)}</div><h2>${T().serve}</h2><p class="sub">${T().again}</p>`); speak(T().sayToken(o.token)); }
+
+// ---- staff at the Partner: only a recognised staff voice may record anything ----
+async function staffSays(c, text) {
+  let w = {sid: null, score: 0}; if (recd) { const snd = recd.take(); try { w = await BP.who(snd, recd.rate); } catch (e) {} }
+  await BP.api("voice.log", {sid: w.sid, how: "voice", score: w.score, text}); if (!w.sid) return speak(T().unknown);
+  if (c.type === "expense") { await BP.api("exp.add", {sid: w.sid, how: "voice", src: "voice", amount: c.amount, note: c.note || text, mode: c.mode}); toast(`${w.name}: ${rs(c.amount)} · ${c.note}`, 6000); return speak(w.name + ", " + T().saved); }
+  const r = await BP.api("stock.submit", {sid: w.sid, how: "voice", source: "voice", lines: c.lines.map(l => ({ing: l.ing.id, name: l.ing.name, qty: l.qty}))}); toast(`${w.name}: ` + c.lines.map(l => `${fmtQty(l.qty)} ${l.ing.unit} ${l.ing.name}`).join(", "), 6000); speak(w.name + ", " + (r.status === "approved" ? T().saved : T().review));
+}
+
+// ---- keep menu, payments and tokens fresh ----
+const told = new Set();
+async function poll() {
+  try {
+    const list = await BP.api("order.mine"); for (const o of list) if (o.token && !told.has(o.id)) { told.add(o.id); if (poll.first === false && Date.now() - o.t < 4 * 36e5 && !["confirm", "form"].includes(view)) tokenView(o); }
+    poll.first = false; const open = list.filter(o => o.status === "waiting" || (o.token && !o.ready && Date.now() - o.t < 36e5) || (o.ready && Date.now() - o.t < 18e5)).slice(-8);
+    $("#strip").innerHTML = open.map(o => o.token ? `<span class="tag ${o.ready ? "g" : "y"}">${esc(o.token)}${o.ready ? " · " + T().ready : ""}</span>` : `<button class="sm" onclick="reopen('${o.id}')">#${o.no} · ${rs(o.total)}</button>`).join("");
+    const m = await BP.api("partner.menu"); shop = m.shop; S.menu = m.menu; voices = m.voices; hearStaff(); $("#shop").textContent = shop.name; if (!S.ingredients.length || Math.random() < .05) S.ingredients = await BP.api("stock.items");
+  } catch (e) { if (e.offline) $("#heard").textContent = "⚠ " + e.message; }
+}
+const reopen = guard(async id => { order = await BP.api("order.view", {id}); if (order.token) tokenView(order); else payView(); });
+$("#lang").value = lang; $("#lang").onchange = e => { lang = e.target.value; localStorage.setItem("bolpos_partner_lang", lang); pauseWake(); if (["hi-IN", "en-IN"].includes(lang) || BP.aiReady()) home(); else { toast("This language needs the AI key to be set up", 5000); home(); } };
+let begun = false; async function begin() { begun = true; home(); hearStaff(); }
+// voice ID is loaded only when a staff member has taught their voice
+async function hearStaff() { if (!begun || !voices || hearStaff.on) return; hearStaff.on = true; try { recd = await BP.record(); BP.voiceModel().catch(() => {}); } catch (e) { recd = null; } }
+(async () => { await startDevice("partner", "Partner"); await poll(); setInterval(poll, 2500); show("start", `<h1>Partner</h1><button class="p" style="font-size:26px;padding:20px 40px" onclick="begin()">${T().start}</button>`); try { const p = await navigator.permissions.query({name: "microphone"}); if (p.state === "granted") begin(); } catch (e) {} if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(() => {}); })();
+</script></body></html>

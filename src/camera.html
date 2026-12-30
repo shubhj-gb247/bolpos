@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BolPOS camera</title><link rel="icon" href="icon.svg"><style>
+/*UICSS*/
+main{max-width:1100px;margin:auto;padding:12px}canvas{width:100%;background:#000;border-radius:12px;touch-action:none;display:block}.on{outline:3px solid var(--brand)}</style></head><body>
+<main><div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Camera</h2><span id="st" class="tag y">Not started</span></div>
+<div class="card" id="intro"><p>This page watches the counter, counts visits, and raises an alert when someone seems to leave with an item and no payment was recorded. Keep it open and visible on the Partner device.</p><p class="mute">Put up a sign that says CCTV with face matching is in use. India's data protection law (DPDP) asks for clear notice, and has to be followed fully from May 2027. Faces are stored only after a manager confirms an alert, and are deleted by themselves.</p><div class="row"><button class="p" id="useCctv" style="display:none">Start shop CCTV</button><button class="p" id="useCam">Start this device's camera</button></div></div>
+<div id="live" style="display:none"><canvas id="view" width="960" height="540"></canvas><p class="mute" id="info"></p><div class="row" id="zones"><button data-z="counter">Draw counter area</button><button data-z="exit">Draw exit</button><button data-z="staff">Draw staff-only area</button><button class="bad" id="clr">Clear areas</button></div><p class="mute">Drag on the picture to mark each area. People standing in the staff-only area are ignored.</p><div class="card"><h2>Recent</h2><table id="log"></table></div></div></main>
+<video id="src" muted playsinline style="display:none"></video><div class="ov" id="ov"><div class="box" id="ovBox"></div></div><div id="toast"></div>
+<script>
+/*CORE*/
+/*UTIL*/
+/*CLIENT*/
+</script><script>
+"use strict";
+const ITEMS = new Set(["bottle", "wine glass", "cup", "bowl", "banana", "apple", "sandwich", "orange", "pizza", "donut", "cake", "hot dog"]);
+let zones = {}; try { zones = JSON.parse(localStorage.getItem("bolpos_zones")) || {}; } catch (e) {}
+const cv = $("#view"), g = cv.getContext("2d", {willReadFrequently: true}), clean = document.createElement("canvas"), cg = clean.getContext("2d"); let input = null, human = null, tracks = [], nextId = 1, cfg = {payWindow: 120, needItem: true, watching: 0, payments: [], hub: 0}, skew = 0, pending = [], claimed = new Set();
+const log = (icon, t) => { const tr = document.createElement("tr"); tr.innerHTML = `<td class="mute">${timeStr(Date.now())}</td><td>${icon} ${esc(t)}</td>`; $("#log").prepend(tr); while ($("#log").children.length > 30) $("#log").lastChild.remove(); };
+const mid = b => [b[0] + b[2] / 2, b[1] + b[3] / 2], foot = b => [b[0] + b[2] / 2, b[1] + b[3] * .85], inside = (p, z) => z && p[0] >= z[0] && p[0] <= z[0] + z[2] && p[1] >= z[1] && p[1] <= z[1] + z[3];
+const touches = (b, z) => z && b[0] < z[0] + z[2] && b[0] + b[2] > z[0] && b[1] < z[1] + z[3] && b[1] + b[3] > z[1];
+const iou = (a, b) => { const x = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])), y = Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1])), i = x * y; return i / (a[2] * a[3] + b[2] * b[3] - i || 1); };
+
+// ---- short rolling recording: separate 6-second pieces, so any piece plays on its own ----
+let segs = [], rec = null; const MIME = ["video/webm;codecs=vp8", "video/webm", "video/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+function roll() { const stream = roll.s || (roll.s = clean.captureStream(8)), parts = [], from = Date.now(); rec = new MediaRecorder(stream, {mimeType: MIME, videoBitsPerSecond: 900000}); const me = rec; rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = () => { segs.push({from, to: Date.now(), blob: new Blob(parts, {type: MIME.split(";")[0]})}); if (segs.length > 6) segs.shift(); waits.splice(0).forEach(f => f()); if (input) roll(); }; rec.start(); setTimeout(() => me.state === "recording" && me.stop(), 6000); }
+const waits = []; const segEnd = () => new Promise(r => waits.push(r));
+async function clipAround(from, to) { while (Date.now() < to || !segs.length || segs[segs.length - 1].to < to) await segEnd(); return segs.filter(s => s.to > from && s.from < to).slice(-4).map(s => s.blob); }
+async function sendAlert(kind, blobs, extra) { const clips = []; for (const b of blobs) clips.push(await BP.putClip(b)); await BP.api("cam.alert", {kind, clips, ...extra}); log("🚨", kind === "repeat" ? "Person from the watch list is here. Alert sent." : "Possible unpaid exit. Alert sent."); }
+
+// ---- follow people ----
+function follow(people, items, faces, now) {
+  const free = new Set(tracks.filter(t => !t.gone));
+  for (const b of people.filter(b => !inside(foot(b), zones.staff))) {
+    let best = null, sc = .05; for (const t of free) { const near = 1 - Math.hypot(mid(t.box)[0] - mid(b)[0], mid(t.box)[1] - mid(b)[1]) / (cv.width * Math.min(.75, .15 + (now - t.last) * .00015)), s = Math.max(iou(t.box, b), near * .5); if (s > sc) { sc = s; best = t; } }
+    if (!best) { best = {id: nextId++, born: now, last: now, counter: 0, hits: 0, item: 0, names: {}, face: null}; tracks.push(best); } else free.delete(best);
+    const dt = Math.min(Math.max(1500, pace * 1.5), now - best.last); best.box = b; best.last = now; best.hits++; const at = zones.counter ? touches(b, zones.counter) : true; if (at) best.counter += dt;
+    if (best.counter > 0) for (const it of items) if (inside(mid(it.box), [b[0] - b[2] * .1, b[1], b[2] * 1.2, b[3]])) { best.item++; best.names[it.label] = 1; }
+    const f = faces.filter(f => inside(mid(f.box), [b[0], b[1], b[2], b[3] * .6]) && f.embedding && f.box[2] >= 50).sort((a, c) => c.box[2] - a.box[2])[0];
+    if (f && (!best.face || f.box[2] * f.score > best.face.q)) best.face = {q: f.box[2] * f.score, v: Array.from(f.embedding)};
+    if (f && cfg.watching && !best.known && now - (best.asked || 0) > 2500) { best.asked = now; ask(best, Array.from(f.embedding), now); }
+  }
+  for (const t of tracks) if (!t.gone && now - t.last > Math.max(2500, pace * 2)) { t.gone = true; left(t); }
+  tracks = tracks.filter(t => !t.gone);
+}
+async function ask(t, face, now) { try { const r = await BP.api("cam.face", {face}); if (!r.match) return; t.known = true; if (r.quiet) return; await sendAlert("repeat", await clipAround(now - 5000, now + 3000), {match: r.match, note: "Match " + Math.round(r.score * 100) + "%"}); } catch (e) { log("⚠", e.message); } }
+async function left(t) {
+  const end = t.last, out = zones.exit ? touches(t.box, zones.exit) : (t.box[0] < 25 || t.box[0] + t.box[2] > cv.width - 25 || t.box[1] + t.box[3] > cv.height - 5);
+  if (t.counter < 3000 || t.hits < 3 || !out) return; const took = t.item >= 2, v = {t: end, secs: Math.round((end - t.born) / 1000), took, names: Object.keys(t.names), face: t.face && t.face.v};
+  if (cfg.needItem && !took) { BP.api("cam.visit", {secs: v.secs, paid: false}).catch(() => {}); return log("🚶", "Visit, nothing taken"); }
+  pending.push(v); log("🚶", "Left the counter" + (took ? " with " + v.names.join(", ") : "") + ". Checking for a payment…"); v.blobs = await clipAround(end - 14000, end + 1500);
+}
+// A payment up to 30 minutes before leaving counts (pay first, collect later); each payment covers one person.
+async function settle() {
+  const now = Date.now() + skew;
+  for (const v of [...pending]) {
+    const t = v.t + skew, p = cfg.payments.filter(x => !claimed.has(x) && x > t - 18e5 && x < t + cfg.payWindow * 1000).sort((a, b) => a - b)[0];
+    if (p) { claimed.add(p); pending.splice(pending.indexOf(v), 1); BP.api("cam.visit", {secs: v.secs, paid: true}).catch(() => {}); log("✅", "Payment found"); continue; }
+    if (now < t + cfg.payWindow * 1000 || !v.blobs) continue; pending.splice(pending.indexOf(v), 1);
+    if (now - cfg.hub > 9e4) { log("⚠", "Billing screen is offline, so no alert was raised"); continue; } // without bills we can't know who paid
+    BP.api("cam.visit", {secs: v.secs, paid: false}).catch(() => {}); try { await sendAlert("unpaid", v.blobs, {face: v.face, note: v.names.length ? "Seen with: " + v.names.join(", ") : ""}); } catch (e) { log("⚠", e.message); }
+  }
+}
+async function sync() { try { cfg = await BP.api("cam.sync"); skew = cfg.now - Date.now(); const live = cfg.now - cfg.hub < 9e4; $("#st").className = "tag " + (live ? "g" : "y"); $("#st").textContent = live ? "Watching" : "Billing screen offline"; await settle(); } catch (e) { $("#st").className = "tag r"; $("#st").textContent = e.message; } }
+
+// ---- picture loop ----
+function frame() { try { cg.drawImage(input, 0, 0, clean.width, clean.height); } catch (e) {} g.drawImage(clean, 0, 0); g.lineWidth = 3; g.font = "18px system-ui"; const box = (b, c, t) => { g.strokeStyle = g.fillStyle = c; g.strokeRect(...b); if (t) g.fillText(t, b[0] + 6, b[1] + 20); }; for (const [k, c] of [["counter", "#f59e0b"], ["exit", "#ef4444"], ["staff", "#94a3b8"]]) if (zones[k]) box(zones[k], c, k); for (const t of tracks) box(t.box, "#22c55e", "#" + t.id + (t.item > 1 ? " 🛍" : "")); if (drag && drag.b) box(drag.b, "#fff"); }
+let pace = 400; // how long one look takes on this device
+async function look() {
+  const t0 = Date.now(); if (input) try {
+    const r = await human.detect(clean), P = r.object.filter(o => o.label === "person").map(o => o.box), I = r.object.filter(o => ITEMS.has(o.label)); follow(P, I, r.face.map(f => ({box: f.box, score: f.boxScore || f.score, embedding: f.embedding})), Date.now());
+    $("#info").textContent = `${tracks.length} people in view · ${Math.round(Date.now() - t0)} ms per look · watch list ${cfg.watching}` + (zones.counter && zones.exit ? "" : " · mark the counter and the exit for better alerts") + (pace > 1500 ? " · ⚠ this device is too slow for reliable alerts" : ""); pace = pace * .7 + (Date.now() - t0) * .3; window._look = {n: (window._look || {n: 0}).n + 1, P, I: I.map(i => i.label), faces: r.face.length};
+  } catch (e) { $("#info").textContent = "⚠ " + e.message; } setTimeout(look, Math.max(60, 350 - (Date.now() - t0)));
+}
+async function go(kind) {
+  $("#useCam").disabled = $("#useCctv").disabled = true; $("#st").textContent = "Loading models…";
+  try {
+    if (!MIME) throw new Error("This browser can't record clips. Use Chrome.");
+    if (kind === "cctv") { input = new Image(); await new Promise((res, rej) => { input.onload = res; input.onerror = () => rej(new Error("No picture from the CCTV camera")); input.src = "api/camera?t=" + encodeURIComponent(BP.token() || ""); }); }
+    else { const s = await navigator.mediaDevices.getUserMedia({video: {width: 1280, height: 720, facingMode: "environment"}}), v = $("#src"); v.srcObject = s; await v.play(); input = v; }
+    const w = input.videoWidth || input.naturalWidth || 960, h = input.videoHeight || input.naturalHeight || 540; cv.width = clean.width = 960; cv.height = clean.height = Math.round(960 * h / w);
+    const base = BP.camModels ? new URL("models/human/", location.href).href : "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/", M = await import(BP.camModels ? base + "human.esm.js" : base + "dist/human.esm.js"), off = {enabled: false};
+    human = new (M.default || M.Human)({backend: "webgl", debug: false, modelBasePath: BP.camModels ? base : base + "models/", cacheSensitivity: 0, filter: off, gesture: off, body: off, hand: off, segmentation: off, object: {enabled: true, minConfidence: .3, maxDetected: 20}, face: {enabled: true, detector: {rotation: false, maxDetected: 8, minConfidence: .4}, mesh: off, iris: off, emotion: off, attention: off, antispoof: off, liveness: off, description: {enabled: true, minConfidence: .3}}});
+    await human.load(); $("#intro").style.display = "none"; $("#live").style.display = ""; setInterval(frame, 125); frame(); roll(); await sync(); setInterval(sync, 3000); look(); if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(() => {});
+  } catch (e) { input = null; $("#st").textContent = "Not started"; $("#useCam").disabled = $("#useCctv").disabled = false; toast(e.message, 6000); }
+}
+// ---- mark areas ----
+let drag = null; const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+$("#zones").onclick = e => { const z = e.target.dataset.z; if (!z) return; document.querySelectorAll("#zones button").forEach(b => b.classList.toggle("on", b === e.target)); drag = {z}; toast("Drag on the picture to mark: " + z); };
+cv.onpointerdown = e => { if (drag) { drag.a = at(e); cv.setPointerCapture(e.pointerId); } }; cv.onpointermove = e => { if (drag && drag.a) { const p = at(e), a = drag.a; drag.b = [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.abs(a[0] - p[0]), Math.abs(a[1] - p[1])]; } };
+cv.onpointerup = () => { if (drag && drag.b && drag.b[2] > 15 && drag.b[3] > 15) { zones[drag.z] = drag.b; localStorage.setItem("bolpos_zones", JSON.stringify(zones)); } drag = null; document.querySelectorAll("#zones button").forEach(b => b.classList.remove("on")); };
+$("#clr").onclick = () => { zones = {}; localStorage.removeItem("bolpos_zones"); };
+$("#useCam").onclick = () => go("cam"); $("#useCctv").onclick = () => go("cctv");
+startDevice("camera", "camera").then(() => { if (BP.cctv) { $("#useCctv").style.display = ""; $("#useCam").classList.remove("p"); } });
+</script></body></html>

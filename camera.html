@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BolPOS camera</title><link rel="icon" href="icon.svg"><style>
+:root{--brand:#c2410c;--brand2:#fff7ed;--ink:#1c1917;--mute:#6b6560;--line:#e7e5e4;--ok:#15803d;--bad:#b91c1c;--bg:#fafaf9}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;color:var(--ink);background:var(--bg);font-size:16px;line-height:1.4}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:10px 14px;min-height:44px}button.p{background:var(--brand);color:#fff;border-color:var(--brand)}button.ok{background:var(--ok);color:#fff;border-color:var(--ok)}button.bad{color:var(--bad)}button:disabled{opacity:.5;cursor:default}button.wide{width:100%}button.sm{padding:4px 10px;min-height:36px;font-size:14px}
+input,select{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);min-width:0;min-height:44px}input[type=checkbox]{min-height:0;width:20px;height:20px}label.f{display:block;margin-bottom:10px;font-size:14px;color:var(--mute)}label.f input,label.f select{display:block;width:100%;margin-top:4px;font-size:16px;color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}h2{font-size:18px;margin:0 0 10px}h3{font-size:16px;margin:14px 0 6px}.mute{color:var(--mute);font-size:14px}.big{font-size:26px;font-weight:800}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 4px;border-bottom:1px solid var(--line);vertical-align:middle}th{font-size:13px;color:var(--mute)}td.n,th.n{text-align:right}.tag{display:inline-block;padding:1px 9px;border-radius:99px;font-size:13px;background:#f5f5f4}.tag.g{background:#dcfce7;color:#166534}.tag.r{background:#fee2e2;color:var(--bad)}.tag.y{background:#fef3c7;color:#854d0e}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20;padding:12px}.ov.on{display:flex}.box{background:#fff;border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:92vh;overflow:auto}
+#toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:30;max-width:92vw}.live{animation:pulse 1s infinite;background:var(--bad)!important;color:#fff!important}@keyframes pulse{50%{opacity:.7}}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f59e0b;outline-offset:1px}
+
+main{max-width:1100px;margin:auto;padding:12px}canvas{width:100%;background:#000;border-radius:12px;touch-action:none;display:block}.on{outline:3px solid var(--brand)}</style></head><body>
+<main><div class="row" style="margin-bottom:10px"><h2 class="grow" style="margin:0">Camera</h2><span id="st" class="tag y">Not started</span></div>
+<div class="card" id="intro"><p>This page watches the counter, counts visits, and raises an alert when someone seems to leave with an item and no payment was recorded. Keep it open and visible on the Partner device.</p><p class="mute">Put up a sign that says CCTV with face matching is in use. India's data protection law (DPDP) asks for clear notice, and has to be followed fully from May 2027. Faces are stored only after a manager confirms an alert, and are deleted by themselves.</p><div class="row"><button class="p" id="useCctv" style="display:none">Start shop CCTV</button><button class="p" id="useCam">Start this device's camera</button></div></div>
+<div id="live" style="display:none"><canvas id="view" width="960" height="540"></canvas><p class="mute" id="info"></p><div class="row" id="zones"><button data-z="counter">Draw counter area</button><button data-z="exit">Draw exit</button><button data-z="staff">Draw staff-only area</button><button class="bad" id="clr">Clear areas</button></div><p class="mute">Drag on the picture to mark each area. People standing in the staff-only area are ignored.</p><div class="card"><h2>Recent</h2><table id="log"></table></div></div></main>
+<video id="src" muted playsinline style="display:none"></video><div class="ov" id="ov"><div class="box" id="ovBox"></div></div><div id="toast"></div>
+<script>
+// BolPOS shared core: every rule about who may do what, in one place.
+// The same file runs in three spots: on the Partner device, on a cloud server (server/server.js),
+// or inside one browser for a demo without any server (src/client.js).
+(function (root) {
+"use strict";
+const DAY = 864e5, STAFF = ["staff", "manager", "owner"], BOSS = ["manager", "owner"], OWNER = ["owner"], DEVICES = ["pos", "partner", "camera"];
+class OpError extends Error { constructor(msg, code = 400) { super(msg); this.code = code; } }
+const fail = (msg, code) => { throw new OpError(msg, code); };
+const r2 = n => Math.round(n * 100) / 100;
+const str = (v, max = 200) => String(v == null ? "" : v).trim().slice(0, max);
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const phone10 = v => { let d = String(v || "").replace(/\D/g, ""); if (d.length === 12 && d.startsWith("91")) d = d.slice(2); if (d.length === 11 && d[0] === "0") d = d.slice(1); return /^[6-9]\d{9}$/.test(d) ? d : ""; };
+const vec = v => Array.isArray(v) && v.length >= 32 && v.length <= 2048 && v.every(x => typeof x === "number" && Number.isFinite(x)) ? v.map(x => Math.round(x * 1e4) / 1e4) : null;
+function cosine(a, b) { if (!a || !b || a.length !== b.length) return -1; let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return x && y ? d / Math.sqrt(x * y) : -1; }
+function metres(a, b) { const R = 6371000, r = Math.PI / 180, p = (b.lat - a.lat) * r, q = (b.lng - a.lng) * r; const h = Math.sin(p / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(q / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h))); }
+// same rounding as the billing screen, so slip, QR and bill always agree
+function orderTotal(lines, incl) { let sub = 0, tax = 0; for (const l of lines) { const x = l.price * l.qty; if (incl) { const b = x / (1 + l.gst / 100); sub += b; tax += x - b; } else { sub += x; tax += x * l.gst / 100; } } return Math.round(sub + tax); }
+
+function blank() {
+  return {v: 1, settings: {lat: null, lng: null, radius: 150, grace: 10, autoStock: true, faceDays: 30, faceMatch: 0.65, payWindow: 120, needItem: true},
+    staff: [], sessions: [], pairing: [], fails: {}, attendance: [], expenses: [], stock: [], porders: [], alerts: [], watch: [], voicelog: [], visits: [],
+    hub: {t: 0, menu: [], ingredients: [], shop: {name: "BolPOS", upi: "", incl: false}, days: {}, payments: []}, seq: {}};
+}
+
+// env: load() -> data|null, save(data), now(), id(bytes) -> hex, hash(text, salt) -> string, delClip(id), setupCode (server only), local (true = one-browser demo)
+function createCore(env) {
+  const D = Object.assign(blank(), env.load() || {});
+  D.settings = Object.assign(blank().settings, D.settings); D.hub = Object.assign(blank().hub, D.hub);
+  const now = () => env.now(), tz = (env.tzMin == null ? 330 : env.tzMin) * 60e3; // India time by default
+  const dayKey = t => new Date(t + tz).toISOString().slice(0, 10), dow = t => new Date(t + tz).getUTCDay(), minOfDay = t => { const d = new Date(t + tz); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  const next = key => { const k = key + ":" + dayKey(now()); if (D.seq.day !== dayKey(now())) D.seq = {day: dayKey(now())}; D.seq[k] = (D.seq[k] || 0) + 1; return D.seq[k]; };
+  const byId = id => D.staff.find(s => s.id === id);
+  const nameOf = id => (byId(id) || {}).name || "";
+  const pub = s => ({id: s.id, name: s.name, role: s.role, phone: s.phone, active: s.active, duty: s.duty || {}, voice: !!(s.voice && s.voice.length)});
+  const active = role => s => s.active && s.role === role;
+
+  // ---- who is calling ----
+  function whoIs(ctx) {
+    if (ctx.token) {
+      const h = env.hash(ctx.token, "session"), ses = D.sessions.find(x => x.h === h);
+      if (ses && ses.device) return {role: ses.device, device: true};
+      if (ses && now() - ses.t < 30 * DAY) { const s = byId(ses.sid); if (s && s.active) return {role: s.role, sid: s.id}; }
+    }
+    if (env.local && DEVICES.includes(ctx.dev)) return {role: ctx.dev, device: true};
+    return {role: "public"};
+  }
+  function newSession(extra) { const token = env.id(24); D.sessions.push({h: env.hash(token, "session"), t: now(), ...extra}); return token; }
+  // On a shared device the speaker is only trusted as "said to be": it is stored with how it was recognised.
+  const actor = (me, p) => me.sid ? {sid: me.sid, how: "login"} : (byId(p.sid) ? {sid: p.sid, how: p.how === "voice" ? "voice" : "picked"} : {sid: null, how: "device"});
+
+  function late(s, t) { const d = (s.duty || {})[dow(t)]; if (!d) return 0; const [h, m] = d[0].split(":").map(Number), x = minOfDay(t) - (h * 60 + m); return x > D.settings.grace ? x : 0; }
+  function place(p) {
+    const s = D.settings, lat = Number(p.lat), lng = Number(p.lng), has = p.lat != null && p.lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    if (!has) return {t: now(), at: "unknown"};
+    const o = {t: now(), lat, lng, acc: Math.round(num(p.acc))};
+    if (s.lat == null) return {...o, at: "unset"};
+    o.dist = metres(s, o); o.at = o.dist <= s.radius + Math.min(o.acc, 100) ? "shop" : "away"; return o;
+  }
+
+  // ---- "Partner verifies the bill" ----
+  function checkStock(x) {
+    const out = [], ings = D.hub.ingredients;
+    if (!x.lines.length) out.push("No items found");
+    for (const l of x.lines) {
+      const i = ings.find(i => i.id === l.ing);
+      if (!i) { out.push(`"${l.name}" is not in the stock list`); continue; }
+      if (!(l.qty > 0)) { out.push(`${i.name}: quantity missing`); continue; }
+      if (i.usual && l.qty > i.usual * 3) out.push(`${i.name}: ${l.qty} ${i.unit} is over 3 times the usual ${i.usual}`);
+      else if (!i.usual && i.low && l.qty > i.low * 20) out.push(`${i.name}: ${l.qty} ${i.unit} looks very high`);
+      if (l.amount > 0 && i.rate) { const rate = l.amount / l.qty; if (rate > i.rate * 1.4 || rate < i.rate * 0.6) out.push(`${i.name}: ₹${r2(rate)} per ${i.unit}, last time ₹${r2(i.rate)}`); }
+    }
+    const sum = r2(x.lines.reduce((a, l) => a + (l.amount || 0), 0));
+    if (x.source === "photo" && x.total > 0 && sum > 0 && (sum > x.total * 1.05 || sum < x.total * 0.75)) out.push(`Items add up to ₹${sum}, but the bill says ₹${x.total}`);
+    const key = y => y.lines.map(l => l.ing + ":" + l.qty).sort().join("|");
+    if (D.stock.some(y => y !== x && y.status !== "rejected" && now() - y.t < DAY && key(y) === key(x) && y.supplier.toLowerCase() === x.supplier.toLowerCase())) out.push("Same bill was already added in the last 24 hours");
+    return out;
+  }
+  const cleanLines = a => (Array.isArray(a) ? a : []).slice(0, 80).map(l => { const i = D.hub.ingredients.find(i => i.id === l.ing); return {name: str(l.name || (i || {}).name, 80), ing: i ? i.id : "", qty: Math.max(0, num(l.qty)), unit: i ? i.unit : str(l.unit, 10), amount: Math.max(0, num(l.amount)), exp: /^\d{4}-\d\d-\d\d$/.test(l.exp || "") ? l.exp : ""}; });
+  function addExpense(a, amount, note, mode, extra) { const e = {id: env.id(6), t: now(), sid: a.sid, how: a.how, amount: r2(amount), note, mode, ...extra}; D.expenses.push(e); return e; }
+
+  // ---- partner orders ----
+  const findOrder = id => D.porders.find(o => o.id === id) || fail("Order not found", 404);
+  const payLink = o => D.hub.shop.upi ? `upi://pay?pa=${encodeURIComponent(D.hub.shop.upi)}&pn=${encodeURIComponent(D.hub.shop.name)}&am=${o.total.toFixed(2)}&cu=INR&tr=${o.ref}&tn=${encodeURIComponent("Order " + o.no)}` : null;
+  // the UPI link leaves the server only after the customer's name and number are stored
+  const viewOrder = o => ({id: o.id, no: o.no, t: o.t, lines: o.lines, total: o.total, pay: o.pay, status: o.status, token: o.token || null, ready: !!o.ready, parentNo: o.parentNo || null, named: !!o.customer, link: o.customer && o.status === "waiting" ? payLink(o) : null, upi: !!D.hub.shop.upi, shop: D.hub.shop.name});
+  const listOrder = o => ({...viewOrder(o), customer: o.customer || null, billNo: o.billNo || null, ref: o.ref});
+
+  const alertView = a => ({id: a.id, t: a.t, kind: a.kind, note: a.note, clips: a.clips, status: a.status, seen: Object.keys(a.seen || {}), by: nameOf(a.by), decidedAt: a.decidedAt, hasFace: !!a.face, first: a.first || null});
+  function dropClips(a) { for (const c of a.clips || []) env.delClip && env.delClip(c); a.clips = []; }
+
+  function sweep() {
+    const t = now(), s = D.settings; if (D.swept && t - D.swept < 6e4) return false; D.swept = t;
+    for (const o of D.porders) if (o.status === "waiting" && t - o.t > 3 * 36e5) o.status = "cancelled";
+    for (const a of D.alerts) { // faces and clips never stay longer than they are needed
+      if (a.status === "new" && t - a.t > 7 * DAY) { a.status = "expired"; a.face = null; dropClips(a); }
+      if (a.status === "confirmed" && t - a.t > s.faceDays * DAY) { a.face = null; dropClips(a); }
+    }
+    D.watch = D.watch.filter(w => w.until > t);
+    D.porders = D.porders.filter(o => t - o.t < 60 * DAY); D.alerts = D.alerts.filter(a => t - a.t < 180 * DAY); D.visits = D.visits.filter(v => t - v.t < 60 * DAY);
+    D.voicelog = D.voicelog.filter(v => t - v.t < 60 * DAY).slice(-5000); D.stock = D.stock.filter(x => t - x.t < 400 * DAY); D.attendance = D.attendance.filter(x => t - x.in.t < 400 * DAY); D.expenses = D.expenses.filter(x => t - x.t < 400 * DAY);
+    D.sessions = D.sessions.filter(x => x.device || t - x.t < 30 * DAY); D.pairing = D.pairing.filter(x => t - x.t < 9e5);
+    for (const k of Object.keys(D.hub.days)) if (new Date(k).getTime() < t - 400 * DAY) delete D.hub.days[k];
+    return true;
+  }
+
+
+  const ops = {
+    // ---- first start and login ----
+    status: [null, (p, me) => ({ready: D.staff.some(active("owner")), role: me.role, me: me.sid ? pub(byId(me.sid)) : null, shop: D.hub.shop.name, needsCode: !!env.setupCode, local: !!env.local})],
+    "owner.create": [null, p => {
+      if (D.staff.some(active("owner"))) fail("An owner already exists", 403);
+      if (env.setupCode && String(p.code || "") !== env.setupCode) fail("Wrong setup code", 403);
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number"); if (!/^\d{6,12}$/.test(p.pin || "")) fail("Owner PIN must be at least 6 digits");
+      const salt = env.id(8), s = {id: env.id(6), name, phone: ph, role: "owner", active: true, duty: {}, salt, pin: env.hash(p.pin, salt)}; D.staff.push(s);
+      return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    login: [null, p => {
+      const ph = phone10(p.phone), key = ph || "bad", f = D.fails[key] || {n: 0, t: 0};
+      if (f.n >= 5 && now() - f.t < 9e5) fail("Too many wrong tries. Wait 15 minutes.", 429);
+      const s = D.staff.find(s => s.active && s.phone === ph && ph);
+      if (!s || env.hash(String(p.pin || ""), s.salt) !== s.pin) { D.fails[key] = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; if (Object.keys(D.fails).length > 2000) D.fails = {}; throw Object.assign(new OpError("Wrong number or PIN", 401), {keep: true}); }
+      if (p.app && p.app !== s.role) fail(`This is the ${p.app} app. Your account is for the ${s.role} app.`, 403);
+      delete D.fails[key]; return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    logout: [null, (p, me, ctx) => { const h = ctx.token && env.hash(ctx.token, "session"); D.sessions = D.sessions.filter(x => x.h !== h); return {}; }],
+    "device.pair": [null, p => {
+      const f = D.fails.pair || {n: 0, t: 0}; if (f.n >= 10 && now() - f.t < 9e5) fail("Too many wrong codes. Wait 15 minutes.", 429);
+      const x = D.pairing.find(x => x.code === String(p.code || "").toUpperCase().trim() && now() - x.t < 9e5);
+      if (!x) { D.fails.pair = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; throw Object.assign(new OpError("Wrong or expired code", 401), {keep: true}); }
+      D.pairing = D.pairing.filter(y => y !== x); return {token: newSession({device: x.kind, id: env.id(4)}), kind: x.kind};
+    }],
+    "device.code": [OWNER, p => { if (!DEVICES.includes(p.kind)) fail("Unknown device"); const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", h = env.id(8); let code = ""; for (let i = 0; i < 8; i++) code += A[parseInt(h.substr(i * 2, 2), 16) % 32]; D.pairing.push({code, kind: p.kind, t: now()}); return {code}; }],
+    "device.list": [OWNER, () => D.sessions.filter(x => x.device).map(x => ({id: x.id, kind: x.device, t: x.t}))],
+    "device.remove": [OWNER, p => { D.sessions = D.sessions.filter(x => !(x.device && x.id === p.id)); return {}; }],
+
+    // ---- people ----
+    "staff.list": [[...BOSS, "pos"], () => D.staff.filter(s => s.active).map(pub)],
+    "staff.save": [OWNER, (p, me) => {
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number");
+      if (!STAFF.includes(p.role)) fail("Pick a role"); if (D.staff.some(s => s.active && s.phone === ph && s.id !== p.id)) fail("That number is already used");
+      let s = p.id && byId(p.id); if (p.id && !s) fail("Not found", 404);
+      if (!s && !p.pin) fail("Set a PIN"); if (p.pin && !(p.role === "owner" ? /^\d{6,12}$/ : /^\d{4,12}$/).test(p.pin)) fail(p.role === "owner" ? "Owner PIN must be at least 6 digits" : "PIN must be at least 4 digits");
+      if (s && s.id === me.sid && p.role !== "owner") fail("You can't remove your own owner access");
+      if (!s) { s = {id: env.id(6), active: true, duty: {}}; D.staff.push(s); }
+      if (s.role && s.role !== p.role) D.sessions = D.sessions.filter(x => x.sid !== s.id);
+      Object.assign(s, {name, phone: ph, role: p.role});
+      if (p.pin) { s.salt = env.id(8); s.pin = env.hash(p.pin, s.salt); D.sessions = D.sessions.filter(x => x.sid !== s.id || s.id === me.sid); }
+      if (p.duty && typeof p.duty === "object") { s.duty = {}; for (let d = 0; d < 7; d++) { const x = p.duty[d]; if (Array.isArray(x) && x.every(y => /^([01]\d|2[0-3]):[0-5]\d$/.test(y)) && x.length === 2) s.duty[d] = x; } }
+      return pub(s);
+    }],
+    "staff.remove": [OWNER, (p, me) => { const s = byId(p.id) || fail("Not found", 404); if (s.id === me.sid) fail("You can't remove yourself"); s.active = false; s.voice = null; D.sessions = D.sessions.filter(x => x.sid !== s.id); return {}; }],
+
+    // ---- voice identity ----
+    "voice.enroll": [[...STAFF, "pos"], (p, me) => {
+      const id = me.role === "staff" ? me.sid : (p.sid || me.sid), s = byId(id) || fail("Pick a staff member"); if (!p.consent) fail("The staff member has to agree first");
+      const v = (Array.isArray(p.voice) ? p.voice : []).map(vec); if (v.length < 2 || v.some(x => !x)) fail("Record the sentences again"); s.voice = v.slice(0, 6); s.voiceAt = now(); return pub(s);
+    }],
+    "voice.forget": [STAFF, (p, me) => { const s = byId(me.role === "staff" ? me.sid : (p.sid || me.sid)) || fail("Not found", 404); s.voice = null; return pub(s); }],
+    "voice.who": [["pos", "partner"], p => { // best match has to clear the bar and beat the next person
+      const v = vec(p.voice); if (!v) return {sid: null, score: 0}; const all = D.staff.filter(s => s.active && s.voice && s.voice.length).map(s => ({s, score: s.voice.map(x => cosine(v, x)).sort((a, b) => b - a).slice(0, 2).reduce((a, x, _, l) => a + x / l.length, 0)})).sort((a, b) => b.score - a.score);
+      const a = all[0], b = all[1]; if (!a) return {sid: null, score: 0, none: true}; const ok = a.score >= 0.5 && (!b || a.score - b.score >= 0.06); return {sid: ok ? a.s.id : null, name: ok ? a.s.name : "", score: r2(a.score)};
+    }],
+    "voice.log": [["pos", "partner", ...STAFF], (p, me) => { const a = actor(me, p); D.voicelog.push({t: now(), sid: a.sid, how: a.how, score: r2(num(p.score)), text: str(p.text, 300), at: me.role}); return {}; }],
+    "voice.list": [BOSS, p => D.voicelog.slice(-300).reverse().map(v => ({...v, name: nameOf(v.sid)}))],
+
+    // ---- attendance ----
+    "att.me": [STAFF, (p, me) => { const s = byId(me.sid), mine = D.attendance.filter(a => a.sid === me.sid).slice(-31).reverse(); return {duty: s.duty || {}, open: mine.find(a => !a.out) || null, list: mine, today: dow(now())}; }],
+    "att.in": [STAFF, (p, me) => { if (D.attendance.some(a => a.sid === me.sid && !a.out)) fail("You are already checked in"); const s = byId(me.sid), a = {id: env.id(6), sid: me.sid, in: place(p), out: null}; a.late = late(s, a.in.t); D.attendance.push(a); return a; }],
+    "att.out": [STAFF, (p, me) => { const a = D.attendance.find(a => a.sid === me.sid && !a.out) || fail("You are not checked in"); a.out = place(p); a.mins = Math.round((a.out.t - a.in.t) / 6e4); return a; }],
+    "att.day": [BOSS, p => { const day = p.day || dayKey(now()), d = new Date(day + "T00:00:00Z").getUTCDay(), today = day === dayKey(now()); return D.staff.filter(s => s.active || D.attendance.some(a => a.sid === s.id && dayKey(a.in.t) === day)).filter(s => s.role !== "owner").map(s => { const list = D.attendance.filter(a => a.sid === s.id && dayKey(a.in.t) === day), duty = (s.duty || {})[d] || null; return {id: s.id, name: s.name, role: s.role, duty, list, missing: !list.length && !!duty && (!today || minOfDay(now()) > +duty[0].slice(0, 2) * 60 + +duty[0].slice(3) + D.settings.grace)}; }); }],
+
+    // ---- cash spent ----
+    "exp.add": [[...STAFF, "pos", "partner"], (p, me) => { const a = actor(me, p), amt = num(p.amount), note = str(p.note, 120); if (!(amt > 0) || amt > 1e6) fail("Enter the amount"); if (!note) fail("Say what it was for"); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403); return addExpense(a, amt, note, ["cash", "upi", "bank"].includes(p.mode) ? p.mode : "cash", {src: p.src === "voice" ? "voice" : "typed"}); }],
+    "exp.list": [[...STAFF, "pos"], (p, me) => { const day = p.day || dayKey(now()); return D.expenses.filter(e => dayKey(e.t) === day && (me.role !== "staff" || e.sid === me.sid)).map(e => ({...e, name: nameOf(e.sid)})).reverse(); }],
+    "exp.cancel": [STAFF, (p, me) => { const e = D.expenses.find(e => e.id === p.id) || fail("Not found", 404); if (me.role === "staff" && (e.sid !== me.sid || now() - e.t > 6e5)) fail("Ask the manager to cancel this", 403); e.void = true; e.voidBy = me.sid; return {}; }],
+
+    // ---- goods received ----
+    "stock.items": [[...STAFF, "partner"], () => D.hub.ingredients.map(({id, name, unit, aliases, stock, low}) => ({id, name, unit, aliases, stock, low}))],
+    "stock.submit": [[...STAFF, "partner"], (p, me) => {
+      const a = actor(me, p); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403);
+      const x = {id: env.id(6), t: now(), sid: a.sid, how: a.how, source: ["photo", "voice", "typed"].includes(p.source) ? p.source : "typed", supplier: str(p.supplier, 80), lines: cleanLines(p.lines), total: Math.max(0, num(p.total)), photo: /^[a-f0-9]{8,64}$/.test(p.photo || "") ? p.photo : "", cash: !!p.cash};
+      x.amount = r2(x.lines.reduce((s, l) => s + l.amount, 0)) || x.total; x.checks = checkStock(x); if (!x.lines.length) fail("Add at least one item");
+      if (x.cash && !(x.amount > 0)) fail("Enter the amount paid in cash");
+      x.status = !x.checks.length && D.settings.autoStock ? "approved" : "review"; D.stock.push(x);
+      if (x.cash) x.exp = addExpense(a, x.amount, "Stock: " + x.lines.map(l => l.name).join(", ").slice(0, 100), "cash", {src: x.source, stock: x.id}).id;
+      return {id: x.id, status: x.status, checks: x.checks};
+    }],
+    "stock.list": [[...STAFF, "pos"], (p, me) => D.stock.filter(x => me.role !== "staff" || x.sid === me.sid).slice(-60).reverse().map(x => ({...x, name: nameOf(x.sid)}))],
+    "stock.decide": [[...BOSS], (p, me) => { const x = D.stock.find(x => x.id === p.id) || fail("Not found", 404); if (x.status !== "review") fail("Already decided");
+      if (p.ok) { const ls = p.lines ? cleanLines(p.lines) : x.lines; if (!ls.some(l => l.ing && l.qty > 0)) fail("Match at least one item to the stock list"); x.lines = ls; x.amount = r2(ls.reduce((s, l) => s + l.amount, 0)) || x.total; x.status = "approved"; const e = D.expenses.find(e => e.id === x.exp); if (e) e.amount = x.amount; }
+      else { x.status = "rejected"; x.why = str(p.why, 120); const e = D.expenses.find(e => e.id === x.exp); if (e) { e.void = true; e.voidBy = me.sid; } }
+      x.by = me.sid; return {status: x.status}; }],
+
+    // ---- customer orders at the Partner ----
+    "partner.menu": [["partner"], () => ({shop: D.hub.shop, menu: D.hub.menu, t: D.hub.t, voices: D.staff.some(s => s.active && s.voice && s.voice.length)})],
+    "order.new": [["partner"], p => {
+      const lines = []; for (const l of (Array.isArray(p.lines) ? p.lines : []).slice(0, 40)) { const m = D.hub.menu.find(m => m.id === l.mid), q = Math.floor(num(l.qty)); if (!m || !(q > 0) || q > 99) fail("Something in the order is not on the menu"); if (m.off) fail(m.name + " is not available"); lines.push({mid: m.id, name: m.name, price: m.price, gst: m.gst, qty: q}); } // prices always come from the menu
+      if (!lines.length) fail("The order is empty"); const par = p.parent && D.porders.find(o => o.id === p.parent);
+      const o = {id: env.id(12), no: next("order"), t: now(), lines, total: orderTotal(lines, D.hub.shop.incl), pay: null, customer: null, ref: "BP" + env.id(8).toUpperCase(), status: "waiting", parentNo: par ? par.no : null}; D.porders.push(o); return viewOrder(o);
+    }],
+    "order.view": [null, p => viewOrder(findOrder(p.id))], // the id is a 96-bit secret printed only on that customer's slip
+    "order.cash": [["partner"], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); o.pay = "cash"; return viewOrder(o); }],
+    "order.customer": [null, p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); const name = str(p.name, 60), ph = phone10(p.phone); if (name.length < 2) fail("Enter your name"); if (!ph) fail("Enter a 10-digit mobile number"); if (!D.hub.shop.upi) fail("Online payment is not set up here. Please pay cash."); o.customer = {name, phone: ph, t: now()}; o.pay = "online"; return viewOrder(o); }],
+    "order.mine": [["partner"], () => D.porders.filter(o => dayKey(o.t) === dayKey(now()) && o.status !== "cancelled").slice(-20).map(viewOrder)],
+    "order.list": [["pos", ...BOSS], () => D.porders.filter(o => now() - o.t < DAY).map(listOrder).reverse()],
+    "order.paid": [["pos", ...BOSS], (p, me) => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); if (!["cash", "upi"].includes(p.mode)) fail("Cash or UPI?"); if (p.mode === "upi" && !o.customer) fail("Customer has not entered name and number yet"); o.pay = p.mode === "cash" ? "cash" : "online"; o.mode = p.mode; o.status = "paid"; o.paidAt = now(); o.paidBy = me.sid || "pos"; o.token = "P" + next("token"); return listOrder(o); }],
+    "order.cancel": [["pos", "partner", ...BOSS], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("Already paid. Use refund on the bill."); o.status = "cancelled"; return {}; }],
+    "order.ready": [["pos"], p => { const o = findOrder(p.id); o.ready = true; return {}; }],
+
+    // ---- the billing screen (one per shop) is the only writer of bills and stock ----
+    "hub.push": [["pos"], p => {
+      const h = D.hub; h.t = now();
+      if (p.shop) h.shop = {name: str(p.shop.name, 80), upi: str(p.shop.upi, 80), incl: !!p.shop.incl};
+      if (Array.isArray(p.menu)) h.menu = p.menu.slice(0, 2000).map(m => ({id: str(m.id, 40), name: str(m.name, 80), cat: str(m.cat, 40), price: Math.max(0, num(m.price)), gst: num(m.gst), aliases: str(m.aliases, 200), off: !!m.off, recipe: []}));
+      if (Array.isArray(p.ingredients)) h.ingredients = p.ingredients.slice(0, 3000).map(i => ({id: str(i.id, 40), name: str(i.name, 80), unit: str(i.unit, 10), aliases: str(i.aliases, 200), stock: num(i.stock), low: num(i.low), rate: num(i.rate), usual: num(i.usual)}));
+      if (p.days) for (const k of Object.keys(p.days)) if (/^\d{4}-\d\d-\d\d$/.test(k)) h.days[k] = p.days[k];
+      if (Array.isArray(p.payments)) h.payments = p.payments.slice(0, 300).map(x => ({t: num(x.t), billNo: num(x.billNo)}));
+      return {};
+    }],
+    "hub.pull": [["pos"], () => ({stock: D.stock.filter(x => x.status === "approved").map(x => ({...x, name: nameOf(x.sid)})), orders: D.porders.filter(o => o.status === "paid").map(o => ({...listOrder(o), mode: o.mode, paidAt: o.paidAt})), waiting: D.porders.filter(o => o.status === "waiting").map(listOrder),
+      expenses: D.expenses.filter(e => !e.void && now() - e.t < 45 * DAY).map(({id, t, amount, note, mode, sid}) => ({id, t, amount, note, mode, name: nameOf(sid)})), alerts: D.alerts.filter(a => a.status === "new").length, review: D.stock.filter(x => x.status === "review").length, voices: D.staff.filter(s => s.active && s.voice && s.voice.length).length})],
+    "hub.ack": [["pos"], p => { for (const id of p.stock || []) { const x = D.stock.find(x => x.id === id); if (x && x.status === "approved") x.status = "added"; } for (const x of p.orders || []) { const o = D.porders.find(o => o.id === x.id); if (o && o.status === "paid") { o.status = "done"; o.billNo = num(x.billNo); } } return {}; }],
+
+    // ---- camera ----
+    "cam.sync": [["camera"], () => { const s = D.settings; return {payWindow: s.payWindow, needItem: s.needItem, watching: D.watch.length, shop: D.hub.shop.name, now: now(), payments: D.hub.payments.filter(x => now() - x.t < 36e5).map(x => x.t), hub: D.hub.t}; }],
+    "cam.visit": [["camera"], p => { D.visits.push({t: now(), secs: num(p.secs), paid: !!p.paid}); return {}; }],
+    "cam.face": [["camera"], p => { const f = vec(p.face); if (!f) return {match: null}; let best = null, sc = 0; for (const w of D.watch) { const c = cosine(f, w.face); if (c > sc) { sc = c; best = w; } } if (!best || sc < D.settings.faceMatch) return {match: null, score: r2(sc)}; const quiet = best.last && now() - best.last < 6e5; if (!quiet) best.last = now(); return {match: best.id, score: r2(sc), quiet: !!quiet}; }],
+    "cam.alert": [["camera"], p => {
+      if (!["unpaid", "repeat"].includes(p.kind)) fail("Unknown alert"); const clips = (Array.isArray(p.clips) ? p.clips : []).filter(c => /^[a-f0-9]{8,64}$/.test(c)).slice(0, 6); if (!clips.length) fail("An alert needs a video clip");
+      const w = p.kind === "repeat" && D.watch.find(w => w.id === p.match); if (p.kind === "repeat" && !w) fail("Not on the watch list");
+      const a = {id: env.id(6), t: now(), kind: p.kind, note: str(p.note, 200), clips, face: p.kind === "unpaid" ? vec(p.face) : null, status: "new", seen: {}, first: w ? w.t : null, watch: w ? w.id : null}; D.alerts.push(a); return {id: a.id};
+    }],
+    "alert.list": [[...STAFF, "pos"], () => D.alerts.slice(-60).reverse().map(alertView)],
+    "alert.seen": [STAFF, (p, me) => { const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); a.seen[me.sid] = now(); return {}; }],
+    "alert.decide": [BOSS, (p, me) => {
+      const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); if (a.status !== "new") fail("Already decided"); if (!a.seen[me.sid]) fail("Watch the clip first");
+      a.by = me.sid; a.decidedAt = now(); a.status = p.ok ? "confirmed" : "dismissed";
+      if (p.ok && a.kind === "unpaid" && a.face) D.watch.push({id: env.id(6), alert: a.id, face: a.face, t: a.t, until: now() + D.settings.faceDays * DAY});
+      if (!p.ok) { dropClips(a); if (a.kind === "repeat" && p.wrongPerson) D.watch = D.watch.filter(w => w.id !== a.watch); }
+      a.face = null; return {status: a.status, watching: D.watch.length};
+    }],
+    "watch.list": [OWNER, () => D.watch.map(w => ({id: w.id, t: w.t, until: w.until, alert: w.alert}))],
+    "watch.remove": [OWNER, p => { D.watch = D.watch.filter(w => w.id !== p.id); return {}; }],
+
+    // ---- reports and settings ----
+    report: [BOSS, p => {
+      const day = /^\d{4}-\d\d-\d\d$/.test(p.day || "") ? p.day : dayKey(now()), on = t => dayKey(t) === day, h = D.hub.days[day] || {sales: 0, bills: 0, cash: 0, upi: 0, card: 0, credit: 0, refunds: 0, items: [], waste: [], wasteValue: 0};
+      const exp = D.expenses.filter(e => !e.void && on(e.t)).map(e => ({...e, name: nameOf(e.sid)})), spent = r2(exp.reduce((a, e) => a + e.amount, 0)), v = D.visits.filter(v => on(v.t));
+      return {day, ...h, expenses: exp, spent, left: r2(h.sales - spent), visits: v.length, visitsPaid: v.filter(x => x.paid).length, alerts: D.alerts.filter(a => on(a.t)).length, stock: D.stock.filter(x => on(x.t)).length, hubAt: D.hub.t, review: D.stock.filter(x => x.status === "review").length, newAlerts: D.alerts.filter(a => a.status === "new").length};
+    }],
+    "set.get": [OWNER, () => ({...D.settings})],
+    "set.save": [OWNER, p => { const s = D.settings, lim = (k, a, b) => { if (p[k] != null) s[k] = Math.min(b, Math.max(a, num(p[k]))); }; if (p.lat != null && Math.abs(num(p.lat)) <= 90 && Math.abs(num(p.lng)) <= 180) { s.lat = num(p.lat); s.lng = num(p.lng); } lim("radius", 30, 2000); lim("grace", 0, 120); lim("faceDays", 1, 90); lim("payWindow", 15, 900); if (p.autoStock != null) s.autoStock = !!p.autoStock; if (p.needItem != null) s.needItem = !!p.needItem; return {...s}; }],
+  };
+
+  const READ = new Set(["status", "device.list", "staff.list", "voice.who", "voice.list", "att.me", "att.day", "exp.list", "stock.items", "stock.list", "partner.menu", "order.view", "order.mine", "order.list", "hub.pull", "cam.sync", "alert.list", "watch.list", "report", "set.get"]);
+  // Who may store or open a file (photos of bills, camera clips)
+  const canClip = (ctx, write) => { const r = whoIs(ctx).role; return write ? [...STAFF, "camera"].includes(r) : STAFF.includes(r); };
+  function clipFor(ctx, id) { const me = whoIs(ctx); if (!STAFF.includes(me.role)) return false; if (D.alerts.some(a => a.clips.includes(id))) return true; return D.stock.some(x => x.photo === id && (me.role !== "staff" || x.sid === me.sid)); }
+  function call(op, p, ctx = {}) {
+    const def = Object.prototype.hasOwnProperty.call(ops, op) && ops[op]; if (!def) fail("Unknown request", 404);
+    const me = whoIs(ctx); if (def[0] && !def[0].includes(me.role)) fail(me.role === "public" ? "Please sign in" : "Not allowed for " + me.role, me.role === "public" ? 401 : 403);
+    const swept = sweep();
+    try { const out = def[1](p || {}, me, ctx); if (swept || !READ.has(op)) env.save(D); return out === undefined ? {} : JSON.parse(JSON.stringify(out)); }
+    catch (e) { if (e.keep) env.save(D); throw e; }
+  }
+  return {call, role: ctx => whoIs(ctx).role, canClip, clipFor, data: D};
+}
+
+// ---- what we ask Claude (used by the server, or by the browser in the one-device demo) ----
+function aiRequest(kind, a) {
+  const obj = (props) => ({type: "object", additionalProperties: false, required: Object.keys(props), properties: props}), S = {type: "string"}, N = {type: "number"};
+  if (kind === "bill") return {schema: obj({supplier: S, total: N, items: {type: "array", items: obj({name: S, match: S, qty: N, unit: S, amount: N})}}), content: [
+    {type: "image", source: {type: "base64", media_type: "image/jpeg", data: a.image}},
+    {type: "text", text: `This is a photo of a supplier bill for an Indian restaurant. List every purchased line item.
+For each: name as printed, qty as a number, unit (kg, g, l, ml or pcs), and line amount in rupees (0 if not shown).
+"match" must be the exact name of the closest item from this stock list, or "" if none fits: ${a.items.map(i => `${i.name} (${i.unit})`).join(", ")}.
+Hindi/regional names count (e.g. pyaz = Onion). supplier = shop name on the bill, or "". total = grand total printed on the bill, or 0.`}]};
+  if (kind === "command") return {schema: obj({action: {type: "string", enum: ["stock_in", "stock_used", "stock_wasted", "stock_query", "expense", "order", "print_bill", "send_kot", "settle", "today_sales", "scan_bill", "unknown"]}, table: S, pay_mode: {type: "string", enum: ["cash", "upi", "card", ""]}, amount: N, note: S, lines: {type: "array", items: obj({name: S, qty: N, unit: S})}, reply: S}), content: [{type: "text", text:
+    `You turn a spoken command from ${a.customer ? "a customer ordering" : "staff"} at an Indian restaurant into a POS action. It may be in Hindi, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, Malayalam, English or a mix, in any script.
+Stock items (name [unit]): ${a.items.map(i => `${i.name} [${i.unit}]`).join("; ")}
+Menu dishes: ${a.menu.join("; ")}
+Rules: "name" must be copied exactly from the stock list (for stock actions) or the menu (for orders); use "" if nothing fits. "qty" is a number; "unit" is kg, g, l, ml, pcs or "" (for dishes). "table" is like "T3" for table 3, "TA" for takeaway/parcel, or "" if not said. stock_in = stock received or added, stock_used = used up, stock_wasted = spoiled or thrown away, stock_query = asking how much is left (put the item in lines). expense = money spent (milk, LPG, repairs): put rupees in "amount" and what it was for in "note"; otherwise amount 0 and note "". "reply" = a short confirmation of what you understood, in the same language and script the speaker used.${a.customer ? ' Only "order" or "unknown" are allowed.' : ""}
+Spoken: ${a.text}`}]};
+  throw new OpError("Unknown request");
+}
+const api = {createCore, OpError, aiRequest, cosine, metres, orderTotal, phone10, STAFF, DEVICES};
+if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BolCore = api;
+})(typeof self !== "undefined" ? self : globalThis);
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const rs = n => (n < 0 ? "−₹" : "₹") + Math.abs(Math.round((n || 0) * 100) / 100).toLocaleString("en-IN", {maximumFractionDigits: 2});
+const fmtQty = n => String(Math.round(n * 1000) / 1000);
+const timeStr = t => new Date(t).toLocaleTimeString("en-IN", {hour: "2-digit", minute: "2-digit"});
+const dayStr = t => new Date(t).toLocaleDateString("en-IN", {day: "2-digit", month: "short"});
+const dayKey = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+function toast(m, ms = 3000) { const t = $("#toast"); t.textContent = m; t.style.display = "block"; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", ms); }
+function openOv(h) { $("#ovBox").innerHTML = h; $("#ov").classList.add("on"); }
+function closeOv() { $("#ov").classList.remove("on"); $("#ovBox").innerHTML = ""; }
+const qrImg = (text, cell = 6) => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createDataURL(cell, 8); };
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, 4500); } };
+// A screen (billing, Partner, camera) is paired once with a code made in the owner app.
+function pairScreen(name) { return new Promise(res => { openOv(`<h2>Pair this ${esc(name)}</h2><p class="mute">Open the owner app, go to Settings, press "Add a device" and pick ${esc(name)}. Type the code here.</p><input id="pairCode" autocomplete="off" autocapitalize="characters" style="width:100%;font-size:24px;letter-spacing:4px" maxlength="8"><p id="pairErr" style="color:var(--bad)"></p><button class="p wide" id="pairGo">Pair</button>`); $("#pairGo").onclick = async () => { try { const r = await BP.api("device.pair", {code: $("#pairCode").value}); BP.setToken(r.token); closeOv(); res(); } catch (e) { $("#pairErr").textContent = e.message; } }; }); }
+async function startDevice(kind, name) {
+  await BP.init(kind);
+  if (BP.mode === "server") { const p = await (await fetch("api/ping")).json(); BP.serverAI = p.ai; BP.localModels = p.models; BP.camModels = p.camModels; BP.cctv = p.camera; const s = await BP.api("status"); if (s.role !== kind) await pairScreen(name); }
+}
+
+// Talks to the shared core: over the network when this page comes from a BolPOS server, otherwise inside this browser (demo on one device).
+const BP = (() => {
+  const LS = "bolpos_core"; let mode = "local", kind = "", tokenKey = "";
+  const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  // Demo mode only: keeps PINs from being readable at a glance. Real protection needs the server, which uses scrypt.
+  const weak = (t, s) => { let a = 0x811c9dc5, b = 5381; for (const c of s + "|" + t) { a = Math.imul(a ^ c.charCodeAt(0), 16777619); b = Math.imul(b, 33) ^ c.charCodeAt(0); } return (a >>> 0).toString(16) + (b >>> 0).toString(16); };
+  const localCore = () => BolCore.createCore({local: true, load: () => { try { return JSON.parse(get(LS)); } catch (e) { return null; } }, save: d => { try { localStorage.setItem(LS, JSON.stringify(d)); } catch (e) { throw new Error("This browser's storage is full"); } }, now: () => Date.now(), id: hex, hash: weak, delClip: id => idb("readwrite", s => s.delete(id)).catch(() => {})});
+  function idb(m, fn) { return new Promise((res, rej) => { const r = indexedDB.open("bolpos_clips", 1); r.onupgradeneeded = () => r.result.createObjectStore("c"); r.onerror = () => rej(r.error); r.onsuccess = () => { const t = r.result.transaction("c", m), q = fn(t.objectStore("c")); t.oncomplete = () => { r.result.close(); res(q && q.result); }; t.onerror = () => rej(t.error); }; }); }
+  const token = () => get(tokenKey), setToken = t => put(tokenKey, t);
+  async function init(k) {
+    kind = k;
+    try { const r = await fetch("api/ping", {cache: "no-store"}); const j = r.ok && await r.json(); if (j && j.bolpos) mode = "server"; } catch (e) {}
+    tokenKey = "bolpos_token_" + mode + "_" + k; return mode;
+  }
+  async function api(op, p = {}) {
+    if (mode === "local") return localCore().call(op, p, {token: token(), dev: kind});
+    let r; try { r = await fetch("api/op", {method: "POST", headers: {"content-type": "application/json", ...(token() ? {authorization: "Bearer " + token()} : {})}, body: JSON.stringify({op, p})}); } catch (e) { throw Object.assign(new Error("No connection to the server"), {offline: true}); }
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || "Server error " + r.status), {code: r.status}); return j;
+  }
+  async function putClip(blob) {
+    if (mode === "local") { const id = hex(12); await idb("readwrite", s => s.put(blob, id)); return id; }
+    const r = await fetch("api/clip", {method: "POST", headers: {"content-type": blob.type || "application/octet-stream", authorization: "Bearer " + token()}, body: blob}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Upload failed"); return j.id;
+  }
+  async function getClip(id) {
+    if (mode === "local") { const b = await idb("readonly", s => s.get(id)); if (!b) throw new Error("Clip not found"); return URL.createObjectURL(b); }
+    const r = await fetch("api/clip/" + id, {headers: {authorization: "Bearer " + token()}}); if (!r.ok) throw new Error("Clip not found"); return URL.createObjectURL(await r.blob());
+  }
+  // Reading bills and understanding other languages. On a server the key stays on the server.
+  const aiKey = () => { try { return JSON.parse(get("bolpos_v1")).settings.key || ""; } catch (e) { return ""; } };
+  const aiReady = () => mode === "server" ? BP.serverAI : !!aiKey();
+  async function ai(what, a) {
+    if (mode === "server") { const r = await fetch("api/ai", {method: "POST", headers: {"content-type": "application/json", authorization: "Bearer " + token()}, body: JSON.stringify({kind: what, a})}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Could not reach the assistant"); return j; }
+    if (!aiKey()) throw new Error("Add your Claude API key in the billing screen's Settings first");
+    const q = BolCore.aiRequest(what, a);
+    const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {"content-type": "application/json", "x-api-key": aiKey(), "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"},
+      body: JSON.stringify({model: "claude-opus-5-5", max_tokens: 8000, output_config: {effort: "low", format: {type: "json_schema", schema: q.schema}}, messages: [{role: "user", content: q.content}]})});
+    const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || "HTTP " + r.status); if (j.stop_reason !== "end_turn") throw new Error("could not finish reading");
+    return JSON.parse((j.content || []).filter(c => c.type === "text").map(c => c.text).join(""));
+  }
+  function shrink(file, max = 1600) {
+    return new Promise((res, rej) => { const img = new Image(); img.onerror = () => rej(new Error("That is not a photo")); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); c.toBlob(b => res(b), "image/jpeg", 0.85); }; img.src = URL.createObjectURL(file); });
+  }
+  const b64 = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result.split(",")[1]); f.readAsDataURL(blob); });
+  function here() { return new Promise(res => { if (!navigator.geolocation) return res({}); navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy}), () => res({}), {enableHighAccuracy: true, timeout: 12000, maximumAge: 15000}); }); }
+
+  // ---- speech to text ----
+  const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Android Chrome repeats the whole sentence in each new result: keep the longest, don't append
+  function join(results) { const parts = []; for (const r of results) { const t = r[0].transcript.trim(); if (!t) continue; const prev = parts[parts.length - 1]; if (prev && t.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length - 1] = t; else if (prev && prev.toLowerCase().startsWith(t.toLowerCase())) continue; else parts.push(t); } return parts.join(" "); }
+  // one spoken sentence; stops after a pause. Returns a stop() function.
+  function listen({lang, onPart, onEnd, first = 7000, gap = 2200}) {
+    const R = SR(); if (!R) { onEnd("", "nospeech"); return () => {}; }
+    const rec = new R(); rec.lang = lang || "hi-IN"; rec.interimResults = true; rec.continuous = true; let text = "", err = "", q; const arm = ms => { clearTimeout(q); q = setTimeout(() => rec.stop(), ms); };
+    rec.onstart = () => arm(first); rec.onresult = e => { text = join(e.results); onPart && onPart(text); arm(gap); }; rec.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") err = e.error; }; rec.onend = () => { clearTimeout(q); onEnd(text.trim(), err); };
+    try { rec.start(); } catch (e) { onEnd("", "busy"); } return () => { try { rec.stop(); } catch (e) {} };
+  }
+  let talking = 0; const quiet = [];
+  function say(text, lang = "hi-IN") { return new Promise(res => { let done = false; const end = () => { if (!done) { done = true; talking--; res(); } }; talking++; try { const u = new SpeechSynthesisUtterance(text); u.lang = lang; const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-") === lang); if (v) u.voice = v; u.onend = u.onerror = end; speechSynthesis.cancel(); speechSynthesis.speak(u); setTimeout(end, 1500 + text.length * 110); } catch (e) { end(); } }); }
+
+  // ---- who is speaking: CAM++ speaker model, runs on the device ----
+  const MODELS = () => mode === "server" && BP.localModels ? {wasm: "models/speaker-embedding.wasm", spk: "models/campplus.onnx"} : {wasm: "https://cdn.jsdelivr.net/npm/@sherpaw/speaker-identification@0.3.0/dist/prebuilt/speaker-embedding.wasm", spk: "https://huggingface.co/moeru-ai/sherpaw-campplus-zh-en-advanced/resolve/5fc23543ac94200ae77514cf1c40596c5d70f6e8/install/bin/wasm/preload.data"};
+  let ext = null;
+  async function cached(url) { try { const c = await caches.open("bolpos-models"); let r = await c.match(url); if (!r) { r = await fetch(url); if (!r.ok) throw new Error("model " + r.status); await c.put(url, r.clone()); } return new Uint8Array(await r.arrayBuffer()); } catch (e) { const r = await fetch(url); if (!r.ok) throw new Error("Could not load the voice model"); return new Uint8Array(await r.arrayBuffer()); } }
+  const voiceModel = () => ext || (ext = (async () => { const u = MODELS(), [m, wasm, spk] = await Promise.all([import("./vendor/speaker.mjs"), cached(u.wasm), cached(u.spk)]); return m.makeExtractor(wasm, spk); })().catch(e => { ext = null; throw e; }));
+  // keeps only the parts of a recording where someone speaks
+  function trim(x, rate) { const n = Math.round(rate * 0.03), e = []; for (let i = 0; i + n <= x.length; i += n) { let s = 0; for (let j = i; j < i + n; j++) s += x[j] * x[j]; e.push(Math.sqrt(s / n)); } const top = [...e].sort((a, b) => b - a)[Math.floor(e.length * 0.1)] || 0, out = new Float32Array(x.length); let k = 0; e.forEach((v, i) => { if (v > Math.max(0.004, top * 0.12)) { out.set(x.subarray(i * n, i * n + n), k); k += n; } }); return out.slice(0, k); }
+  async function embed(samples, rate) { const x = trim(samples, rate); if (x.length < rate * 1) return null; return Array.from((await voiceModel()).extract(x, rate)); }
+  // records microphone sound next to speech recognition (some Android phones allow only one of the two)
+  async function record() {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: false, autoGainControl: true}}), ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0; let buf = [], len = 0; const max = ctx.sampleRate * 20;
+    node.onaudioprocess = e => { const d = new Float32Array(e.inputBuffer.getChannelData(0)); buf.push(d); len += d.length; while (len - buf[0].length > max) len -= buf.shift().length; }; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const take = () => { const o = new Float32Array(len); let k = 0; for (const b of buf) { o.set(b, k); k += b.length; } return o; };
+    return {rate: ctx.sampleRate, clear: () => { buf = []; len = 0; }, take, stop: () => { const o = take(); stream.getTracks().forEach(t => t.stop()); ctx.close(); return o; }};
+  }
+  async function who(samples, rate) { const v = await embed(samples, rate); return v ? api("voice.who", {voice: v}) : {sid: null, score: 0}; }
+  return {init, api, ai, aiReady, serverAI: false, localModels: false, putClip, getClip, shrink, b64, here, listen, join, SR, say, talking: () => talking > 0, voiceModel, embed, record, who, token, setToken, get mode() { return mode; }};
+})();
+
+</script><script>
+"use strict";
+const ITEMS = new Set(["bottle", "wine glass", "cup", "bowl", "banana", "apple", "sandwich", "orange", "pizza", "donut", "cake", "hot dog"]);
+let zones = {}; try { zones = JSON.parse(localStorage.getItem("bolpos_zones")) || {}; } catch (e) {}
+const cv = $("#view"), g = cv.getContext("2d", {willReadFrequently: true}), clean = document.createElement("canvas"), cg = clean.getContext("2d"); let input = null, human = null, tracks = [], nextId = 1, cfg = {payWindow: 120, needItem: true, watching: 0, payments: [], hub: 0}, skew = 0, pending = [], claimed = new Set();
+const log = (icon, t) => { const tr = document.createElement("tr"); tr.innerHTML = `<td class="mute">${timeStr(Date.now())}</td><td>${icon} ${esc(t)}</td>`; $("#log").prepend(tr); while ($("#log").children.length > 30) $("#log").lastChild.remove(); };
+const mid = b => [b[0] + b[2] / 2, b[1] + b[3] / 2], foot = b => [b[0] + b[2] / 2, b[1] + b[3] * .85], inside = (p, z) => z && p[0] >= z[0] && p[0] <= z[0] + z[2] && p[1] >= z[1] && p[1] <= z[1] + z[3];
+const touches = (b, z) => z && b[0] < z[0] + z[2] && b[0] + b[2] > z[0] && b[1] < z[1] + z[3] && b[1] + b[3] > z[1];
+const iou = (a, b) => { const x = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0])), y = Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1])), i = x * y; return i / (a[2] * a[3] + b[2] * b[3] - i || 1); };
+
+// ---- short rolling recording: separate 6-second pieces, so any piece plays on its own ----
+let segs = [], rec = null; const MIME = ["video/webm;codecs=vp8", "video/webm", "video/mp4"].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+function roll() { const stream = roll.s || (roll.s = clean.captureStream(8)), parts = [], from = Date.now(); rec = new MediaRecorder(stream, {mimeType: MIME, videoBitsPerSecond: 900000}); const me = rec; rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = () => { segs.push({from, to: Date.now(), blob: new Blob(parts, {type: MIME.split(";")[0]})}); if (segs.length > 6) segs.shift(); waits.splice(0).forEach(f => f()); if (input) roll(); }; rec.start(); setTimeout(() => me.state === "recording" && me.stop(), 6000); }
+const waits = []; const segEnd = () => new Promise(r => waits.push(r));
+async function clipAround(from, to) { while (Date.now() < to || !segs.length || segs[segs.length - 1].to < to) await segEnd(); return segs.filter(s => s.to > from && s.from < to).slice(-4).map(s => s.blob); }
+async function sendAlert(kind, blobs, extra) { const clips = []; for (const b of blobs) clips.push(await BP.putClip(b)); await BP.api("cam.alert", {kind, clips, ...extra}); log("🚨", kind === "repeat" ? "Person from the watch list is here. Alert sent." : "Possible unpaid exit. Alert sent."); }
+
+// ---- follow people ----
+function follow(people, items, faces, now) {
+  const free = new Set(tracks.filter(t => !t.gone));
+  for (const b of people.filter(b => !inside(foot(b), zones.staff))) {
+    let best = null, sc = .05; for (const t of free) { const near = 1 - Math.hypot(mid(t.box)[0] - mid(b)[0], mid(t.box)[1] - mid(b)[1]) / (cv.width * Math.min(.75, .15 + (now - t.last) * .00015)), s = Math.max(iou(t.box, b), near * .5); if (s > sc) { sc = s; best = t; } }
+    if (!best) { best = {id: nextId++, born: now, last: now, counter: 0, hits: 0, item: 0, names: {}, face: null}; tracks.push(best); } else free.delete(best);
+    const dt = Math.min(Math.max(1500, pace * 1.5), now - best.last); best.box = b; best.last = now; best.hits++; const at = zones.counter ? touches(b, zones.counter) : true; if (at) best.counter += dt;
+    if (best.counter > 0) for (const it of items) if (inside(mid(it.box), [b[0] - b[2] * .1, b[1], b[2] * 1.2, b[3]])) { best.item++; best.names[it.label] = 1; }
+    const f = faces.filter(f => inside(mid(f.box), [b[0], b[1], b[2], b[3] * .6]) && f.embedding && f.box[2] >= 50).sort((a, c) => c.box[2] - a.box[2])[0];
+    if (f && (!best.face || f.box[2] * f.score > best.face.q)) best.face = {q: f.box[2] * f.score, v: Array.from(f.embedding)};
+    if (f && cfg.watching && !best.known && now - (best.asked || 0) > 2500) { best.asked = now; ask(best, Array.from(f.embedding), now); }
+  }
+  for (const t of tracks) if (!t.gone && now - t.last > Math.max(2500, pace * 2)) { t.gone = true; left(t); }
+  tracks = tracks.filter(t => !t.gone);
+}
+async function ask(t, face, now) { try { const r = await BP.api("cam.face", {face}); if (!r.match) return; t.known = true; if (r.quiet) return; await sendAlert("repeat", await clipAround(now - 5000, now + 3000), {match: r.match, note: "Match " + Math.round(r.score * 100) + "%"}); } catch (e) { log("⚠", e.message); } }
+async function left(t) {
+  const end = t.last, out = zones.exit ? touches(t.box, zones.exit) : (t.box[0] < 25 || t.box[0] + t.box[2] > cv.width - 25 || t.box[1] + t.box[3] > cv.height - 5);
+  if (t.counter < 3000 || t.hits < 3 || !out) return; const took = t.item >= 2, v = {t: end, secs: Math.round((end - t.born) / 1000), took, names: Object.keys(t.names), face: t.face && t.face.v};
+  if (cfg.needItem && !took) { BP.api("cam.visit", {secs: v.secs, paid: false}).catch(() => {}); return log("🚶", "Visit, nothing taken"); }
+  pending.push(v); log("🚶", "Left the counter" + (took ? " with " + v.names.join(", ") : "") + ". Checking for a payment…"); v.blobs = await clipAround(end - 14000, end + 1500);
+}
+// A payment up to 30 minutes before leaving counts (pay first, collect later); each payment covers one person.
+async function settle() {
+  const now = Date.now() + skew;
+  for (const v of [...pending]) {
+    const t = v.t + skew, p = cfg.payments.filter(x => !claimed.has(x) && x > t - 18e5 && x < t + cfg.payWindow * 1000).sort((a, b) => a - b)[0];
+    if (p) { claimed.add(p); pending.splice(pending.indexOf(v), 1); BP.api("cam.visit", {secs: v.secs, paid: true}).catch(() => {}); log("✅", "Payment found"); continue; }
+    if (now < t + cfg.payWindow * 1000 || !v.blobs) continue; pending.splice(pending.indexOf(v), 1);
+    if (now - cfg.hub > 9e4) { log("⚠", "Billing screen is offline, so no alert was raised"); continue; } // without bills we can't know who paid
+    BP.api("cam.visit", {secs: v.secs, paid: false}).catch(() => {}); try { await sendAlert("unpaid", v.blobs, {face: v.face, note: v.names.length ? "Seen with: " + v.names.join(", ") : ""}); } catch (e) { log("⚠", e.message); }
+  }
+}
+async function sync() { try { cfg = await BP.api("cam.sync"); skew = cfg.now - Date.now(); const live = cfg.now - cfg.hub < 9e4; $("#st").className = "tag " + (live ? "g" : "y"); $("#st").textContent = live ? "Watching" : "Billing screen offline"; await settle(); } catch (e) { $("#st").className = "tag r"; $("#st").textContent = e.message; } }
+
+// ---- picture loop ----
+function frame() { try { cg.drawImage(input, 0, 0, clean.width, clean.height); } catch (e) {} g.drawImage(clean, 0, 0); g.lineWidth = 3; g.font = "18px system-ui"; const box = (b, c, t) => { g.strokeStyle = g.fillStyle = c; g.strokeRect(...b); if (t) g.fillText(t, b[0] + 6, b[1] + 20); }; for (const [k, c] of [["counter", "#f59e0b"], ["exit", "#ef4444"], ["staff", "#94a3b8"]]) if (zones[k]) box(zones[k], c, k); for (const t of tracks) box(t.box, "#22c55e", "#" + t.id + (t.item > 1 ? " 🛍" : "")); if (drag && drag.b) box(drag.b, "#fff"); }
+let pace = 400; // how long one look takes on this device
+async function look() {
+  const t0 = Date.now(); if (input) try {
+    const r = await human.detect(clean), P = r.object.filter(o => o.label === "person").map(o => o.box), I = r.object.filter(o => ITEMS.has(o.label)); follow(P, I, r.face.map(f => ({box: f.box, score: f.boxScore || f.score, embedding: f.embedding})), Date.now());
+    $("#info").textContent = `${tracks.length} people in view · ${Math.round(Date.now() - t0)} ms per look · watch list ${cfg.watching}` + (zones.counter && zones.exit ? "" : " · mark the counter and the exit for better alerts") + (pace > 1500 ? " · ⚠ this device is too slow for reliable alerts" : ""); pace = pace * .7 + (Date.now() - t0) * .3; window._look = {n: (window._look || {n: 0}).n + 1, P, I: I.map(i => i.label), faces: r.face.length};
+  } catch (e) { $("#info").textContent = "⚠ " + e.message; } setTimeout(look, Math.max(60, 350 - (Date.now() - t0)));
+}
+async function go(kind) {
+  $("#useCam").disabled = $("#useCctv").disabled = true; $("#st").textContent = "Loading models…";
+  try {
+    if (!MIME) throw new Error("This browser can't record clips. Use Chrome.");
+    if (kind === "cctv") { input = new Image(); await new Promise((res, rej) => { input.onload = res; input.onerror = () => rej(new Error("No picture from the CCTV camera")); input.src = "api/camera?t=" + encodeURIComponent(BP.token() || ""); }); }
+    else { const s = await navigator.mediaDevices.getUserMedia({video: {width: 1280, height: 720, facingMode: "environment"}}), v = $("#src"); v.srcObject = s; await v.play(); input = v; }
+    const w = input.videoWidth || input.naturalWidth || 960, h = input.videoHeight || input.naturalHeight || 540; cv.width = clean.width = 960; cv.height = clean.height = Math.round(960 * h / w);
+    const base = BP.camModels ? new URL("models/human/", location.href).href : "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/", M = await import(BP.camModels ? base + "human.esm.js" : base + "dist/human.esm.js"), off = {enabled: false};
+    human = new (M.default || M.Human)({backend: "webgl", debug: false, modelBasePath: BP.camModels ? base : base + "models/", cacheSensitivity: 0, filter: off, gesture: off, body: off, hand: off, segmentation: off, object: {enabled: true, minConfidence: .3, maxDetected: 20}, face: {enabled: true, detector: {rotation: false, maxDetected: 8, minConfidence: .4}, mesh: off, iris: off, emotion: off, attention: off, antispoof: off, liveness: off, description: {enabled: true, minConfidence: .3}}});
+    await human.load(); $("#intro").style.display = "none"; $("#live").style.display = ""; setInterval(frame, 125); frame(); roll(); await sync(); setInterval(sync, 3000); look(); if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(() => {});
+  } catch (e) { input = null; $("#st").textContent = "Not started"; $("#useCam").disabled = $("#useCctv").disabled = false; toast(e.message, 6000); }
+}
+// ---- mark areas ----
+let drag = null; const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+$("#zones").onclick = e => { const z = e.target.dataset.z; if (!z) return; document.querySelectorAll("#zones button").forEach(b => b.classList.toggle("on", b === e.target)); drag = {z}; toast("Drag on the picture to mark: " + z); };
+cv.onpointerdown = e => { if (drag) { drag.a = at(e); cv.setPointerCapture(e.pointerId); } }; cv.onpointermove = e => { if (drag && drag.a) { const p = at(e), a = drag.a; drag.b = [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.abs(a[0] - p[0]), Math.abs(a[1] - p[1])]; } };
+cv.onpointerup = () => { if (drag && drag.b && drag.b[2] > 15 && drag.b[3] > 15) { zones[drag.z] = drag.b; localStorage.setItem("bolpos_zones", JSON.stringify(zones)); } drag = null; document.querySelectorAll("#zones button").forEach(b => b.classList.remove("on")); };
+$("#clr").onclick = () => { zones = {}; localStorage.removeItem("bolpos_zones"); };
+$("#useCam").onclick = () => go("cam"); $("#useCctv").onclick = () => go("cctv");
+startDevice("camera", "camera").then(() => { if (BP.cctv) { $("#useCctv").style.display = ""; $("#useCam").classList.remove("p"); } });
+</script></body></html>

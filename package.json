@@ -1,0 +1,18 @@
+{
+  "name": "bolpos",
+  "private": true,
+  "version": "0.2.0",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "./build.sh",
+    "start": "node server/server.js",
+    "models": "./server/get-models.sh",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  }
+}

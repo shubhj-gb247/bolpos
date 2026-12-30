@@ -96,7 +96,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
 </head>
 <body>
 <header>
-  <span class="logo" title="Version 2026-12-17.1503">BolPOS</span>
+  <span class="logo" title="Version 2026-12-30.0120">BolPOS</span>
   <nav id="nav">
     <button data-v="billing" class="on">Billing</button>
     <button data-v="kitchen">Kitchen</button>
@@ -113,6 +113,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
 <main>
 <!-- BILLING -->
 <section id="v-billing" class="view on">
+  <div id="partnerBox"></div>
   <div class="bill">
     <div>
       <div class="tables" id="tables"></div>
@@ -177,6 +178,7 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
     <input type="date" id="repDate"><button id="csvBtn">Export bills CSV</button></div>
   <div class="card row" id="shiftBar"></div>
   <div class="stats" id="stats"></div>
+  <div class="card"><h2>Expenses</h2><table id="expTable"></table></div>
   <div class="card"><h2>Item-wise sales</h2><table id="itemSales"></table></div>
   <div class="card"><h2>Bills</h2><table id="billList"></table></div>
   <div class="card"><h2>Wastage</h2><table id="wasteTable"></table></div>
@@ -213,8 +215,13 @@ body.display #display{display:flex;min-height:100vh;padding:24px}
     <div class="row"><button onclick="openDisplay('token')">Token display</button><button onclick="openDisplay('customer')">Customer display (bill + UPI QR)</button><button class="p" onclick="startKiosk()">Start self-order kiosk</button></div>
   </div>
   <div class="card">
+    <h2>Partner and apps</h2>
+    <p class="mute" id="modeNote"></p>
+    <div class="row"><a href="partner.html" target="_blank">Partner (customers order here)</a> · <a href="owner.html" target="_blank">Owner app</a> · <a href="manager.html" target="_blank">Manager app</a> · <a href="staff.html" target="_blank">Staff app</a> · <a href="camera.html" target="_blank">Camera</a></div>
+  </div>
+  <div class="card">
     <h2>Data</h2>
-    <p class="mute">All data lives in this browser. Download a backup every day. App version: <b>2026-12-17.1503</b></p>
+    <p class="mute">All data lives in this browser. Download a backup every day. App version: <b>2026-12-30.0120</b></p>
     <div class="row"><button id="backupBtn">Download backup</button><label class="row"><span>Restore:</span><input type="file" id="restoreFile" accept=".json"></label><button class="bad" id="resetBtn">Reset to demo data</button></div>
   </div>
 </section>
@@ -2528,6 +2535,376 @@ var qrcode = function() {
 
 </script>
 <script>
+// BolPOS shared core: every rule about who may do what, in one place.
+// The same file runs in three spots: on the Partner device, on a cloud server (server/server.js),
+// or inside one browser for a demo without any server (src/client.js).
+(function (root) {
+"use strict";
+const DAY = 864e5, STAFF = ["staff", "manager", "owner"], BOSS = ["manager", "owner"], OWNER = ["owner"], DEVICES = ["pos", "partner", "camera"];
+class OpError extends Error { constructor(msg, code = 400) { super(msg); this.code = code; } }
+const fail = (msg, code) => { throw new OpError(msg, code); };
+const r2 = n => Math.round(n * 100) / 100;
+const str = (v, max = 200) => String(v == null ? "" : v).trim().slice(0, max);
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const phone10 = v => { let d = String(v || "").replace(/\D/g, ""); if (d.length === 12 && d.startsWith("91")) d = d.slice(2); if (d.length === 11 && d[0] === "0") d = d.slice(1); return /^[6-9]\d{9}$/.test(d) ? d : ""; };
+const vec = v => Array.isArray(v) && v.length >= 32 && v.length <= 2048 && v.every(x => typeof x === "number" && Number.isFinite(x)) ? v.map(x => Math.round(x * 1e4) / 1e4) : null;
+function cosine(a, b) { if (!a || !b || a.length !== b.length) return -1; let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return x && y ? d / Math.sqrt(x * y) : -1; }
+function metres(a, b) { const R = 6371000, r = Math.PI / 180, p = (b.lat - a.lat) * r, q = (b.lng - a.lng) * r; const h = Math.sin(p / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(q / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h))); }
+// same rounding as the billing screen, so slip, QR and bill always agree
+function orderTotal(lines, incl) { let sub = 0, tax = 0; for (const l of lines) { const x = l.price * l.qty; if (incl) { const b = x / (1 + l.gst / 100); sub += b; tax += x - b; } else { sub += x; tax += x * l.gst / 100; } } return Math.round(sub + tax); }
+
+function blank() {
+  return {v: 1, settings: {lat: null, lng: null, radius: 150, grace: 10, autoStock: true, faceDays: 30, faceMatch: 0.65, payWindow: 120, needItem: true},
+    staff: [], sessions: [], pairing: [], fails: {}, attendance: [], expenses: [], stock: [], porders: [], alerts: [], watch: [], voicelog: [], visits: [],
+    hub: {t: 0, menu: [], ingredients: [], shop: {name: "BolPOS", upi: "", incl: false}, days: {}, payments: []}, seq: {}};
+}
+
+// env: load() -> data|null, save(data), now(), id(bytes) -> hex, hash(text, salt) -> string, delClip(id), setupCode (server only), local (true = one-browser demo)
+function createCore(env) {
+  const D = Object.assign(blank(), env.load() || {});
+  D.settings = Object.assign(blank().settings, D.settings); D.hub = Object.assign(blank().hub, D.hub);
+  const now = () => env.now(), tz = (env.tzMin == null ? 330 : env.tzMin) * 60e3; // India time by default
+  const dayKey = t => new Date(t + tz).toISOString().slice(0, 10), dow = t => new Date(t + tz).getUTCDay(), minOfDay = t => { const d = new Date(t + tz); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+  const next = key => { const k = key + ":" + dayKey(now()); if (D.seq.day !== dayKey(now())) D.seq = {day: dayKey(now())}; D.seq[k] = (D.seq[k] || 0) + 1; return D.seq[k]; };
+  const byId = id => D.staff.find(s => s.id === id);
+  const nameOf = id => (byId(id) || {}).name || "";
+  const pub = s => ({id: s.id, name: s.name, role: s.role, phone: s.phone, active: s.active, duty: s.duty || {}, voice: !!(s.voice && s.voice.length)});
+  const active = role => s => s.active && s.role === role;
+
+  // ---- who is calling ----
+  function whoIs(ctx) {
+    if (ctx.token) {
+      const h = env.hash(ctx.token, "session"), ses = D.sessions.find(x => x.h === h);
+      if (ses && ses.device) return {role: ses.device, device: true};
+      if (ses && now() - ses.t < 30 * DAY) { const s = byId(ses.sid); if (s && s.active) return {role: s.role, sid: s.id}; }
+    }
+    if (env.local && DEVICES.includes(ctx.dev)) return {role: ctx.dev, device: true};
+    return {role: "public"};
+  }
+  function newSession(extra) { const token = env.id(24); D.sessions.push({h: env.hash(token, "session"), t: now(), ...extra}); return token; }
+  // On a shared device the speaker is only trusted as "said to be": it is stored with how it was recognised.
+  const actor = (me, p) => me.sid ? {sid: me.sid, how: "login"} : (byId(p.sid) ? {sid: p.sid, how: p.how === "voice" ? "voice" : "picked"} : {sid: null, how: "device"});
+
+  function late(s, t) { const d = (s.duty || {})[dow(t)]; if (!d) return 0; const [h, m] = d[0].split(":").map(Number), x = minOfDay(t) - (h * 60 + m); return x > D.settings.grace ? x : 0; }
+  function place(p) {
+    const s = D.settings, lat = Number(p.lat), lng = Number(p.lng), has = p.lat != null && p.lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    if (!has) return {t: now(), at: "unknown"};
+    const o = {t: now(), lat, lng, acc: Math.round(num(p.acc))};
+    if (s.lat == null) return {...o, at: "unset"};
+    o.dist = metres(s, o); o.at = o.dist <= s.radius + Math.min(o.acc, 100) ? "shop" : "away"; return o;
+  }
+
+  // ---- "Partner verifies the bill" ----
+  function checkStock(x) {
+    const out = [], ings = D.hub.ingredients;
+    if (!x.lines.length) out.push("No items found");
+    for (const l of x.lines) {
+      const i = ings.find(i => i.id === l.ing);
+      if (!i) { out.push(`"${l.name}" is not in the stock list`); continue; }
+      if (!(l.qty > 0)) { out.push(`${i.name}: quantity missing`); continue; }
+      if (i.usual && l.qty > i.usual * 3) out.push(`${i.name}: ${l.qty} ${i.unit} is over 3 times the usual ${i.usual}`);
+      else if (!i.usual && i.low && l.qty > i.low * 20) out.push(`${i.name}: ${l.qty} ${i.unit} looks very high`);
+      if (l.amount > 0 && i.rate) { const rate = l.amount / l.qty; if (rate > i.rate * 1.4 || rate < i.rate * 0.6) out.push(`${i.name}: ₹${r2(rate)} per ${i.unit}, last time ₹${r2(i.rate)}`); }
+    }
+    const sum = r2(x.lines.reduce((a, l) => a + (l.amount || 0), 0));
+    if (x.source === "photo" && x.total > 0 && sum > 0 && (sum > x.total * 1.05 || sum < x.total * 0.75)) out.push(`Items add up to ₹${sum}, but the bill says ₹${x.total}`);
+    const key = y => y.lines.map(l => l.ing + ":" + l.qty).sort().join("|");
+    if (D.stock.some(y => y !== x && y.status !== "rejected" && now() - y.t < DAY && key(y) === key(x) && y.supplier.toLowerCase() === x.supplier.toLowerCase())) out.push("Same bill was already added in the last 24 hours");
+    return out;
+  }
+  const cleanLines = a => (Array.isArray(a) ? a : []).slice(0, 80).map(l => { const i = D.hub.ingredients.find(i => i.id === l.ing); return {name: str(l.name || (i || {}).name, 80), ing: i ? i.id : "", qty: Math.max(0, num(l.qty)), unit: i ? i.unit : str(l.unit, 10), amount: Math.max(0, num(l.amount)), exp: /^\d{4}-\d\d-\d\d$/.test(l.exp || "") ? l.exp : ""}; });
+  function addExpense(a, amount, note, mode, extra) { const e = {id: env.id(6), t: now(), sid: a.sid, how: a.how, amount: r2(amount), note, mode, ...extra}; D.expenses.push(e); return e; }
+
+  // ---- partner orders ----
+  const findOrder = id => D.porders.find(o => o.id === id) || fail("Order not found", 404);
+  const payLink = o => D.hub.shop.upi ? `upi://pay?pa=${encodeURIComponent(D.hub.shop.upi)}&pn=${encodeURIComponent(D.hub.shop.name)}&am=${o.total.toFixed(2)}&cu=INR&tr=${o.ref}&tn=${encodeURIComponent("Order " + o.no)}` : null;
+  // the UPI link leaves the server only after the customer's name and number are stored
+  const viewOrder = o => ({id: o.id, no: o.no, t: o.t, lines: o.lines, total: o.total, pay: o.pay, status: o.status, token: o.token || null, ready: !!o.ready, parentNo: o.parentNo || null, named: !!o.customer, link: o.customer && o.status === "waiting" ? payLink(o) : null, upi: !!D.hub.shop.upi, shop: D.hub.shop.name});
+  const listOrder = o => ({...viewOrder(o), customer: o.customer || null, billNo: o.billNo || null, ref: o.ref});
+
+  const alertView = a => ({id: a.id, t: a.t, kind: a.kind, note: a.note, clips: a.clips, status: a.status, seen: Object.keys(a.seen || {}), by: nameOf(a.by), decidedAt: a.decidedAt, hasFace: !!a.face, first: a.first || null});
+  function dropClips(a) { for (const c of a.clips || []) env.delClip && env.delClip(c); a.clips = []; }
+
+  function sweep() {
+    const t = now(), s = D.settings; if (D.swept && t - D.swept < 6e4) return false; D.swept = t;
+    for (const o of D.porders) if (o.status === "waiting" && t - o.t > 3 * 36e5) o.status = "cancelled";
+    for (const a of D.alerts) { // faces and clips never stay longer than they are needed
+      if (a.status === "new" && t - a.t > 7 * DAY) { a.status = "expired"; a.face = null; dropClips(a); }
+      if (a.status === "confirmed" && t - a.t > s.faceDays * DAY) { a.face = null; dropClips(a); }
+    }
+    D.watch = D.watch.filter(w => w.until > t);
+    D.porders = D.porders.filter(o => t - o.t < 60 * DAY); D.alerts = D.alerts.filter(a => t - a.t < 180 * DAY); D.visits = D.visits.filter(v => t - v.t < 60 * DAY);
+    D.voicelog = D.voicelog.filter(v => t - v.t < 60 * DAY).slice(-5000); D.stock = D.stock.filter(x => t - x.t < 400 * DAY); D.attendance = D.attendance.filter(x => t - x.in.t < 400 * DAY); D.expenses = D.expenses.filter(x => t - x.t < 400 * DAY);
+    D.sessions = D.sessions.filter(x => x.device || t - x.t < 30 * DAY); D.pairing = D.pairing.filter(x => t - x.t < 9e5);
+    for (const k of Object.keys(D.hub.days)) if (new Date(k).getTime() < t - 400 * DAY) delete D.hub.days[k];
+    return true;
+  }
+
+
+  const ops = {
+    // ---- first start and login ----
+    status: [null, (p, me) => ({ready: D.staff.some(active("owner")), role: me.role, me: me.sid ? pub(byId(me.sid)) : null, shop: D.hub.shop.name, needsCode: !!env.setupCode, local: !!env.local})],
+    "owner.create": [null, p => {
+      if (D.staff.some(active("owner"))) fail("An owner already exists", 403);
+      if (env.setupCode && String(p.code || "") !== env.setupCode) fail("Wrong setup code", 403);
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number"); if (!/^\d{6,12}$/.test(p.pin || "")) fail("Owner PIN must be at least 6 digits");
+      const salt = env.id(8), s = {id: env.id(6), name, phone: ph, role: "owner", active: true, duty: {}, salt, pin: env.hash(p.pin, salt)}; D.staff.push(s);
+      return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    login: [null, p => {
+      const ph = phone10(p.phone), key = ph || "bad", f = D.fails[key] || {n: 0, t: 0};
+      if (f.n >= 5 && now() - f.t < 9e5) fail("Too many wrong tries. Wait 15 minutes.", 429);
+      const s = D.staff.find(s => s.active && s.phone === ph && ph);
+      if (!s || env.hash(String(p.pin || ""), s.salt) !== s.pin) { D.fails[key] = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; if (Object.keys(D.fails).length > 2000) D.fails = {}; throw Object.assign(new OpError("Wrong number or PIN", 401), {keep: true}); }
+      if (p.app && p.app !== s.role) fail(`This is the ${p.app} app. Your account is for the ${s.role} app.`, 403);
+      delete D.fails[key]; return {token: newSession({sid: s.id}), me: pub(s)};
+    }],
+    logout: [null, (p, me, ctx) => { const h = ctx.token && env.hash(ctx.token, "session"); D.sessions = D.sessions.filter(x => x.h !== h); return {}; }],
+    "device.pair": [null, p => {
+      const f = D.fails.pair || {n: 0, t: 0}; if (f.n >= 10 && now() - f.t < 9e5) fail("Too many wrong codes. Wait 15 minutes.", 429);
+      const x = D.pairing.find(x => x.code === String(p.code || "").toUpperCase().trim() && now() - x.t < 9e5);
+      if (!x) { D.fails.pair = {n: now() - f.t < 9e5 ? f.n + 1 : 1, t: now()}; throw Object.assign(new OpError("Wrong or expired code", 401), {keep: true}); }
+      D.pairing = D.pairing.filter(y => y !== x); return {token: newSession({device: x.kind, id: env.id(4)}), kind: x.kind};
+    }],
+    "device.code": [OWNER, p => { if (!DEVICES.includes(p.kind)) fail("Unknown device"); const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", h = env.id(8); let code = ""; for (let i = 0; i < 8; i++) code += A[parseInt(h.substr(i * 2, 2), 16) % 32]; D.pairing.push({code, kind: p.kind, t: now()}); return {code}; }],
+    "device.list": [OWNER, () => D.sessions.filter(x => x.device).map(x => ({id: x.id, kind: x.device, t: x.t}))],
+    "device.remove": [OWNER, p => { D.sessions = D.sessions.filter(x => !(x.device && x.id === p.id)); return {}; }],
+
+    // ---- people ----
+    "staff.list": [[...BOSS, "pos"], () => D.staff.filter(s => s.active).map(pub)],
+    "staff.save": [OWNER, (p, me) => {
+      const name = str(p.name, 60), ph = phone10(p.phone); if (!name) fail("Name needed"); if (!ph) fail("Enter a 10-digit mobile number");
+      if (!STAFF.includes(p.role)) fail("Pick a role"); if (D.staff.some(s => s.active && s.phone === ph && s.id !== p.id)) fail("That number is already used");
+      let s = p.id && byId(p.id); if (p.id && !s) fail("Not found", 404);
+      if (!s && !p.pin) fail("Set a PIN"); if (p.pin && !(p.role === "owner" ? /^\d{6,12}$/ : /^\d{4,12}$/).test(p.pin)) fail(p.role === "owner" ? "Owner PIN must be at least 6 digits" : "PIN must be at least 4 digits");
+      if (s && s.id === me.sid && p.role !== "owner") fail("You can't remove your own owner access");
+      if (!s) { s = {id: env.id(6), active: true, duty: {}}; D.staff.push(s); }
+      if (s.role && s.role !== p.role) D.sessions = D.sessions.filter(x => x.sid !== s.id);
+      Object.assign(s, {name, phone: ph, role: p.role});
+      if (p.pin) { s.salt = env.id(8); s.pin = env.hash(p.pin, s.salt); D.sessions = D.sessions.filter(x => x.sid !== s.id || s.id === me.sid); }
+      if (p.duty && typeof p.duty === "object") { s.duty = {}; for (let d = 0; d < 7; d++) { const x = p.duty[d]; if (Array.isArray(x) && x.every(y => /^([01]\d|2[0-3]):[0-5]\d$/.test(y)) && x.length === 2) s.duty[d] = x; } }
+      return pub(s);
+    }],
+    "staff.remove": [OWNER, (p, me) => { const s = byId(p.id) || fail("Not found", 404); if (s.id === me.sid) fail("You can't remove yourself"); s.active = false; s.voice = null; D.sessions = D.sessions.filter(x => x.sid !== s.id); return {}; }],
+
+    // ---- voice identity ----
+    "voice.enroll": [[...STAFF, "pos"], (p, me) => {
+      const id = me.role === "staff" ? me.sid : (p.sid || me.sid), s = byId(id) || fail("Pick a staff member"); if (!p.consent) fail("The staff member has to agree first");
+      const v = (Array.isArray(p.voice) ? p.voice : []).map(vec); if (v.length < 2 || v.some(x => !x)) fail("Record the sentences again"); s.voice = v.slice(0, 6); s.voiceAt = now(); return pub(s);
+    }],
+    "voice.forget": [STAFF, (p, me) => { const s = byId(me.role === "staff" ? me.sid : (p.sid || me.sid)) || fail("Not found", 404); s.voice = null; return pub(s); }],
+    "voice.who": [["pos", "partner"], p => { // best match has to clear the bar and beat the next person
+      const v = vec(p.voice); if (!v) return {sid: null, score: 0}; const all = D.staff.filter(s => s.active && s.voice && s.voice.length).map(s => ({s, score: s.voice.map(x => cosine(v, x)).sort((a, b) => b - a).slice(0, 2).reduce((a, x, _, l) => a + x / l.length, 0)})).sort((a, b) => b.score - a.score);
+      const a = all[0], b = all[1]; if (!a) return {sid: null, score: 0, none: true}; const ok = a.score >= 0.5 && (!b || a.score - b.score >= 0.06); return {sid: ok ? a.s.id : null, name: ok ? a.s.name : "", score: r2(a.score)};
+    }],
+    "voice.log": [["pos", "partner", ...STAFF], (p, me) => { const a = actor(me, p); D.voicelog.push({t: now(), sid: a.sid, how: a.how, score: r2(num(p.score)), text: str(p.text, 300), at: me.role}); return {}; }],
+    "voice.list": [BOSS, p => D.voicelog.slice(-300).reverse().map(v => ({...v, name: nameOf(v.sid)}))],
+
+    // ---- attendance ----
+    "att.me": [STAFF, (p, me) => { const s = byId(me.sid), mine = D.attendance.filter(a => a.sid === me.sid).slice(-31).reverse(); return {duty: s.duty || {}, open: mine.find(a => !a.out) || null, list: mine, today: dow(now())}; }],
+    "att.in": [STAFF, (p, me) => { if (D.attendance.some(a => a.sid === me.sid && !a.out)) fail("You are already checked in"); const s = byId(me.sid), a = {id: env.id(6), sid: me.sid, in: place(p), out: null}; a.late = late(s, a.in.t); D.attendance.push(a); return a; }],
+    "att.out": [STAFF, (p, me) => { const a = D.attendance.find(a => a.sid === me.sid && !a.out) || fail("You are not checked in"); a.out = place(p); a.mins = Math.round((a.out.t - a.in.t) / 6e4); return a; }],
+    "att.day": [BOSS, p => { const day = p.day || dayKey(now()), d = new Date(day + "T00:00:00Z").getUTCDay(), today = day === dayKey(now()); return D.staff.filter(s => s.active || D.attendance.some(a => a.sid === s.id && dayKey(a.in.t) === day)).filter(s => s.role !== "owner").map(s => { const list = D.attendance.filter(a => a.sid === s.id && dayKey(a.in.t) === day), duty = (s.duty || {})[d] || null; return {id: s.id, name: s.name, role: s.role, duty, list, missing: !list.length && !!duty && (!today || minOfDay(now()) > +duty[0].slice(0, 2) * 60 + +duty[0].slice(3) + D.settings.grace)}; }); }],
+
+    // ---- cash spent ----
+    "exp.add": [[...STAFF, "pos", "partner"], (p, me) => { const a = actor(me, p), amt = num(p.amount), note = str(p.note, 120); if (!(amt > 0) || amt > 1e6) fail("Enter the amount"); if (!note) fail("Say what it was for"); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403); return addExpense(a, amt, note, ["cash", "upi", "bank"].includes(p.mode) ? p.mode : "cash", {src: p.src === "voice" ? "voice" : "typed"}); }],
+    "exp.list": [[...STAFF, "pos"], (p, me) => { const day = p.day || dayKey(now()); return D.expenses.filter(e => dayKey(e.t) === day && (me.role !== "staff" || e.sid === me.sid)).map(e => ({...e, name: nameOf(e.sid)})).reverse(); }],
+    "exp.cancel": [STAFF, (p, me) => { const e = D.expenses.find(e => e.id === p.id) || fail("Not found", 404); if (me.role === "staff" && (e.sid !== me.sid || now() - e.t > 6e5)) fail("Ask the manager to cancel this", 403); e.void = true; e.voidBy = me.sid; return {}; }],
+
+    // ---- goods received ----
+    "stock.items": [[...STAFF, "partner"], () => D.hub.ingredients.map(({id, name, unit, aliases, stock, low}) => ({id, name, unit, aliases, stock, low}))],
+    "stock.submit": [[...STAFF, "partner"], (p, me) => {
+      const a = actor(me, p); if (me.role === "partner" && !a.sid) fail("I did not recognise a staff voice", 403);
+      const x = {id: env.id(6), t: now(), sid: a.sid, how: a.how, source: ["photo", "voice", "typed"].includes(p.source) ? p.source : "typed", supplier: str(p.supplier, 80), lines: cleanLines(p.lines), total: Math.max(0, num(p.total)), photo: /^[a-f0-9]{8,64}$/.test(p.photo || "") ? p.photo : "", cash: !!p.cash};
+      x.amount = r2(x.lines.reduce((s, l) => s + l.amount, 0)) || x.total; x.checks = checkStock(x); if (!x.lines.length) fail("Add at least one item");
+      if (x.cash && !(x.amount > 0)) fail("Enter the amount paid in cash");
+      x.status = !x.checks.length && D.settings.autoStock ? "approved" : "review"; D.stock.push(x);
+      if (x.cash) x.exp = addExpense(a, x.amount, "Stock: " + x.lines.map(l => l.name).join(", ").slice(0, 100), "cash", {src: x.source, stock: x.id}).id;
+      return {id: x.id, status: x.status, checks: x.checks};
+    }],
+    "stock.list": [[...STAFF, "pos"], (p, me) => D.stock.filter(x => me.role !== "staff" || x.sid === me.sid).slice(-60).reverse().map(x => ({...x, name: nameOf(x.sid)}))],
+    "stock.decide": [[...BOSS], (p, me) => { const x = D.stock.find(x => x.id === p.id) || fail("Not found", 404); if (x.status !== "review") fail("Already decided");
+      if (p.ok) { const ls = p.lines ? cleanLines(p.lines) : x.lines; if (!ls.some(l => l.ing && l.qty > 0)) fail("Match at least one item to the stock list"); x.lines = ls; x.amount = r2(ls.reduce((s, l) => s + l.amount, 0)) || x.total; x.status = "approved"; const e = D.expenses.find(e => e.id === x.exp); if (e) e.amount = x.amount; }
+      else { x.status = "rejected"; x.why = str(p.why, 120); const e = D.expenses.find(e => e.id === x.exp); if (e) { e.void = true; e.voidBy = me.sid; } }
+      x.by = me.sid; return {status: x.status}; }],
+
+    // ---- customer orders at the Partner ----
+    "partner.menu": [["partner"], () => ({shop: D.hub.shop, menu: D.hub.menu, t: D.hub.t, voices: D.staff.some(s => s.active && s.voice && s.voice.length)})],
+    "order.new": [["partner"], p => {
+      const lines = []; for (const l of (Array.isArray(p.lines) ? p.lines : []).slice(0, 40)) { const m = D.hub.menu.find(m => m.id === l.mid), q = Math.floor(num(l.qty)); if (!m || !(q > 0) || q > 99) fail("Something in the order is not on the menu"); if (m.off) fail(m.name + " is not available"); lines.push({mid: m.id, name: m.name, price: m.price, gst: m.gst, qty: q}); } // prices always come from the menu
+      if (!lines.length) fail("The order is empty"); const par = p.parent && D.porders.find(o => o.id === p.parent);
+      const o = {id: env.id(12), no: next("order"), t: now(), lines, total: orderTotal(lines, D.hub.shop.incl), pay: null, customer: null, ref: "BP" + env.id(8).toUpperCase(), status: "waiting", parentNo: par ? par.no : null}; D.porders.push(o); return viewOrder(o);
+    }],
+    "order.view": [null, p => viewOrder(findOrder(p.id))], // the id is a 96-bit secret printed only on that customer's slip
+    "order.cash": [["partner"], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); o.pay = "cash"; return viewOrder(o); }],
+    "order.customer": [null, p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); const name = str(p.name, 60), ph = phone10(p.phone); if (name.length < 2) fail("Enter your name"); if (!ph) fail("Enter a 10-digit mobile number"); if (!D.hub.shop.upi) fail("Online payment is not set up here. Please pay cash."); o.customer = {name, phone: ph, t: now()}; o.pay = "online"; return viewOrder(o); }],
+    "order.mine": [["partner"], () => D.porders.filter(o => dayKey(o.t) === dayKey(now()) && o.status !== "cancelled").slice(-20).map(viewOrder)],
+    "order.list": [["pos", ...BOSS], () => D.porders.filter(o => now() - o.t < DAY).map(listOrder).reverse()],
+    "order.paid": [["pos", ...BOSS], (p, me) => { const o = findOrder(p.id); if (o.status !== "waiting") fail("This order is already closed"); if (!["cash", "upi"].includes(p.mode)) fail("Cash or UPI?"); if (p.mode === "upi" && !o.customer) fail("Customer has not entered name and number yet"); o.pay = p.mode === "cash" ? "cash" : "online"; o.mode = p.mode; o.status = "paid"; o.paidAt = now(); o.paidBy = me.sid || "pos"; o.token = "P" + next("token"); return listOrder(o); }],
+    "order.cancel": [["pos", "partner", ...BOSS], p => { const o = findOrder(p.id); if (o.status !== "waiting") fail("Already paid. Use refund on the bill."); o.status = "cancelled"; return {}; }],
+    "order.ready": [["pos"], p => { const o = findOrder(p.id); o.ready = true; return {}; }],
+
+    // ---- the billing screen (one per shop) is the only writer of bills and stock ----
+    "hub.push": [["pos"], p => {
+      const h = D.hub; h.t = now();
+      if (p.shop) h.shop = {name: str(p.shop.name, 80), upi: str(p.shop.upi, 80), incl: !!p.shop.incl};
+      if (Array.isArray(p.menu)) h.menu = p.menu.slice(0, 2000).map(m => ({id: str(m.id, 40), name: str(m.name, 80), cat: str(m.cat, 40), price: Math.max(0, num(m.price)), gst: num(m.gst), aliases: str(m.aliases, 200), off: !!m.off, recipe: []}));
+      if (Array.isArray(p.ingredients)) h.ingredients = p.ingredients.slice(0, 3000).map(i => ({id: str(i.id, 40), name: str(i.name, 80), unit: str(i.unit, 10), aliases: str(i.aliases, 200), stock: num(i.stock), low: num(i.low), rate: num(i.rate), usual: num(i.usual)}));
+      if (p.days) for (const k of Object.keys(p.days)) if (/^\d{4}-\d\d-\d\d$/.test(k)) h.days[k] = p.days[k];
+      if (Array.isArray(p.payments)) h.payments = p.payments.slice(0, 300).map(x => ({t: num(x.t), billNo: num(x.billNo)}));
+      return {};
+    }],
+    "hub.pull": [["pos"], () => ({stock: D.stock.filter(x => x.status === "approved").map(x => ({...x, name: nameOf(x.sid)})), orders: D.porders.filter(o => o.status === "paid").map(o => ({...listOrder(o), mode: o.mode, paidAt: o.paidAt})), waiting: D.porders.filter(o => o.status === "waiting").map(listOrder),
+      expenses: D.expenses.filter(e => !e.void && now() - e.t < 45 * DAY).map(({id, t, amount, note, mode, sid}) => ({id, t, amount, note, mode, name: nameOf(sid)})), alerts: D.alerts.filter(a => a.status === "new").length, review: D.stock.filter(x => x.status === "review").length, voices: D.staff.filter(s => s.active && s.voice && s.voice.length).length})],
+    "hub.ack": [["pos"], p => { for (const id of p.stock || []) { const x = D.stock.find(x => x.id === id); if (x && x.status === "approved") x.status = "added"; } for (const x of p.orders || []) { const o = D.porders.find(o => o.id === x.id); if (o && o.status === "paid") { o.status = "done"; o.billNo = num(x.billNo); } } return {}; }],
+
+    // ---- camera ----
+    "cam.sync": [["camera"], () => { const s = D.settings; return {payWindow: s.payWindow, needItem: s.needItem, watching: D.watch.length, shop: D.hub.shop.name, now: now(), payments: D.hub.payments.filter(x => now() - x.t < 36e5).map(x => x.t), hub: D.hub.t}; }],
+    "cam.visit": [["camera"], p => { D.visits.push({t: now(), secs: num(p.secs), paid: !!p.paid}); return {}; }],
+    "cam.face": [["camera"], p => { const f = vec(p.face); if (!f) return {match: null}; let best = null, sc = 0; for (const w of D.watch) { const c = cosine(f, w.face); if (c > sc) { sc = c; best = w; } } if (!best || sc < D.settings.faceMatch) return {match: null, score: r2(sc)}; const quiet = best.last && now() - best.last < 6e5; if (!quiet) best.last = now(); return {match: best.id, score: r2(sc), quiet: !!quiet}; }],
+    "cam.alert": [["camera"], p => {
+      if (!["unpaid", "repeat"].includes(p.kind)) fail("Unknown alert"); const clips = (Array.isArray(p.clips) ? p.clips : []).filter(c => /^[a-f0-9]{8,64}$/.test(c)).slice(0, 6); if (!clips.length) fail("An alert needs a video clip");
+      const w = p.kind === "repeat" && D.watch.find(w => w.id === p.match); if (p.kind === "repeat" && !w) fail("Not on the watch list");
+      const a = {id: env.id(6), t: now(), kind: p.kind, note: str(p.note, 200), clips, face: p.kind === "unpaid" ? vec(p.face) : null, status: "new", seen: {}, first: w ? w.t : null, watch: w ? w.id : null}; D.alerts.push(a); return {id: a.id};
+    }],
+    "alert.list": [[...STAFF, "pos"], () => D.alerts.slice(-60).reverse().map(alertView)],
+    "alert.seen": [STAFF, (p, me) => { const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); a.seen[me.sid] = now(); return {}; }],
+    "alert.decide": [BOSS, (p, me) => {
+      const a = D.alerts.find(a => a.id === p.id) || fail("Not found", 404); if (a.status !== "new") fail("Already decided"); if (!a.seen[me.sid]) fail("Watch the clip first");
+      a.by = me.sid; a.decidedAt = now(); a.status = p.ok ? "confirmed" : "dismissed";
+      if (p.ok && a.kind === "unpaid" && a.face) D.watch.push({id: env.id(6), alert: a.id, face: a.face, t: a.t, until: now() + D.settings.faceDays * DAY});
+      if (!p.ok) { dropClips(a); if (a.kind === "repeat" && p.wrongPerson) D.watch = D.watch.filter(w => w.id !== a.watch); }
+      a.face = null; return {status: a.status, watching: D.watch.length};
+    }],
+    "watch.list": [OWNER, () => D.watch.map(w => ({id: w.id, t: w.t, until: w.until, alert: w.alert}))],
+    "watch.remove": [OWNER, p => { D.watch = D.watch.filter(w => w.id !== p.id); return {}; }],
+
+    // ---- reports and settings ----
+    report: [BOSS, p => {
+      const day = /^\d{4}-\d\d-\d\d$/.test(p.day || "") ? p.day : dayKey(now()), on = t => dayKey(t) === day, h = D.hub.days[day] || {sales: 0, bills: 0, cash: 0, upi: 0, card: 0, credit: 0, refunds: 0, items: [], waste: [], wasteValue: 0};
+      const exp = D.expenses.filter(e => !e.void && on(e.t)).map(e => ({...e, name: nameOf(e.sid)})), spent = r2(exp.reduce((a, e) => a + e.amount, 0)), v = D.visits.filter(v => on(v.t));
+      return {day, ...h, expenses: exp, spent, left: r2(h.sales - spent), visits: v.length, visitsPaid: v.filter(x => x.paid).length, alerts: D.alerts.filter(a => on(a.t)).length, stock: D.stock.filter(x => on(x.t)).length, hubAt: D.hub.t, review: D.stock.filter(x => x.status === "review").length, newAlerts: D.alerts.filter(a => a.status === "new").length};
+    }],
+    "set.get": [OWNER, () => ({...D.settings})],
+    "set.save": [OWNER, p => { const s = D.settings, lim = (k, a, b) => { if (p[k] != null) s[k] = Math.min(b, Math.max(a, num(p[k]))); }; if (p.lat != null && Math.abs(num(p.lat)) <= 90 && Math.abs(num(p.lng)) <= 180) { s.lat = num(p.lat); s.lng = num(p.lng); } lim("radius", 30, 2000); lim("grace", 0, 120); lim("faceDays", 1, 90); lim("payWindow", 15, 900); if (p.autoStock != null) s.autoStock = !!p.autoStock; if (p.needItem != null) s.needItem = !!p.needItem; return {...s}; }],
+  };
+
+  const READ = new Set(["status", "device.list", "staff.list", "voice.who", "voice.list", "att.me", "att.day", "exp.list", "stock.items", "stock.list", "partner.menu", "order.view", "order.mine", "order.list", "hub.pull", "cam.sync", "alert.list", "watch.list", "report", "set.get"]);
+  // Who may store or open a file (photos of bills, camera clips)
+  const canClip = (ctx, write) => { const r = whoIs(ctx).role; return write ? [...STAFF, "camera"].includes(r) : STAFF.includes(r); };
+  function clipFor(ctx, id) { const me = whoIs(ctx); if (!STAFF.includes(me.role)) return false; if (D.alerts.some(a => a.clips.includes(id))) return true; return D.stock.some(x => x.photo === id && (me.role !== "staff" || x.sid === me.sid)); }
+  function call(op, p, ctx = {}) {
+    const def = Object.prototype.hasOwnProperty.call(ops, op) && ops[op]; if (!def) fail("Unknown request", 404);
+    const me = whoIs(ctx); if (def[0] && !def[0].includes(me.role)) fail(me.role === "public" ? "Please sign in" : "Not allowed for " + me.role, me.role === "public" ? 401 : 403);
+    const swept = sweep();
+    try { const out = def[1](p || {}, me, ctx); if (swept || !READ.has(op)) env.save(D); return out === undefined ? {} : JSON.parse(JSON.stringify(out)); }
+    catch (e) { if (e.keep) env.save(D); throw e; }
+  }
+  return {call, role: ctx => whoIs(ctx).role, canClip, clipFor, data: D};
+}
+
+// ---- what we ask Claude (used by the server, or by the browser in the one-device demo) ----
+function aiRequest(kind, a) {
+  const obj = (props) => ({type: "object", additionalProperties: false, required: Object.keys(props), properties: props}), S = {type: "string"}, N = {type: "number"};
+  if (kind === "bill") return {schema: obj({supplier: S, total: N, items: {type: "array", items: obj({name: S, match: S, qty: N, unit: S, amount: N})}}), content: [
+    {type: "image", source: {type: "base64", media_type: "image/jpeg", data: a.image}},
+    {type: "text", text: `This is a photo of a supplier bill for an Indian restaurant. List every purchased line item.
+For each: name as printed, qty as a number, unit (kg, g, l, ml or pcs), and line amount in rupees (0 if not shown).
+"match" must be the exact name of the closest item from this stock list, or "" if none fits: ${a.items.map(i => `${i.name} (${i.unit})`).join(", ")}.
+Hindi/regional names count (e.g. pyaz = Onion). supplier = shop name on the bill, or "". total = grand total printed on the bill, or 0.`}]};
+  if (kind === "command") return {schema: obj({action: {type: "string", enum: ["stock_in", "stock_used", "stock_wasted", "stock_query", "expense", "order", "print_bill", "send_kot", "settle", "today_sales", "scan_bill", "unknown"]}, table: S, pay_mode: {type: "string", enum: ["cash", "upi", "card", ""]}, amount: N, note: S, lines: {type: "array", items: obj({name: S, qty: N, unit: S})}, reply: S}), content: [{type: "text", text:
+    `You turn a spoken command from ${a.customer ? "a customer ordering" : "staff"} at an Indian restaurant into a POS action. It may be in Hindi, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, Malayalam, English or a mix, in any script.
+Stock items (name [unit]): ${a.items.map(i => `${i.name} [${i.unit}]`).join("; ")}
+Menu dishes: ${a.menu.join("; ")}
+Rules: "name" must be copied exactly from the stock list (for stock actions) or the menu (for orders); use "" if nothing fits. "qty" is a number; "unit" is kg, g, l, ml, pcs or "" (for dishes). "table" is like "T3" for table 3, "TA" for takeaway/parcel, or "" if not said. stock_in = stock received or added, stock_used = used up, stock_wasted = spoiled or thrown away, stock_query = asking how much is left (put the item in lines). expense = money spent (milk, LPG, repairs): put rupees in "amount" and what it was for in "note"; otherwise amount 0 and note "". "reply" = a short confirmation of what you understood, in the same language and script the speaker used.${a.customer ? ' Only "order" or "unknown" are allowed.' : ""}
+Spoken: ${a.text}`}]};
+  throw new OpError("Unknown request");
+}
+const api = {createCore, OpError, aiRequest, cosine, metres, orderTotal, phone10, STAFF, DEVICES};
+if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BolCore = api;
+})(typeof self !== "undefined" ? self : globalThis);
+
+// Talks to the shared core: over the network when this page comes from a BolPOS server, otherwise inside this browser (demo on one device).
+const BP = (() => {
+  const LS = "bolpos_core"; let mode = "local", kind = "", tokenKey = "";
+  const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, put = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  // Demo mode only: keeps PINs from being readable at a glance. Real protection needs the server, which uses scrypt.
+  const weak = (t, s) => { let a = 0x811c9dc5, b = 5381; for (const c of s + "|" + t) { a = Math.imul(a ^ c.charCodeAt(0), 16777619); b = Math.imul(b, 33) ^ c.charCodeAt(0); } return (a >>> 0).toString(16) + (b >>> 0).toString(16); };
+  const localCore = () => BolCore.createCore({local: true, load: () => { try { return JSON.parse(get(LS)); } catch (e) { return null; } }, save: d => { try { localStorage.setItem(LS, JSON.stringify(d)); } catch (e) { throw new Error("This browser's storage is full"); } }, now: () => Date.now(), id: hex, hash: weak, delClip: id => idb("readwrite", s => s.delete(id)).catch(() => {})});
+  function idb(m, fn) { return new Promise((res, rej) => { const r = indexedDB.open("bolpos_clips", 1); r.onupgradeneeded = () => r.result.createObjectStore("c"); r.onerror = () => rej(r.error); r.onsuccess = () => { const t = r.result.transaction("c", m), q = fn(t.objectStore("c")); t.oncomplete = () => { r.result.close(); res(q && q.result); }; t.onerror = () => rej(t.error); }; }); }
+  const token = () => get(tokenKey), setToken = t => put(tokenKey, t);
+  async function init(k) {
+    kind = k;
+    try { const r = await fetch("api/ping", {cache: "no-store"}); const j = r.ok && await r.json(); if (j && j.bolpos) mode = "server"; } catch (e) {}
+    tokenKey = "bolpos_token_" + mode + "_" + k; return mode;
+  }
+  async function api(op, p = {}) {
+    if (mode === "local") return localCore().call(op, p, {token: token(), dev: kind});
+    let r; try { r = await fetch("api/op", {method: "POST", headers: {"content-type": "application/json", ...(token() ? {authorization: "Bearer " + token()} : {})}, body: JSON.stringify({op, p})}); } catch (e) { throw Object.assign(new Error("No connection to the server"), {offline: true}); }
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || "Server error " + r.status), {code: r.status}); return j;
+  }
+  async function putClip(blob) {
+    if (mode === "local") { const id = hex(12); await idb("readwrite", s => s.put(blob, id)); return id; }
+    const r = await fetch("api/clip", {method: "POST", headers: {"content-type": blob.type || "application/octet-stream", authorization: "Bearer " + token()}, body: blob}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Upload failed"); return j.id;
+  }
+  async function getClip(id) {
+    if (mode === "local") { const b = await idb("readonly", s => s.get(id)); if (!b) throw new Error("Clip not found"); return URL.createObjectURL(b); }
+    const r = await fetch("api/clip/" + id, {headers: {authorization: "Bearer " + token()}}); if (!r.ok) throw new Error("Clip not found"); return URL.createObjectURL(await r.blob());
+  }
+  // Reading bills and understanding other languages. On a server the key stays on the server.
+  const aiKey = () => { try { return JSON.parse(get("bolpos_v1")).settings.key || ""; } catch (e) { return ""; } };
+  const aiReady = () => mode === "server" ? BP.serverAI : !!aiKey();
+  async function ai(what, a) {
+    if (mode === "server") { const r = await fetch("api/ai", {method: "POST", headers: {"content-type": "application/json", authorization: "Bearer " + token()}, body: JSON.stringify({kind: what, a})}); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Could not reach the assistant"); return j; }
+    if (!aiKey()) throw new Error("Add your Claude API key in the billing screen's Settings first");
+    const q = BolCore.aiRequest(what, a);
+    const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {"content-type": "application/json", "x-api-key": aiKey(), "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"},
+      body: JSON.stringify({model: "claude-opus-5-5", max_tokens: 8000, output_config: {effort: "low", format: {type: "json_schema", schema: q.schema}}, messages: [{role: "user", content: q.content}]})});
+    const j = await r.json(); if (!r.ok) throw new Error((j.error && j.error.message) || "HTTP " + r.status); if (j.stop_reason !== "end_turn") throw new Error("could not finish reading");
+    return JSON.parse((j.content || []).filter(c => c.type === "text").map(c => c.text).join(""));
+  }
+  function shrink(file, max = 1600) {
+    return new Promise((res, rej) => { const img = new Image(); img.onerror = () => rej(new Error("That is not a photo")); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); c.toBlob(b => res(b), "image/jpeg", 0.85); }; img.src = URL.createObjectURL(file); });
+  }
+  const b64 = blob => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result.split(",")[1]); f.readAsDataURL(blob); });
+  function here() { return new Promise(res => { if (!navigator.geolocation) return res({}); navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy}), () => res({}), {enableHighAccuracy: true, timeout: 12000, maximumAge: 15000}); }); }
+
+  // ---- speech to text ----
+  const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Android Chrome repeats the whole sentence in each new result: keep the longest, don't append
+  function join(results) { const parts = []; for (const r of results) { const t = r[0].transcript.trim(); if (!t) continue; const prev = parts[parts.length - 1]; if (prev && t.toLowerCase().startsWith(prev.toLowerCase())) parts[parts.length - 1] = t; else if (prev && prev.toLowerCase().startsWith(t.toLowerCase())) continue; else parts.push(t); } return parts.join(" "); }
+  // one spoken sentence; stops after a pause. Returns a stop() function.
+  function listen({lang, onPart, onEnd, first = 7000, gap = 2200}) {
+    const R = SR(); if (!R) { onEnd("", "nospeech"); return () => {}; }
+    const rec = new R(); rec.lang = lang || "hi-IN"; rec.interimResults = true; rec.continuous = true; let text = "", err = "", q; const arm = ms => { clearTimeout(q); q = setTimeout(() => rec.stop(), ms); };
+    rec.onstart = () => arm(first); rec.onresult = e => { text = join(e.results); onPart && onPart(text); arm(gap); }; rec.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") err = e.error; }; rec.onend = () => { clearTimeout(q); onEnd(text.trim(), err); };
+    try { rec.start(); } catch (e) { onEnd("", "busy"); } return () => { try { rec.stop(); } catch (e) {} };
+  }
+  let talking = 0; const quiet = [];
+  function say(text, lang = "hi-IN") { return new Promise(res => { let done = false; const end = () => { if (!done) { done = true; talking--; res(); } }; talking++; try { const u = new SpeechSynthesisUtterance(text); u.lang = lang; const v = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-") === lang); if (v) u.voice = v; u.onend = u.onerror = end; speechSynthesis.cancel(); speechSynthesis.speak(u); setTimeout(end, 1500 + text.length * 110); } catch (e) { end(); } }); }
+
+  // ---- who is speaking: CAM++ speaker model, runs on the device ----
+  const MODELS = () => mode === "server" && BP.localModels ? {wasm: "models/speaker-embedding.wasm", spk: "models/campplus.onnx"} : {wasm: "https://cdn.jsdelivr.net/npm/@sherpaw/speaker-identification@0.3.0/dist/prebuilt/speaker-embedding.wasm", spk: "https://huggingface.co/moeru-ai/sherpaw-campplus-zh-en-advanced/resolve/5fc23543ac94200ae77514cf1c40596c5d70f6e8/install/bin/wasm/preload.data"};
+  let ext = null;
+  async function cached(url) { try { const c = await caches.open("bolpos-models"); let r = await c.match(url); if (!r) { r = await fetch(url); if (!r.ok) throw new Error("model " + r.status); await c.put(url, r.clone()); } return new Uint8Array(await r.arrayBuffer()); } catch (e) { const r = await fetch(url); if (!r.ok) throw new Error("Could not load the voice model"); return new Uint8Array(await r.arrayBuffer()); } }
+  const voiceModel = () => ext || (ext = (async () => { const u = MODELS(), [m, wasm, spk] = await Promise.all([import("./vendor/speaker.mjs"), cached(u.wasm), cached(u.spk)]); return m.makeExtractor(wasm, spk); })().catch(e => { ext = null; throw e; }));
+  // keeps only the parts of a recording where someone speaks
+  function trim(x, rate) { const n = Math.round(rate * 0.03), e = []; for (let i = 0; i + n <= x.length; i += n) { let s = 0; for (let j = i; j < i + n; j++) s += x[j] * x[j]; e.push(Math.sqrt(s / n)); } const top = [...e].sort((a, b) => b - a)[Math.floor(e.length * 0.1)] || 0, out = new Float32Array(x.length); let k = 0; e.forEach((v, i) => { if (v > Math.max(0.004, top * 0.12)) { out.set(x.subarray(i * n, i * n + n), k); k += n; } }); return out.slice(0, k); }
+  async function embed(samples, rate) { const x = trim(samples, rate); if (x.length < rate * 1) return null; return Array.from((await voiceModel()).extract(x, rate)); }
+  // records microphone sound next to speech recognition (some Android phones allow only one of the two)
+  async function record() {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: false, autoGainControl: true}}), ctx = new AudioContext(), src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0; let buf = [], len = 0; const max = ctx.sampleRate * 20;
+    node.onaudioprocess = e => { const d = new Float32Array(e.inputBuffer.getChannelData(0)); buf.push(d); len += d.length; while (len - buf[0].length > max) len -= buf.shift().length; }; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    const take = () => { const o = new Float32Array(len); let k = 0; for (const b of buf) { o.set(b, k); k += b.length; } return o; };
+    return {rate: ctx.sampleRate, clear: () => { buf = []; len = 0; }, take, stop: () => { const o = take(); stream.getTracks().forEach(t => t.stop()); ctx.close(); return o; }};
+  }
+  async function who(samples, rate) { const v = await embed(samples, rate); return v ? api("voice.who", {voice: v}) : {sid: null, score: 0}; }
+  return {init, api, ai, aiReady, serverAI: false, localModels: false, putClip, getClip, shrink, b64, here, listen, join, SR, say, talking: () => talking > 0, voiceModel, embed, record, who, token, setToken, get mode() { return mode; }};
+})();
+
+</script>
+<script>
 "use strict";
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -2553,7 +2930,7 @@ function demoData() {
     ing("Butter", "kg", 1.5, 0.5, "makhan"), ing("Potato", "kg", 10, 3, "aloo aaloo potatoes"),
     ing("Cheese slice", "pcs", 50, 15, "cheese"), ing("Maggi noodles", "pcs", 30, 10, "maggi noodles"),
     ing("Burger bun", "pcs", 24, 8, "bun buns"), ing("Oil", "l", 10, 3, "tel cooking oil"),
-    ing("Ice cream", "l", 4, 1, "icecream"),
+    ing("Ice cream", "l", 4, 1, "icecream"), ing("Cold drink bottle", "pcs", 48, 12, "coke pepsi"),
   ];
   const id = n => I.find(x => x.name === n).id;
   const item = (name, cat, price, recipe, aliases = "") => ({id: uid(), name, cat, price, gst: 5, aliases, recipe: recipe.map(([n, q]) => ({ing: id(n), qty: q}))});
@@ -2562,6 +2939,7 @@ function demoData() {
     item("Hot Coffee", "Beverages", 60, [["Milk", 0.15], ["Coffee powder", 0.008], ["Sugar", 0.01]], "coffee"),
     item("Cold Coffee", "Beverages", 110, [["Milk", 0.2], ["Coffee powder", 0.01], ["Sugar", 0.02], ["Ice cream", 0.05]], "cold coffee"),
     item("Fresh Lime Soda", "Beverages", 70, [["Sugar", 0.02]], "lime soda nimbu soda"),
+    item("Cold Drink", "Beverages", 40, [["Cold drink bottle", 1]], "coke pepsi thums up sprite thanda"),
     item("Veg Sandwich", "Snacks", 90, [["Bread", 2], ["Butter", 0.01], ["Tomato", 0.03], ["Onion", 0.02], ["Potato", 0.05]], "sandwich"),
     item("Cheese Grilled Sandwich", "Snacks", 130, [["Bread", 2], ["Butter", 0.015], ["Cheese slice", 2], ["Tomato", 0.03], ["Onion", 0.02]], "cheese sandwich grilled"),
     item("Paneer Tikka Sandwich", "Snacks", 150, [["Bread", 2], ["Butter", 0.015], ["Paneer", 0.06], ["Onion", 0.02]], "paneer sandwich"),
@@ -2581,12 +2959,14 @@ function demoData() {
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
 if (!S || !S.menu) S = demoData();
-function fixData(d) { for (const k of ["customers", "vendors", "shifts", "counts", "purchases", "log", "kots"]) if (!Array.isArray(d[k])) d[k] = []; if (d.settings.pin === undefined) d.settings.pin = ""; return d; }
+function fixData(d) { for (const k of ["customers", "vendors", "shifts", "counts", "purchases", "log", "kots", "expenses"]) if (!Array.isArray(d[k])) d[k] = []; if (d.settings.pin === undefined) d.settings.pin = ""; return d; }
 fixData(S);
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); localStorage.setItem("bolpos_cur", typeof curId === "string" ? curId : ""); } catch (e) { toast("Could not save: storage full or blocked"); } }
 const ingById = id => S.ingredients.find(i => i.id === id);
 const menuById = id => S.menu.find(m => m.id === id);
 
+// Understands spoken and typed commands in English, Hinglish and Hindi. Shared by the billing screen, the Partner and the staff apps.
+// Needs a global S = {menu, ingredients} and canMake(dish, qty).
 // ---------- units ----------
 const UNIT_ALIASES = {kg: "kg", kgs: "kg", kilo: "kg", kilos: "kg", kilogram: "kg", kilograms: "kg", kilogramme: "kg",
   g: "g", gm: "g", gms: "g", gram: "g", grams: "g", gramme: "g",
@@ -2683,10 +3063,13 @@ const HINDI_WORDS = {
   "नकद": "cash", "कैश": "cash", "यूपीआई": "upi", "कार्ड": "card", "पेमेंट": "payment", "भुगतान": "payment", "चुकता": "payment", "सेटल": "settle", "हो गया": "done",
   "बिक्री": "sales", "सेल": "sales", "कमाई": "sales", "कलेक्शन": "sales", "आज": "today", "और": "and", "तथा": "and",
   "चाय": "chai", "कॉफी": "coffee", "कॉफ़ी": "coffee", "सैंडविच": "sandwich", "बर्गर": "burger", "फ्राइज़": "fries", "फ्राइज": "fries", "मैगी": "maggi", "पाव भाजी": "pav bhaji", "पनीर": "paneer", "प्याज": "onion", "प्याज़": "onion", "टमाटर": "tomato", "दूध": "milk", "आलू": "potato", "चीनी": "sugar", "तेल": "oil", "मक्खन": "butter", "ब्रेड": "bread",
+  "चाहिए": "chahiye", "चाहिये": "chahiye", "कोल्ड ड्रिंक": "cold drink", "कोल्डड्रिंक": "cold drink", "कोल्ड": "cold", "ठंडा": "cold drink", "पानी": "water",
+  "रुपये": "rupees", "रुपए": "rupees", "रुपया": "rupees", "रूपये": "rupees", "रूपए": "rupees", "खर्चा": "kharcha", "खर्च": "kharcha", "एलपीजी": "lpg", "गैस": "gas",
   "स्कैन": "scan", "फोटो": "photo", "फ़ोटो": "photo"};
 const HINDI_KEYS = Object.keys(HINDI_WORDS).sort((a, b) => b.length - a.length);
 function wordsToNums(text) {
   text = text.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x966));
+  text = text.replace(/(\d+)\s*(?:hundred|sau|सौ)(?=\s|$)/g, (_, n) => n * 100).replace(/(\d+)\s*(?:thousand|hazaar|hazar|हज़ार|हजार)(?=\s|$)/g, (_, n) => n * 1000);
   for (const h of HINDI_KEYS) text = text.split(h).join(" " + HINDI_WORDS[h] + " ");
   const toks = text.split(/\s+/).filter(Boolean), out = [];
   for (let i = 0; i < toks.length; i++) {
@@ -2695,7 +3078,8 @@ function wordsToNums(text) {
       // "to"/"too"/"for"/"do" only count as numbers when followed by something that looks like a quantity target
       if (["to", "too", "for", "do", "sat", "che"].includes(t) && (!next || /^(the|a|me|my|you|it|is|and)$/.test(next))) { out.push(t); continue; }
       let v = NUMW[t];
-      if (next === "hundred" || next === "sau") { v *= 100; i++; }
+      if (["hundred", "sau", "सौ"].includes(next)) { v *= 100; i++; const x = NUMW[toks[i+1]]; if (x >= 10 && x < 100 && !["to", "too", "for"].includes(toks[i+1])) { v += x; i++; } }
+      else if (["thousand", "hazaar", "hazar", "हज़ार", "हजार"].includes(next)) { v *= 1000; i++; }
       else if (v >= 20 && v < 100 && v % 10 === 0 && toks[i+1] in NUMW && NUMW[toks[i+1]] < 10 && NUMW[toks[i+1]] >= 1) { v += NUMW[toks[i+1]]; i++; }
       if (["and", "aur"].includes(toks[i+1]) && ["half", "aadha"].includes(toks[i+2])) { v += 0.5; i += 2; }
       out.push(String(v));
@@ -2751,6 +3135,7 @@ function parseCommand(raw) {
   if (/\b(sales|sale|bikri|kamai|collection|galla)\b/.test(t) && !/\b(add|received)\b/.test(t)) return {...res, type: "sales"};
   const payM = t.match(/\b(cash|upi|card|gpay|phonepe|paytm|online)\b/);
   if (/\b(settle|payment|paid|pay|done|close bill|chukta)\b/.test(t) && payM && tbl0) return {...res, type: "settle", table: "T" + tbl0[1], mode: payM[1] === "cash" ? "cash" : payM[1] === "card" ? "card" : "upi"};
+  const ex = parseExpense(t); if (ex && !tbl0) return {...res, type: "expense", ...ex};
   // bill / kot commands
   let tbl = t.match(/\b(?:table|tabel|tebal|t)\s*(?:number|no)?\s*(\d+)\b/);
   const isTake = /\b(takeaway|take away|parcel|packing|pack)\b/.test(t);
@@ -2796,23 +3181,45 @@ function stockLines(body) {
   }).filter(l => l.heard);
 }
 
+// "doodh 200 rupaye", "LPG 1100 cash diya", "kharcha 50 auto" -> {amount, note, mode}
+function parseExpense(t) {
+  const cue = /\b(rupees?|rupay|rupaye|rupiya|rupaiya|rs|inr|kharcha|kharch|expense|spent)\b/; if (!cue.test(t)) return null;
+  const m = t.match(/\b(\d+(?:\.\d+)?)\s*(?:rupees?|rupay|rupaye|rupiya|rupaiya|rs|inr)\b/) || t.match(/\b(?:rs|inr|rupees?)\s*(\d+(?:\.\d+)?)\b/) || t.match(/\b(\d+(?:\.\d+)?)\b(?!\s*(?:kg|kilo|kilos|l|litre|litres|liter|liters|g|gram|grams|ml|pcs|piece|pieces|packet|packets|dozen|cylinder|cylinders)\b)/);
+  if (!m || !(+m[1] > 0)) return null;
+  const note = t.replace(m[0], " ").replace(cue, " ").replace(/\b(rupees?|rupay|rupaye|rs|inr|kharcha|kharch|expense|spent|cash|upi|nakad|die|diya|diye|di|liya|laya|laye|aaya|paid|payment|pay|received|add|for|on|of|to|in|the|and|aur|liye|vaste|today|aaj|i|main|maine|hum|humne)\b/g, " ").replace(/\s+/g, " ").trim();
+  return {amount: +m[1], note, mode: /\b(upi|gpay|phonepe|paytm|online)\b/.test(t) ? "upi" : "cash"};
+}
+// What a customer says at the Partner is always an order, never a command.
+function parseCustomer(raw) {
+  const t = String(raw).replace(/(मुझे|हमें|हमको|मुझको|दे दो|दे दीजिए|दे दीजिये|दीजिए|दीजिये|देना|प्लीज़|प्लीज|भैया|भाई|और हाँ|करना है|कर दो)/g, " ").replace(/\b(please|plz|give me|i want|i would like|i'd like|can i have|can i get|get me|mujhe|humein|hame|de do|dedo|dijiye|dena|bhaiya|ek plate|some)\b/gi, m => /plate/i.test(m) ? "1" : " ");
+  const c = parseCommand("parcel " + t + " chahiye"); if (c.type !== "order") return {raw, lines: []};
+  return {raw, lines: c.lines.filter(l => l.heard || l.item || l.out)};
+}
+
 const RULE_LANGS = ["en-IN", "hi-IN"];
 function confident(c) {
-  if (["bill", "kot", "scan", "sales", "settle"].includes(c.type)) return true;
+  if (["bill", "kot", "scan", "sales", "settle", "expense"].includes(c.type)) return true;
   if (c.type === "query") return !!c.ing;
   if (c.type === "stock") return c.lines.length > 0 && c.lines.every(l => l.ing);
   if (c.type === "order") return c.lines.length > 0 && c.lines.every(l => l.item || l.out);
   return false;
 }
-async function runCommand(raw) {
+async function runCommand(raw, whoP) {
   const lang = S.settings.lang || "en-IN";
-  let c = RULE_LANGS.includes(lang) || !S.settings.key ? parseCommand(raw) : {raw, type: null};
-  if (!confident(c) && S.settings.key && S.settings.ai !== false) {
+  let c = RULE_LANGS.includes(lang) || !BP.aiReady() ? parseCommand(raw) : {raw, type: null};
+  if (!confident(c) && BP.aiReady() && S.settings.ai !== false) {
     toast("🧠 Understanding…", 8000);
     try { c = await aiCommand(raw); } catch (e) { toast("Couldn't reach Claude: " + e.message, 4000); }
   }
+  if (whoP) { c.who = await whoP; BP.api("voice.log", {sid: c.who && c.who.sid, how: "voice", score: c.who ? c.who.score : 0, text: raw}).catch(() => {}); if (c.who) toast("🎙 " + c.who.name, 2000); }
   doCommand(c);
 }
+const confirmExpense = c => {
+  BP.api("staff.list").catch(() => []).then(staff => { const sid = c.who ? c.who.sid : "";
+    window._saveExp = async () => { const s = $("#ex_who").value; try { await BP.api("exp.add", {sid: s || undefined, how: s && s === sid ? "voice" : "picked", src: "voice", amount: +$("#ex_amt").value, note: $("#ex_note").value, mode: $("#ex_mode").value}); closeOv(); toast("Expense recorded"); say(TX().done); hubSync(); } catch (e) { toast(e.message); } };
+    openOv(`<div id="heard">"${esc(c.raw)}"</div><h2>Record expense</h2><div class="row"><label class="grow">For<br><input id="ex_note" value="${esc(c.note)}" style="width:100%"></label><label>₹<br><input id="ex_amt" type="number" step="any" value="${c.amount}" style="width:110px"></label><label>Paid by<br><select id="ex_mode">${["cash", "upi", "bank"].map(m => `<option ${m === c.mode ? "selected" : ""}>${m}</option>`).join("")}</select></label><label>Who<br><select id="ex_who"><option value="">Not known</option>${staff.map(s => `<option value="${s.id}" ${s.id === sid ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label></div>
+      <div class="row" style="margin-top:12px"><button class="ok" onclick="_saveExp()">Record</button><button onclick="closeOv()">Cancel</button></div>`); });
+};
 const T_HI = {left: "बचा है", done: "हो गया", which: "माफ़ कीजिए, कौन सा सामान?", notCaught: "माफ़ कीजिए, समझ नहीं आया", sales: (a, n) => `आज की बिक्री ${a} रुपये, ${n} बिल`};
 const T_EN = {left: "left", done: "Done", which: "Sorry, which item?", notCaught: "Sorry, I did not catch that", sales: (a, n) => `Today's sales ${a} rupees from ${n} bills`};
 const TX = () => (S.settings.lang || "en-IN") === "en-IN" ? T_EN : T_HI;
@@ -2837,29 +3244,11 @@ function doCommand(c) {
   if (c.type === "scan") { go("inventory"); scanBill(); return; }
   if (c.type === "stock") return confirmStock(c);
   if (c.type === "order") return confirmOrder(c);
+  if (c.type === "expense") return confirmExpense(c);
   say(TX().notCaught); showHeard(raw || "", "I didn't understand that. Try: \"5 kilo pyaz aaya\", \"table 3 do chai\", \"paneer kitna bacha\".");
 }
 // Claude turns a command in any Indian language into the same structured command
-async function aiCommand(raw) {
-  const ings = S.ingredients.map(i => `${i.name} [${i.unit}]`).join("; "), menu = S.menu.map(m => m.name).join("; ");
-  const schema = {type: "object", additionalProperties: false, required: ["action", "table", "pay_mode", "lines", "reply"], properties: {
-    action: {type: "string", enum: ["stock_in", "stock_used", "stock_wasted", "stock_query", "order", "print_bill", "send_kot", "settle", "today_sales", "scan_bill", "unknown"]},
-    table: {type: "string"}, pay_mode: {type: "string", enum: ["cash", "upi", "card", ""]},
-    lines: {type: "array", items: {type: "object", additionalProperties: false, required: ["name", "qty", "unit"], properties: {name: {type: "string"}, qty: {type: "number"}, unit: {type: "string"}}}},
-    reply: {type: "string"}}};
-  const prompt = `You turn a spoken command from staff at an Indian restaurant into a POS action. The command may be in Hindi, Marathi, Gujarati, Punjabi, Bengali, Tamil, Telugu, Kannada, Malayalam, English or a mix, in any script.
-Stock items (name [unit]): ${ings}
-Menu dishes: ${menu}
-Rules: "name" must be copied exactly from the stock list (for stock actions) or the menu (for orders); use "" if nothing fits. "qty" is a number; "unit" is kg, g, l, ml, pcs or "" (for dishes). "table" is like "T3" for table 3, "TA" for takeaway/parcel, or "" if not said. stock_in = stock received or added, stock_used = used up, stock_wasted = spoiled or thrown away, stock_query = asking how much is left (put the item in lines). "reply" = a short confirmation of what you understood, in the same language and script the speaker used.
-Command: ${raw}`;
-  const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {"content-type": "application/json", "x-api-key": S.settings.key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"},
-    body: JSON.stringify({model: "claude-opus-5-5", max_tokens: 2000, output_config: {effort: "low", format: {type: "json_schema", schema}}, messages: [{role: "user", content: prompt}]})});
-  const j = await r.json();
-  if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
-  if (j.stop_reason === "refusal") throw new Error("declined");
-  const txt = (j.content || []).filter(x => x.type === "text").map(x => x.text).join("");
-  return aiToCommand(raw, JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)));
-}
+async function aiCommand(raw) { return aiToCommand(raw, await BP.ai("command", {text: raw, items: S.ingredients, menu: S.menu.map(m => m.name)})); }
 function aiToCommand(raw, a) {
   const findIng = n => S.ingredients.find(i => i.name.toLowerCase() === String(n).toLowerCase()) || (n && bestMatch(n, S.ingredients).score >= 0.7 ? bestMatch(n, S.ingredients).item : null);
   const findMenu = n => S.menu.find(m => m.name.toLowerCase() === String(n).toLowerCase()) || (n && bestMatch(n, S.menu).score >= 0.7 ? bestMatch(n, S.menu).item : null);
@@ -2874,6 +3263,7 @@ function aiToCommand(raw, a) {
   if (a.action === "print_bill") return {...base, type: "bill", table};
   if (a.action === "send_kot") return {...base, type: "kot", table};
   if (a.action === "settle") return {...base, type: table && table !== "NEW_TAKEAWAY" && a.pay_mode ? "settle" : null, table, mode: a.pay_mode};
+  if (a.action === "expense") return {...base, type: a.amount > 0 ? "expense" : null, amount: a.amount, note: a.note, mode: a.pay_mode === "upi" ? "upi" : "cash"};
   if (a.action === "today_sales") return {...base, type: "sales"};
   if (a.action === "scan_bill") return {...base, type: "scan"};
   return {...base, type: null};
@@ -2884,7 +3274,7 @@ function confirmStock(c) {
   const ok = c.lines.filter(l => l.ing && l.qty > 0);
   if (!ok.length) { say("Sorry, I did not catch the item"); return showHeard(c.raw, "I could not match any stock item. Try: \"add 5 kg onions\"."); }
   const apply = () => {
-    for (const l of ok) changeStock(l.ing, c.sign * l.qty, c.reason + " (voice)");
+    for (const l of ok) changeStock(l.ing, c.sign * l.qty, c.reason + " (voice" + (c.who ? ": " + c.who.name : "") + ")");
     save(); renderAll();
     const msg = ok.map(l => `${c.sign > 0 ? "+" : "−"}${fmtQty(l.qty)} ${l.ing.unit} ${l.ing.name}`).join(", ");
     toast("Stock updated: " + msg); say(c.say || (TX().done + ". " + ok.map(l => `${l.ing.name} ${fmtQty(l.ing.stock)} ${l.ing.unit}`).join(", ")));
@@ -2941,10 +3331,12 @@ function startMic() {
   rec = new SR(); rec.lang = S.settings.lang || "en-IN"; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
   let finalText = "", quiet = null;
   const arm = ms => { clearTimeout(quiet); quiet = setTimeout(() => rec.stop(), ms); };
+  // voice ID runs next to speech recognition, only when someone has taught Partner their voice
+  let sound = null; if (hubVoices > 0) BP.record().then(r => { sound = r; if (!listening) sound.stop(); }).catch(() => {});
   rec.onstart = () => { listening = true; $("#micBtn").classList.add("live"); toast("Listening… say the whole order, tap 🎤 again when done", 8000); arm(7000); };
   rec.onresult = e => { finalText = joinResults(e.results); toast("🎤 " + finalText, 8000); arm(2500); };
   rec.onerror = e => { if (e.error !== "no-speech" && e.error !== "aborted") toast(e.error === "not-allowed" ? "Microphone permission blocked. Allow it in the browser." : "Voice error: " + e.error, 4000); };
-  rec.onend = () => { clearTimeout(quiet); listening = false; $("#micBtn").classList.remove("live"); if (finalText.trim()) runCommand(finalText); else toast("Didn't hear anything", 1500); };
+  rec.onend = () => { clearTimeout(quiet); listening = false; $("#micBtn").classList.remove("live"); const snd = sound && sound.stop(); if (finalText.trim()) runCommand(finalText, snd ? BP.who(snd, sound.rate).then(w => w.sid ? w : null).catch(() => null) : null); else toast("Didn't hear anything", 1500); };
   rec.start();
 }
 
@@ -2973,7 +3365,7 @@ function selectOrder(table) {
 }
 function newTakeaway() {
   const today = dayKey(Date.now());
-  let n = S.orders.filter(o => o.table.startsWith("TA") && dayKey(o.created) === today).length + 1;
+  let n = S.orders.filter(o => o.table.startsWith("TA") && !o.pid && dayKey(o.created) === today).length + 1;
   while (openOrderFor("TA" + n)) n++;
   const o = {id: uid(), table: "TA" + n, items: [], status: "open", created: Date.now(), discount: 0};
   S.orders.push(o); curId = o.id; save(); renderBilling();
@@ -3054,7 +3446,8 @@ function settle(mode, extra = {}) {
   const use = {};
   for (const l of o.items) { const m = menuById(l.mid); if (!m) continue; for (const r of m.recipe || []) use[r.ing] = (use[r.ing] || 0) + r.qty * l.qty; }
   for (const [id, q] of Object.entries(use)) { const ing = ingById(id); if (ing) changeStock(ing, -q, "Bill #" + o.billNo); }
-  for (const k of S.kots) if (k.oid === o.id) k.done = true;
+  if (!extra.partner) for (const k of S.kots) if (k.oid === o.id) k.done = true;
+  if (extra.partner) return o;
   curId = null; save(); closeOv(); renderAll();
   const low = Object.keys(use).map(ingById).filter(i => i && i.stock <= i.low);
   toast(`Bill #${o.billNo} settled · ${rs(T.grand)} ${mode.toUpperCase()}` + (low.length ? ` · Low stock: ${low.map(i => i.name).join(", ")}` : ""), 4000);
@@ -3159,7 +3552,7 @@ function renderKitchen() {
     <ul style="padding-left:18px;margin:8px 0">${k.items.map(i => `<li><b>${i.qty}</b> × ${esc(i.name)}</li>`).join("")}</ul>
     ${k.done ? "" : `<button class="ok" onclick="kotDone(${k.no})">Ready</button>`}</div>`).join("") || `<p class="mute">No pending kitchen orders.</p>`;
 }
-function kotDone(no) { const k = S.kots.find(k => k.no === no); if (k) k.done = true; save(); renderKitchen(); }
+function kotDone(no) { const k = S.kots.find(k => k.no === no); if (k) { k.done = true; k.doneAt = Date.now(); const o = S.orders.find(o => o.id === k.oid); if (o && o.pid) BP.api("order.ready", {id: o.pid}).catch(() => {}); } save(); renderKitchen(); }
 $("#showDone").addEventListener("change", renderKitchen);
 
 // ---------- render: inventory ----------
@@ -3234,7 +3627,7 @@ function scanBill() {
    <div class="row" style="margin-top:12px"><button onclick="reviewPurchase({supplier:'',items:[]})">Enter manually instead</button><button onclick="closeOv()">Cancel</button></div>`);
   $("#billFile").onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    if (!S.settings.key) { $("#scanStatus").innerHTML = `Add your Claude API key in Settings first, or use "Enter manually".`; return; }
+    if (!BP.aiReady()) { $("#scanStatus").innerHTML = `Add your Claude API key in Settings first, or use "Enter manually".`; return; }
     $("#scanStatus").textContent = "Reading the bill… (about 10–20 seconds)";
     try { const data = await readBillImage(f); reviewPurchase(data); }
     catch (err) { $("#scanStatus").innerHTML = `<span style="color:var(--bad)">Could not read the bill: ${esc(err.message)}</span>`; }
@@ -3250,29 +3643,7 @@ function shrinkImage(file, max = 1600) {
     }; img.onerror = () => rej(new Error("not an image")); img.src = URL.createObjectURL(file);
   });
 }
-async function readBillImage(file) {
-  const b64 = await shrinkImage(file);
-  const names = S.ingredients.map(i => `${i.name} (${i.unit})`).join(", ");
-  const schema = {type: "object", additionalProperties: false, required: ["supplier", "items"], properties: {
-    supplier: {type: "string"}, items: {type: "array", items: {type: "object", additionalProperties: false, required: ["name", "match", "qty", "unit", "amount"],
-      properties: {name: {type: "string"}, match: {type: "string"}, qty: {type: "number"}, unit: {type: "string"}, amount: {type: "number"}}}}}};
-  const body = {
-    model: "claude-opus-5-5", max_tokens: 4000, output_config: {effort: "low", format: {type: "json_schema", schema}},
-    messages: [{role: "user", content: [
-      {type: "image", source: {type: "base64", media_type: "image/jpeg", data: b64}},
-      {type: "text", text: `This is a photo of a supplier bill for an Indian restaurant. List every purchased line item.
-For each: name as printed, qty as a number, unit (kg, g, l, ml or pcs), and line amount in rupees (0 if not shown).
-"match" must be the exact name of the closest item from this stock list, or "" if none fits: ${names}.
-Hindi/regional names count (e.g. pyaz = Onion). supplier = shop name on the bill, or "".`}]}]};
-  const r = await fetch("https://api.anthropic.com/v1/messages", {method: "POST", headers: {
-    "content-type": "application/json", "x-api-key": S.settings.key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true"}, body: JSON.stringify(body)});
-  const j = await r.json();
-  if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
-  if (j.stop_reason === "refusal") throw new Error("the request was declined");
-  const txt = (j.content || []).filter(c => c.type === "text").map(c => c.text).join("");
-  const data = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1));
-  return data;
-}
+async function readBillImage(file) { return BP.ai("bill", {image: await shrinkImage(file), items: S.ingredients}); }
 function reviewPurchase(data) {
   window._pur = {supplier: data.supplier || "", rows: (data.items || []).map(it => {
     let ing = S.ingredients.find(i => i.name.toLowerCase() === String(it.match || "").toLowerCase()) || null;
@@ -3373,7 +3744,7 @@ function renderReports() {
   const gross = bills.reduce((a, o) => a + o.total, 0), refunds = bills.reduce((a, o) => a + (o.refunds || []).reduce((x, r) => x + r.amount, 0), 0);
   const tax = bills.reduce((a, o) => a + (o.tot ? o.tot.cgst + o.tot.sgst : 0), 0);
   const low = S.ingredients.filter(i => i.stock <= i.low);
-  $("#stats").innerHTML = [["Net sales", rs(gross - refunds)], ["Bills", bills.length], ["Avg bill", rs(bills.length ? gross / bills.length : 0)], ["Cash", rs(by.cash)], ["UPI", rs(by.upi)], ["Card", rs(by.card)], ["On khata", rs(by.credit)], ["Refunds", rs(refunds)], ["GST collected", rs(tax)], ["Low stock items", low.length]]
+  $("#stats").innerHTML = [["Net sales", rs(gross - refunds)], ["Bills", bills.length], ["Avg bill", rs(bills.length ? gross / bills.length : 0)], ["Cash", rs(by.cash)], ["UPI", rs(by.upi)], ["Card", rs(by.card)], ["On khata", rs(by.credit)], ["Refunds", rs(refunds)], ["Expenses", rs(S.expenses.filter(e => dayKey(e.t) === d).reduce((a, e) => a + e.amount, 0))], ["GST collected", rs(tax)], ["Low stock items", low.length]]
     .map(([k, v]) => `<div class="stat"><div class="mute">${k}</div><div class="big">${v}</div></div>`).join("");
   const items = {};
   for (const o of bills) for (const l of o.items) { items[l.name] = items[l.name] || {q: 0, a: 0}; items[l.name].q += l.qty; items[l.name].a += l.qty * l.price; }
@@ -3382,6 +3753,8 @@ function renderReports() {
   $("#billList").innerHTML = `<tr><th>Bill</th><th>Time</th><th>Table</th><th>Paid by</th><th class="n">Total</th><th></th></tr>` + bills.map(o => { const rf = (o.refunds || []).reduce((x, r) => x + r.amount, 0);
     return `<tr><td>#${o.billNo}</td><td>${timeStr(o.paidAt)}</td><td>${esc(tableLabel(o.table))}</td><td>${esc(payLabel(o))}</td><td class="n">${rs(o.total)}${rf ? `<div style="color:var(--bad)">refunded ${rs(rf)}</div>` : ""}</td>
     <td class="n"><button onclick="reprint('${o.id}')">Reprint</button> ${rf < o.total ? `<button class="bad" onclick="refundDialog('${o.id}')">Refund</button>` : ""}</td></tr>`; }).join("");
+  const ex = S.expenses.filter(e => dayKey(e.t) === d);
+  $("#expTable").innerHTML = ex.map(e => `<tr><td>${esc(e.note)}</td><td class="mute">${esc(e.name || "")} · ${timeStr(e.t)}</td><td class="mute">${esc(e.mode)}</td><td class="n">${rs(e.amount)}</td></tr>`).join("") + (ex.length ? `<tr><td colspan="3"><b>Total</b></td><td class="n"><b>${rs(ex.reduce((a, e) => a + e.amount, 0))}</b></td></tr>` : `<tr><td class="mute">No expenses on this day. Say "doodh 200 rupaye" or use the staff app.</td></tr>`);
   // wastage
   const w = {};
   for (const l of S.log) if (dayKey(l.t) === d && /^Wastage/.test(l.reason)) { w[l.ing] = (w[l.ing] || 0) - l.delta; }
@@ -3428,6 +3801,7 @@ function expectedCash() {
   for (const o of S.orders) for (const r of o.refunds || []) if (r.t >= sh.start && r.mode === "cash") cash -= r.amount;
   for (const c of S.customers) for (const e of c.entries) if (e.t >= sh.start && e.mode === "cash") cash -= e.amount; // receipts are negative entries
   for (const v of S.vendors) for (const p of v.payments) if (p.t >= sh.start && p.mode === "cash") cash -= p.amount;
+  for (const e of S.expenses) if (e.t >= sh.start && e.mode === "cash") cash -= e.amount;
   return r2(cash);
 }
 function startShiftDialog() {
@@ -3435,7 +3809,7 @@ function startShiftDialog() {
     <div class="row" style="margin-top:12px"><button class="p" onclick="S.shift={start:Date.now(),opening:+$('#sh_open').value||0};save();closeOv();renderAll()">Start</button><button onclick="closeOv()">Cancel</button></div>`);
 }
 function closeShiftDialog() {
-  openOv(`<h2>Close shift</h2><p>Expected cash in drawer: <b>${rs(expectedCash())}</b></p><p class="mute">Opening cash, plus cash bills, plus khata cash received, minus cash refunds and cash paid to vendors.</p>
+  openOv(`<h2>Close shift</h2><p>Expected cash in drawer: <b>${rs(expectedCash())}</b></p><p class="mute">Opening cash, plus cash bills, plus khata cash received, minus cash refunds, cash expenses and cash paid to vendors.</p>
     <div class="row"><label>Counted cash ₹<br><input id="sh_count" type="number" step="any" style="width:140px"></label><label class="grow">Note<br><input id="sh_note" style="width:100%"></label></div>
     <div class="row" style="margin-top:12px"><button class="p" onclick="closeShift()">Close shift</button><button onclick="closeOv()">Cancel</button></div>`);
 }
@@ -3632,8 +4006,8 @@ function renderDisplay(kind) {
   if (kind === "token") {
     const today = dayKey(Date.now()), ta = S.orders.filter(o => o.table.startsWith("TA") && dayKey(o.created) === today && o.status !== "cancelled" && o.items.length);
     const kotsFor = o => S.kots.filter(k => k.oid === o.id);
-    const ready = ta.filter(o => { const k = kotsFor(o); return k.length && k.every(x => x.done); }).filter(o => o.status === "open" || Date.now() - (o.paidAt || 0) < 10 * 60e3);
-    const prep = ta.filter(o => o.status === "open" && kotsFor(o).some(x => !x.done));
+    const ready = ta.filter(o => { const k = kotsFor(o); return k.length && k.every(x => x.done); }).filter(o => o.status === "open" || Date.now() - Math.max(o.paidAt || 0, ...kotsFor(o).map(k => k.doneAt || 0)) < 10 * 60e3);
+    const prep = ta.filter(o => (o.status === "open" || o.pid) && kotsFor(o).some(x => !x.done));
     $("#display").innerHTML = `<div class="tok"><div><h2>Preparing</h2><div class="nums">${prep.map(o => `<span>${esc(o.table.slice(2))}</span>`).join("") || "–"}</div></div>
       <div class="ready"><h2>Ready, please collect</h2><div class="nums">${ready.map(o => `<span>${esc(o.table.slice(2))}</span>`).join("") || "–"}</div></div></div>`;
   } else {
@@ -3646,6 +4020,62 @@ function renderDisplay(kind) {
       ${link ? `<div class="qr"><img src="${qrImg(link, 7)}"><p>Scan with any UPI app</p></div>` : ""}</div>`;
   }
 }
+// ---------- hub: this screen is the one place that writes bills and stock ----------
+let hubVoices = 0, hubInfo = {waiting: [], alerts: 0, review: 0}, hubSent = "", hubSentAt = 0, hubBusy = false;
+function hubDay(d) {
+  const bills = S.orders.filter(o => o.status === "paid" && dayKey(o.paidAt) === d), by = {cash: 0, upi: 0, card: 0, credit: 0}, items = {}, waste = {};
+  for (const o of bills) { const p = payParts(o); for (const k in p) by[k] = r2((by[k] || 0) + p[k]); for (const l of o.items) { const x = items[l.name] = items[l.name] || {name: l.name, qty: 0, amount: 0}; x.qty += l.qty; x.amount = r2(x.amount + l.qty * l.price); } }
+  for (const l of S.log) if (dayKey(l.t) === d && /^Wastage/.test(l.reason)) { const i = ingById(l.ing), up = unitPrice(l.ing) || 0, x = waste[l.ing] = waste[l.ing] || {name: i ? i.name : "?", unit: i ? i.unit : "", qty: 0, value: 0}; x.qty = Math.round((x.qty - l.delta) * 1000) / 1000; x.value = r2(x.qty * up); }
+  const gross = bills.reduce((a, o) => a + o.total, 0), refunds = bills.reduce((a, o) => a + (o.refunds || []).reduce((x, r) => x + r.amount, 0), 0), w = Object.values(waste);
+  return {sales: r2(gross - refunds), bills: bills.length, ...by, refunds, items: Object.values(items).sort((a, b) => b.amount - a.amount), waste: w, wasteValue: r2(w.reduce((a, x) => a + x.value, 0))};
+}
+function lastBuy(id) { let rate = 0, usual = 0, n = 0; for (const p of S.purchases) for (const r of p.rows) if (r.ing === id && r.qty > 0) { if (!rate && r.amount > 0) rate = r.amount / r.qty; if (n++ < 10) usual = Math.max(usual, r.qty); } return {rate, usual}; }
+function hubState() {
+  const s = S.settings, now = Date.now(), days = {}; for (const t of [now, now - 864e5]) days[dayKey(t)] = hubDay(dayKey(t));
+  return {shop: {name: s.name, upi: s.upi, incl: s.incl}, menu: S.menu.map(m => ({id: m.id, name: m.name, cat: m.cat, price: m.price, gst: m.gst, aliases: m.aliases, off: !canMake(m)})), ingredients: S.ingredients.map(i => ({id: i.id, name: i.name, unit: i.unit, aliases: i.aliases, stock: i.stock, low: i.low, ...lastBuy(i.id)})), days, payments: S.orders.filter(o => o.status === "paid" && now - o.paidAt < 36e5).map(o => ({t: o.paidAt, billNo: o.billNo}))};
+}
+// Applies what the Partner and the apps sent. Every entry carries its id, so nothing is ever added twice.
+function applyPartnerOrder(p) {
+  let o = S.orders.find(o => o.pid === p.id); if (o) return o;
+  o = {id: uid(), pid: p.id, table: "TA" + p.token, created: p.t, discount: 0, status: "open", items: p.lines.map(l => ({mid: l.mid, name: l.name, price: l.price, gst: l.gst, qty: l.qty, kot: 0})), customer: p.customer, partnerNo: p.no}; S.orders.push(o);
+  const keep = curId; curId = o.id; try { settle(p.mode, {partner: true}); } finally { curId = keep; } o.paidAt = p.paidAt;
+  const k = S.kots.find(k => k.oid === o.id); if (k) printHTML(`<div class="c"><b>KOT #${k.no}</b><br><b style="font-size:22px">${esc(p.token)}</b><br>${timeStr(k.t)}</div><hr><table>${k.items.map(i => `<tr><td style="font-size:15px"><b>${i.qty} × ${esc(i.name)}</b></td></tr>`).join("")}</table><hr>`);
+  return o;
+}
+function applyStock(x) {
+  if (S.purchases.some(p => p.sid === x.id)) return; const by = x.name ? " by " + x.name : "";
+  const rows = x.lines.filter(l => ingById(l.ing) && l.qty > 0); for (const l of rows) changeStock(ingById(l.ing), l.qty, (x.supplier ? "Supplier bill: " + x.supplier : "Purchase") + by, {exp: l.exp, cost: l.amount ? l.amount / l.qty : null});
+  S.purchases.unshift({sid: x.id, t: Date.now(), supplier: x.supplier, rows, amount: x.amount});
+  if (x.supplier && !x.cash) { let v = S.vendors.find(v => v.name.toLowerCase() === x.supplier.toLowerCase()); if (!v) { v = {id: uid(), name: x.supplier, phone: "", dues: 0, payments: []}; S.vendors.push(v); } v.dues = r2(v.dues + x.amount); v.last = Date.now(); }
+}
+async function hubSync() {
+  if (hubBusy) return; hubBusy = true;
+  try {
+    const h = await BP.api("hub.pull"); let changed = false; const acks = {stock: [], orders: []};
+    for (const p of h.orders) { const o = applyPartnerOrder(p); acks.orders.push({id: p.id, billNo: o.billNo}); changed = true; }
+    for (const x of h.stock) { applyStock(x); acks.stock.push(x.id); changed = true; }
+    if (JSON.stringify(h.expenses) !== JSON.stringify(S.expenses)) { S.expenses = h.expenses; changed = true; }
+    if (changed) save(); if (acks.stock.length || acks.orders.length) await BP.api("hub.ack", acks); // saved here first, then confirmed
+    if (h.alerts > hubInfo.alerts) toast("🎥 New camera alert. Open the manager or owner app.", 6000);
+    const before = JSON.stringify(hubInfo); hubInfo = {waiting: h.waiting, alerts: h.alerts, review: h.review}; hubVoices = h.voices; if (changed) { if (!$("#ov").classList.contains("on")) renderAll(); } if (before !== JSON.stringify(hubInfo)) renderPartner();
+    const st = hubState(), js = JSON.stringify(st); if (js !== hubSent || Date.now() - hubSentAt > 3e4) { await BP.api("hub.push", st); hubSent = js; hubSentAt = Date.now(); }
+    hubSync.err = "";
+  } catch (e) { if (hubSync.err !== e.message) { hubSync.err = e.message; toast("Partner link: " + e.message, 4000); } } finally { hubBusy = false; }
+}
+function renderPartner() {
+  const w = hubInfo.waiting;
+  $("#partnerBox").innerHTML = (w.length ? `<div class="card" style="border-color:#f59e0b;background:#fffbeb"><b>Partner orders waiting for payment</b><table>${w.map(o => `<tr><td><b>#${o.no}</b>${o.parentNo ? ` <span class="mute">add-on to #${o.parentNo}</span>` : ""}<div class="mute">${o.lines.map(l => l.qty + " × " + esc(l.name)).join(", ")}</div></td><td class="n"><b>${rs(o.total)}</b></td><td>${o.pay === "cash" ? `<span class="tag">Cash</span>` : o.customer ? `<span class="tag okk">UPI</span> <span class="mute">${esc(o.customer.name)} · ${esc(o.customer.phone)}<br>${esc(o.ref)}</span>` : ""}</td><td class="n"><button class="ok" onclick="partnerPaid('${o.id}','cash')">Paid in Cash</button> ${o.customer ? `<button class="ok" onclick="partnerPaid('${o.id}','upi')">UPI received</button> ` : ""}<button class="bad" onclick="partnerCancel('${o.id}')">Cancel</button></td></tr>`).join("")}</table></div>` : "")
+    + (hubInfo.alerts || hubInfo.review ? `<div class="row" style="margin-bottom:10px">${hubInfo.alerts ? `<span class="tag low">🎥 ${hubInfo.alerts} camera alert(s) to check</span>` : ""}${hubInfo.review ? `<span class="tag low">📦 ${hubInfo.review} stock entry(s) to approve</span>` : ""}<a href="manager.html" target="_blank">Open manager app</a></div>` : "");
+}
+async function partnerPaid(id, mode) { try { const o = await BP.api("order.paid", {id, mode}); toast(`Order #${o.no} paid · token ${o.token}`, 4000); await hubSync(); } catch (e) { toast(e.message, 4000); } }
+async function partnerCancel(id) { try { await BP.api("order.cancel", {id}); await hubSync(); } catch (e) { toast(e.message, 4000); } }
+function pairHub() { return new Promise(res => { openOv(`<h2>Pair this billing screen</h2><p class="mute">Open <a href="owner.html" target="_blank">the owner app</a>, go to Settings, press "Billing screen" and type the code here. Use one billing screen per shop.</p><input id="pc" maxlength="8" style="font-size:22px;letter-spacing:4px"><div class="row" style="margin-top:12px"><button class="p" id="pcGo">Pair</button><button onclick="closeOv()">Later</button></div>`); $("#pcGo").onclick = async () => { try { const r = await BP.api("device.pair", {code: $("#pc").value}); BP.setToken(r.token); closeOv(); toast("Paired"); res(); } catch (e) { toast(e.message); } }; }); }
+async function startHub() {
+  await BP.init("pos");
+  if (BP.mode === "server") { const p = await (await fetch("api/ping")).json(); BP.serverAI = p.ai; BP.localModels = p.models; $("#modeNote").textContent = "Connected to the BolPOS server. Phones and the Partner share this shop's data."; if ((await BP.api("status")).role !== "pos") await pairHub(); }
+  else $("#modeNote").textContent = "Demo mode: these pages share data only inside this browser. To use separate phones and a Partner device, run the BolPOS server (see README).";
+  hubSync(); setInterval(hubSync, 2500);
+}
 // ---------- nav ----------
 function go(v) {
   document.querySelectorAll(".view").forEach(x => x.classList.toggle("on", x.id === "v-" + v));
@@ -3655,7 +4085,7 @@ function go(v) {
 $("#nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
 $("#micBtn").onclick = startMic;
 $("#micLang").value = S.settings.lang || "en-IN";
-$("#micLang").onchange = e => { S.settings.lang = e.target.value; save(); renderSettings(); if (!RULE_LANGS.includes(e.target.value) && !S.settings.key) toast("Add a Claude API key in Settings to use this language", 4000); };
+$("#micLang").onchange = e => { S.settings.lang = e.target.value; save(); renderSettings(); if (!RULE_LANGS.includes(e.target.value) && !BP.aiReady()) toast("Add a Claude API key in Settings to use this language", 4000); };
 function renderAll() { renderBilling(); renderKitchen(); renderPrep(); renderInventory(); renderExpiry(); renderMenu(); renderKhata(); renderReports(); renderSettings(); }
 $("#repDate").value = dayKey(Date.now());
 const DISPLAY = ["#token", "#customer"].includes(location.hash) ? location.hash.slice(1) : null;
@@ -3663,7 +4093,7 @@ if (DISPLAY) {
   document.body.classList.add("display");
   const refresh = () => { try { S = fixData(JSON.parse(localStorage.getItem(KEY))); } catch (e) {} renderDisplay(DISPLAY); };
   window.addEventListener("storage", refresh); setInterval(refresh, 5000); refresh();
-} else renderAll();
+} else { renderAll(); startHub().catch(e => toast(e.message)); }
 window.addEventListener("hashchange", () => { if (["#token", "#customer"].includes(location.hash) !== !!DISPLAY || (DISPLAY && location.hash !== "#" + DISPLAY)) location.reload(); });
 </script>
 </body>
