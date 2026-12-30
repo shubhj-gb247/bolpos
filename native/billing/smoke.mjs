@@ -1,0 +1,35 @@
+// Opens the built Windows app and takes one order from start to payment.
+// node smoke.mjs <bolpos-billing.exe> <screenshot.png>   (needs playwright-core)
+import {spawn} from "node:child_process";
+import {existsSync} from "node:fs";
+import path from "node:path";
+import {chromium} from "playwright-core";
+
+const [exe, shot] = process.argv.slice(2);
+const app = spawn(path.resolve(exe), {env: {...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222"}});
+let page;
+try {
+  let browser;
+  for (let i = 0; !browser; i++) {
+    if (app.exitCode !== null) throw new Error(`The app closed by itself with code ${app.exitCode}`);
+    try { browser = await chromium.connectOverCDP("http://127.0.0.1:9222"); } catch (e) { if (i > 30) throw e; await new Promise(r => setTimeout(r, 1000)); }
+  }
+  page = browser.contexts()[0].pages()[0] ?? await browser.contexts()[0].waitForEvent("page");
+  page.setDefaultTimeout(20000);
+  await page.getByLabel("Type an order").fill("टेबल 4 पर दो मसाला चाय, 1 sandwich aur 1 paneer tikka");
+  await page.getByRole("button", {name: "Add", exact: true}).click();
+  await page.locator(".total", {hasText: "₹389"}).waitFor();
+  await page.screenshot({path: shot});
+  await page.getByRole("button", {name: "Cash", exact: true}).click();
+  await page.getByRole("button", {name: "Received"}).click();
+  await page.getByText("Paid by Cash. Thank you!").waitFor();
+  const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");
+  if (!existsSync(db)) throw new Error("No database at " + db);
+  console.log("Order taken, paid and saved");
+} catch (e) {
+  await page?.screenshot({path: shot}).catch(() => {});
+  throw e;
+} finally {
+  app.kill();
+}
+process.exit(0);

@@ -17,6 +17,9 @@ The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigo
 
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
+## Windows
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
 - GST split into CGST and SGST, menu prices with or without GST, round-off to the rupee.
