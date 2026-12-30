@@ -26,7 +26,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           mkdir -p "$RUNNER_TEMP/bin"
           curl -fsSL -o "$RUNNER_TEMP/trunk.zip" https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-pc-windows-msvc.zip
-          unzip -q "$RUNNER_TEMP/trunk.zip" -d "$RUNNER_TEMP/bin"
+          (cd "$RUNNER_TEMP" && "$SYSTEMROOT/System32/tar.exe" -xf trunk.zip -C bin)
           cygpath -w "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - run: cargo test --locked
       - name: Build the installer
