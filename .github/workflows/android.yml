@@ -39,7 +39,11 @@ jobs:
           echo '{"private": true, "scripts": {"tauri": "tauri"}}' > package.json # Gradle calls "npm run tauri"
           tauri android init --ci
           tauri icon icons/icon.png
-          tauri android build --apk --target aarch64
+          # From target 37 on, Android 17 blocks the local network until the person allows it. The app does not ask for that yet.
+          sed -i 's/targetSdk = [0-9]*/targetSdk = 36/' gen/android/app/build.gradle.kts
+          grep 'targetSdk = 36' gen/android/app/build.gradle.kts
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | head -1)
+          tauri android build --apk --target aarch64 --config "{\"version\":\"$v\"}"
       - name: Build the relay for any 64-bit Linux server
         run: cargo build --locked --release -p bolpos-relay --target x86_64-unknown-linux-musl
       - name: Collect
