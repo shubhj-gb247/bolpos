@@ -130,7 +130,7 @@ pub(crate) fn all(db: &Connection) -> Result<Vec<Ingredient>> {
     Ok(all)
 }
 
-fn one(db: &Connection, id: i64) -> Result<Ingredient> {
+pub(crate) fn one(db: &Connection, id: i64) -> Result<Ingredient> {
     match all(db)?.into_iter().find(|i| i.id == id) {
         Some(i) => Ok(i),
         None => say("That ingredient was not found"),

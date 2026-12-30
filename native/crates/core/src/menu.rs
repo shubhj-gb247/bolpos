@@ -8,9 +8,9 @@ impl Shop {
         let mut recipes = self.db.prepare("SELECT ing, qty FROM recipe WHERE item = ? ORDER BY rowid")?;
         let mut dishes = self
             .db
-            .prepare("SELECT id, name, cat, price, gst, aliases, off FROM menu WHERE NOT gone ORDER BY id")?
+            .prepare("SELECT id, name, cat, price, gst, aliases, off, COALESCE((SELECT code FROM dish_codes WHERE item = menu.id), '') FROM menu WHERE NOT gone ORDER BY id")?
             .query_map([], |r| {
-                Ok(Dish { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)?, gst: r.get(4)?, aliases: r.get(5)?, off: r.get(6)?, recipe: vec![] })
+                Ok(Dish { id: r.get(0)?, name: r.get(1)?, cat: r.get(2)?, price: r.get(3)?, gst: r.get(4)?, aliases: r.get(5)?, off: r.get(6)?, barcode: r.get(7)?, recipe: vec![] })
             })?
             .collect::<rusqlite::Result<Vec<Dish>>>()?;
         for d in &mut dishes {
@@ -32,6 +32,7 @@ impl Shop {
                 }
             }
             tx.execute("UPDATE menu SET aliases = ?, off = ? WHERE id = ?", params![aliases.join(", "), d.off, id])?;
+            crate::barcode::set_dish(tx, id, &d.barcode)?;
             tx.execute("DELETE FROM recipe WHERE item = ?", [id])?;
             for (ing, qty) in &d.recipe {
                 if *qty <= 0 {

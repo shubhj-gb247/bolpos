@@ -1,4 +1,4 @@
-// Opens the built Windows app and takes one typed order to payment, one spoken order, and one through Partner.
+// Opens the built Windows app and takes one typed order to payment, one spoken order, and one through Partner to the token display.
 // node smoke.mjs <bolpos-billing.exe> <screenshot.png>   (needs playwright-core)
 import {execFileSync, spawn} from "node:child_process";
 import {copyFileSync, existsSync, writeFileSync} from "node:fs";
@@ -38,8 +38,9 @@ try {
 
   // A customer at Partner: "Hey Partner, do samose aur ek masala chai dena", cash, then the token.
   await page.getByRole("button", {name: "Settings"}).click();
+  await page.getByRole("button", {name: /Second screens/}).click();
   const opened = browser.contexts()[0].waitForEvent("page");
-  await page.getByRole("button", {name: /Open Partner/}).click();
+  await page.getByRole("button", {name: "Open Partner"}).click();
   const partner = await opened;
   partner.setDefaultTimeout(60000);
   say("partner.wav");
@@ -56,10 +57,16 @@ try {
   await page.getByRole("button", {name: "Paid in Cash"}).click();
   await page.getByText("TOKEN P1").waitFor();
   await partner.locator(".token", {hasText: "P1"}).waitFor();
+  await page.getByRole("button", {name: "Done"}).click();
+  await page.getByRole("button", {name: "Settings"}).click();
+  await page.getByRole("button", {name: /Second screens/}).click();
+  const board = browser.contexts()[0].waitForEvent("page");
+  await page.getByRole("button", {name: "Open Token display"}).click();
+  await (await board).getByText("P1", {exact: true}).waitFor({timeout: 60000});
   await partner.screenshot({path: shot});
   const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");
   if (!existsSync(db)) throw new Error("No database at " + db);
-  console.log("Typed order paid and saved, spoken order understood, Partner gave a token");
+  console.log("Typed order paid and saved, spoken order understood, Partner gave a token, the token display shows it");
 } catch (e) {
   // Show what was really on the screen: the page if we reached it, otherwise the whole desktop.
   const last = page?.context().pages().at(-1);

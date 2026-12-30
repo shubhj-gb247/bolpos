@@ -7,6 +7,7 @@ mod menu;
 mod partner;
 mod printing;
 mod report;
+mod screens;
 mod shift;
 mod stock;
 
@@ -104,6 +105,10 @@ enum Sheet {
     CloseShift(OpenShift),
     Import,
     Expense,
+    /// The second screens that are open.
+    Screens(Vec<String>),
+    /// Packs with a barcode, and what they can go into.
+    Scan(Vec<Ingredient>),
     /// The settings, and the printers installed on this computer.
     Printer(Settings, Vec<String>),
     Slips(Vec<Slip>),
@@ -277,11 +282,13 @@ fn main() {
     console_error_panic_hook::set_once();
     // The webview's own right-click menu (Back, Reload) has no place on a till.
     std::mem::forget(window_event_listener(leptos::ev::contextmenu, |e| e.prevent_default()));
-    // Set by the app when it opens the customer's window.
-    if js_sys::Reflect::has(&window(), &"BOLPOS_PARTNER".into()).unwrap_or(false) {
-        leptos::mount::mount_to_body(partner::PartnerScreen);
-    } else {
-        leptos::mount::mount_to_body(Billing);
+    // Set by the app when it opens a second screen.
+    match js_sys::Reflect::get(&window(), &"BOLPOS_SCREEN".into()).ok().and_then(|s| s.as_string()).as_deref() {
+        Some("partner") => screens::second(|| view! { <partner::PartnerScreen touch=false /> }),
+        Some("kiosk") => screens::second(|| view! { <partner::PartnerScreen touch=true /> }),
+        Some("tokens") => screens::second(screens::TokenScreen),
+        Some("customer") => screens::second(screens::CustomerScreen),
+        _ => leptos::mount::mount_to_body(Billing),
     }
 }
 
@@ -297,6 +304,17 @@ fn Billing() -> impl IntoView {
     });
     // The category on screen can disappear when the menu is changed.
     let shown = Memo::new(move |_| cat.with(|c| if cats.with(|all| all.contains(c)) { c.clone() } else { String::new() }));
+    screens::follow(app);
+    // A barcode scanner types like a keyboard, whatever was touched last.
+    let keys = window_event_listener(leptos::ev::keydown, move |e| {
+        let typing = document().active_element().is_some_and(|a| matches!(a.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"));
+        if app.page.get_untracked() == Page::Billing && app.sheet.with_untracked(Option::is_none) && !typing && !e.ctrl_key() && !e.alt_key() && e.key().chars().count() == 1 && e.key() != " " {
+            if let Some(say) = document().get_element_by_id("say").and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok()) {
+                let _ = say.focus();
+            }
+        }
+    });
+    on_cleanup(move || keys.remove());
     let text = RwSignal::new(String::new());
     let run = move |e: SubmitEvent| {
         e.prevent_default();
@@ -492,6 +510,8 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Dues(v) => buy::dues_sheet(app, v).into_any(),
                     Sheet::Order(v) => buy::order_sheet(app, v).into_any(),
                     Sheet::Delivery(p) => buy::delivery_sheet(app, p).into_any(),
+                    Sheet::Screens(open) => screens::sheet(app, open).into_any(),
+                    Sheet::Scan(all) => stock::scan_sheet(app, all).into_any(),
                     Sheet::Expense => report::expense_sheet(app).into_any(),
                     Sheet::Printer(s, names) => printing::printer_sheet(app, s, names).into_any(),
                     Sheet::Import => import_sheet(app).into_any(),
@@ -510,6 +530,7 @@ fn sheet_error(app: App) -> impl IntoView {
 }
 
 fn load_qr(app: App, qr: RwSignal<Option<Option<Qr>>>, key: String, amount: Paise) {
+    screens::show_customer(key.clone(), Some(amount));
     spawn_local(async move {
         match call::<Option<Qr>>("upi_qr", QrFor { key, amount }).await {
             Ok(q) => { qr.try_set(Some(q)); }
@@ -635,12 +656,7 @@ fn settings_sheet(app: App, s: Settings) -> impl IntoView {
                     app.sheet.set(Some(Sheet::Printer(s, names)));
                 });
             }>"Printer"</button>
-            <button type="button" class="link" on:click=move |_| spawn_local(async move {
-                match call::<()>("open_partner", Nothing {}).await {
-                    Ok(()) => app.sheet.set(None),
-                    Err(e) => app.note.set((e, true)),
-                }
-            })>"Open Partner, the customer's screen"</button>
+            <button type="button" class="link" on:click=move |_| screens::ask(app)>"Second screens: Partner, kiosk, tokens, customer"</button>
             <button type="button" class="link" on:click=move |_| app.sheet.set(Some(Sheet::Import))>"Bring in data from the web app"</button>
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button>"Save"</button></div>

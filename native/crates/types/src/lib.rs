@@ -37,6 +37,9 @@ pub struct Dish {
     /// Other names staff say, with commas between them.
     pub aliases: String,
     pub off: bool,
+    /// Empty when it has none.
+    #[serde(default)]
+    pub barcode: String,
     /// (ingredient, thousandths of its unit for one plate)
     pub recipe: Vec<(i64, i64)>,
 }
@@ -145,6 +148,32 @@ pub struct PartnerOrder {
     pub paid: bool,
     /// Every dish is made.
     pub ready: bool,
+}
+
+/// The token display.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Tokens {
+    pub preparing: Vec<String>,
+    /// The newest first.
+    pub ready: Vec<String>,
+}
+
+/// What the customer sees of the bill at the counter.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CustomerView {
+    pub order: Option<Order>,
+    pub qr: Option<Qr>,
+    /// A bill that was paid a moment ago.
+    pub paid: Option<Paise>,
+}
+
+/// What one pack with a barcode holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pack {
+    pub ing: i64,
+    pub name: String,
+    pub unit: String,
+    pub qty: i64,
 }
 
 /// One line of a delivery.

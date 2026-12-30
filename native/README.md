@@ -22,7 +22,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.7.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.8.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.
@@ -44,12 +44,20 @@ Every pull request that touches `native` builds a Windows installer. Open the ru
 - Kitchen: tickets with waiting time and a Ready button, plates to expect today (average of the same weekday in the last 4 weeks) and what to buy for them. It is a page in this app; a second screen in the kitchen needs sync, which is not built yet.
 - Report by day: sales, how it was paid, GST, discounts, refunds, dishes, wastage and expenses. Cash expenses come off what the drawer should hold.
 - Thermal printing on 58 mm or 80 mm paper, on an installed or network printer (Settings, Printer). Slips are sent as pictures, so Hindi prints on any ESC/POS printer. Without a printer chosen, Print opens the system print window. No real printer has been tried yet.
+- Barcodes: a scanner that types like a keyboard adds a bottle or packet to the open bill, once its barcode is on the dish (Menu page). On the Stock page, Scan packs adds one pack for each scan. A new barcode is asked about once.
 - Typed orders in English, Hinglish or Hindi: `table 4 do masala chai, 1 sandwich`, `parcel 2 samose`, `टेबल 4 पर दो चाय`. If one word is not understood, nothing is added.
 - Spoken orders with the microphone button, see below.
 - Every tap is saved at once, so open orders come back after a crash or power cut. The file is `~/.local/share/in.bolpos.billing/bolpos.db`.
 
+## Second screens
+Settings, Second screens opens and closes them. Each fills a monitor that no other BolPOS window uses, or opens in a window. F11 or Escape switches between the two. They run on the same computer as billing and close with it.
+- Partner, see below.
+- Kiosk: the same steps as Partner, but by touching the menu, with no microphone.
+- Token display: takeaways the kitchen is working on, and those ready in the last 15 minutes. It follows the Ready button on the Kitchen page.
+- Customer display: the bill that is open on the billing page, the UPI QR while it is being paid, and a thank you.
+
 ## Partner
-The customer's screen, opened from Settings. It uses this computer's microphone and opens full screen on a second monitor when there is one.
+It uses this computer's microphone.
 - It listens all the time, on this computer only, and drops everything that does not start with "Hey Partner" or follow a press of its button. The billing microphone button goes first when both want to listen.
 - The spoken order is shown with − and +, then "cash" or "UPI" is said or pressed. A slip marked NOT PAID YET is printed if a printer is chosen.
 - For UPI the name and mobile number are saved before the QR appears. The QR has the exact amount.

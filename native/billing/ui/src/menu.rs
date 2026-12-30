@@ -125,6 +125,7 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
     book.dishes.iter().for_each(|d| if !cats.contains(&d.cat) { cats.push(d.cat.clone()) });
     let ings = RwSignal::new(book.ingredients);
 
+    let code = RwSignal::new(d.barcode.clone());
     let (name, cat, aliases) = (RwSignal::new(d.name.clone()), RwSignal::new(d.cat), RwSignal::new(d.aliases));
     let price = RwSignal::new(if id == 0 { String::new() } else { plain(d.price, 2) });
     let gst = RwSignal::new(d.gst.to_string());
@@ -160,7 +161,7 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
             Ok(r) => r,
             Err(e) => return bad(e),
         };
-        let dish = Dish { id, name: name.get(), cat: cat.get(), price, gst: gst.get().parse().unwrap_or(5), aliases: aliases.get(), off, recipe };
+        let dish = Dish { id, name: name.get(), cat: cat.get(), price, gst: gst.get().parse().unwrap_or(5), aliases: aliases.get(), off, barcode: code.get(), recipe };
         app.act("save_dish", SaveDish { dish }, |_| ());
     };
     view! {
@@ -176,6 +177,7 @@ pub fn dish_sheet(app: App, d: Dish, book: MenuBook) -> impl IntoView {
                 </select></label>
             </div>
             <label for="m_alias">"Other names staff say, with commas"<input id="m_alias" autocomplete="off" placeholder="dosa, डोसा" bind:value=aliases /></label>
+            <label for="m_code">"Barcode, for bottles and packets (scan it here)"<input id="m_code" inputmode="numeric" autocomplete="off" bind:value=code on:keydown=move |e| if e.key() == "Enter" { e.prevent_default() } /></label>
             <h3>"Recipe for one plate"</h3>
             {part_rows(rows, ings)}
             <Show when=move || !making.get() fallback=move || view! {

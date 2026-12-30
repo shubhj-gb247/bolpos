@@ -1,4 +1,5 @@
 //! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
+mod barcode;
 mod bills;
 mod buy;
 mod command;
@@ -8,6 +9,7 @@ mod kitchen;
 mod menu;
 mod money;
 mod partner;
+mod screens;
 mod report;
 mod seed;
 mod shift;
@@ -62,7 +64,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 7 {
+        if version > 8 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -99,6 +101,10 @@ impl Shop {
         if version < 7 {
             tx.execute_batch(include_str!("v7.sql"))?;
             tx.execute_batch("PRAGMA user_version = 7")?;
+        }
+        if version < 8 {
+            tx.execute_batch(include_str!("v8.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 8")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -185,6 +191,12 @@ impl Shop {
     /// Runs a typed order. `current` is used when no table is named.
     pub fn run(&mut self, text: &str, current: &str) -> Result<Outcome> {
         self.act(|tx| {
+            let code = text.trim();
+            if barcode::is_code(code) {
+                let Some((id, name)) = barcode::dish(tx, code)? else { return say(format!("No dish has the barcode {code}. Add it on the Menu page, with Edit")) };
+                let cmd = command::Command { items: vec![(id, 1)], ..Default::default() };
+                return carry_out(tx, &cmd, current, |place| format!("1 × {name} added to {place}"));
+            }
             let cmd = command::parse(text, &menu_names(tx)?).map_err(Error::Say)?;
             let plates: i64 = cmd.items.iter().map(|(_, q)| q).sum();
             carry_out(tx, &cmd, current, |place| if plates > 0 { format!("{plates} added to {place}") } else { place.into() })

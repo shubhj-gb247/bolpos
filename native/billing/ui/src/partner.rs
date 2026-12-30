@@ -6,6 +6,8 @@ use std::collections::HashSet;
 #[derive(Clone, PartialEq)]
 enum Step {
     Home,
+    /// Choosing dishes by touch.
+    Menu,
     Order,
     /// Name and number, before the UPI QR.
     Details(PartnerOrder),
@@ -43,6 +45,10 @@ fn now() -> f64 {
 #[derive(Clone, Copy)]
 struct Partner {
     app: App,
+    /// The kiosk: no microphone and no voice, only the menu.
+    touch: bool,
+    /// Orders from this screen whose token was not shown yet.
+    mine: RwSignal<HashSet<i64>>,
     step: RwSignal<Step>,
     cart: RwSignal<Vec<(i64, i64)>>,
     price: RwSignal<Order>,
@@ -79,6 +85,9 @@ impl Partner {
 
     /// Says it aloud if this computer has a voice for the language, and does not listen to itself meanwhile.
     fn say(self, hindi: String, english: String) {
+        if self.touch {
+            return;
+        }
         let en = self.english.get_untracked();
         // Some webviews on Linux cannot speak at all.
         let Some(synth) = window().speech_synthesis().ok().filter(|s| s.is_object()) else { return };
@@ -187,6 +196,7 @@ impl Partner {
                     self.refresh().await;
                     let id = out.open.and_then(|i| i.parse::<i64>().ok());
                     if let Some(o) = self.orders.get_untracked().into_iter().find(|o| Some(o.id) == id) {
+                        self.mine.update(|m| { m.insert(o.id); });
                         self.cart.set(vec![]);
                         if cash {
                             let amount = rupees(o.total);
@@ -218,10 +228,12 @@ impl Partner {
 }
 
 #[component]
-pub fn PartnerScreen() -> impl IntoView {
+pub fn PartnerScreen(touch: bool) -> impl IntoView {
     let app = App::new();
     let p = Partner {
         app,
+        touch,
+        mine: RwSignal::new(HashSet::new()),
         step: RwSignal::new(Step::Home),
         cart: RwSignal::new(vec![]),
         price: RwSignal::new(Order::default()),
@@ -246,6 +258,9 @@ pub fn PartnerScreen() -> impl IntoView {
     });
     // Always listening, on this computer only. Without "Hey Partner" the words are dropped.
     spawn_local(async move {
+        if touch {
+            return;
+        }
         loop {
             if app.voice.get_untracked() == Voice::Missing || p.speaking.get_untracked() || matches!(p.step.get_untracked(), Step::Details(_)) {
                 pause(300).await;
@@ -264,7 +279,6 @@ pub fn PartnerScreen() -> impl IntoView {
     // Payments marked at the counter, and going back to the start when the customer has left.
     spawn_local(async move {
         p.refresh().await;
-        let mut told: HashSet<i64> = p.orders.with_untracked(|all| all.iter().filter(|o| o.paid).map(|o| o.id).collect());
         loop {
             pause(1500).await;
             if let Ok(s) = call::<State>("state", Nothing {}).await {
@@ -278,7 +292,7 @@ pub fn PartnerScreen() -> impl IntoView {
             for o in all.iter().filter(|o| o.paid) {
                 // Someone may be ordering just then: their screen is left alone, and the token comes after it.
                 let free = matches!(&step, Step::Home | Step::Token(_)) || matches!(&step, Step::Pay(x, _) if x.id == o.id);
-                if free && told.insert(o.id) {
+                if free && p.mine.try_update(|m| m.remove(&o.id)).unwrap_or(false) {
                     p.say(format!("पेमेंट मिल गया। आपका टोकन {} है", o.key), format!("Payment received. Your token is {}", o.key));
                     p.go(Step::Token(o.clone()));
                 }
@@ -288,7 +302,7 @@ pub fn PartnerScreen() -> impl IntoView {
             }
             let quiet = (now() - p.touched.get_untracked()) / 1000.0;
             match p.step.get_untracked() {
-                Step::Order if quiet > 75.0 => p.home(),
+                Step::Order | Step::Menu if quiet > 75.0 => p.home(),
                 Step::Details(o) if quiet > 120.0 => p.cancel(o.id),
                 Step::Pay(_, None) if quiet > 40.0 => p.home(),
                 Step::Pay(_, Some(_)) if quiet > 240.0 => p.home(),
@@ -301,9 +315,11 @@ pub fn PartnerScreen() -> impl IntoView {
     let listening = move || p.called.get() > 0.0 && !p.speaking.get();
     let ready = move || p.orders.with(|all| all.iter().filter(|o| o.ready).map(|o| o.key.clone()).collect::<Vec<_>>());
     let making = move || p.orders.with(|all| all.iter().filter(|o| o.paid && !o.ready).map(|o| o.key.clone()).collect::<Vec<_>>());
+    let picking = Memo::new(move |_| p.step.with(|s| *s == Step::Menu));
     view! {
+        <Show when=move || !picking.get() fallback=move || menu_view(p)>
         <div class="partner">
-            <section class="left" class:live=listening>
+            <section class="left" class:live=listening class:still=touch>
                 <div class="shop"><b>{move || app.state.with(|s| s.settings.name.clone())}</b>
                     <button on:click=move |_| p.english.update(|e| *e = !*e)>{move || if p.english.get() { "हिन्दी" } else { "English" }}</button></div>
                 <div class="wave" aria-hidden="true">{[28, 62, 104, 74, 126, 90, 48, 82, 36].map(|h| view! { <i style:height=format!("{h}px")></i> }).collect_view()}</div>
@@ -316,6 +332,7 @@ pub fn PartnerScreen() -> impl IntoView {
             <main on:pointerdown=move |_| p.touched.set(now())>
                 {move || match p.step.get() {
                     Step::Home => home_view(p).into_any(),
+                    Step::Menu => ().into_any(), // fills the whole window, see above
                     Step::Order => order_view(p).into_any(),
                     Step::Details(o) => details_view(p, o).into_any(),
                     Step::Pay(o, qr) => pay_view(p, o, qr).into_any(),
@@ -324,11 +341,71 @@ pub fn PartnerScreen() -> impl IntoView {
                 <Show when=move || p.problem.with(|e| !e.is_empty())><p class="bad" role="alert">{move || p.problem.get()}</p></Show>
             </main>
         </div>
+        </Show>
+    }
+}
+
+/// Dishes to touch, with what is chosen so far at the bottom.
+fn menu_view(p: Partner) -> impl IntoView {
+    let app = p.app;
+    let cat = RwSignal::new(String::new());
+    let cats = Memo::new(move |_| {
+        let mut out = vec![String::new()];
+        app.state.with(|s| s.menu.iter().filter(|m| !m.off).for_each(|m| if !out.contains(&m.cat) { out.push(m.cat.clone()) }));
+        out
+    });
+    let plates = move || p.cart.with(|c| c.iter().map(|x| x.1).sum::<i64>());
+    view! {
+        <div class="choose" on:pointerdown=move |_| p.touched.set(now())>
+            <div class="cats">
+                <For each=move || cats.get() key=|c| c.clone() let:c>
+                    {
+                        let (name, pick) = (c.clone(), c.clone());
+                        view! { <button class:on=move || cat.with(|x| *x == c) on:click=move |_| cat.set(pick.clone())>{move || if name.is_empty() { p.t("सब", "All").to_owned() } else { name.clone() }}</button> }
+                    }
+                </For>
+                <button class="last" on:click=move |_| p.english.update(|e| *e = !*e)>{move || if p.english.get() { "हिन्दी" } else { "English" }}</button>
+            </div>
+            <div class="menu">
+                <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && cat.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone(), m.out) let:m>
+                    {
+                        let id = m.id;
+                        let qty = Memo::new(move |_| p.cart.with(|c| c.iter().find(|x| x.0 == id).map_or(0, |x| x.1)));
+                        let has = move || qty.get() > 0;
+                        view! {
+                            <button class:has=has class:out=m.out disabled=m.out on:click=move |_| p.cart.update(|c| match c.iter_mut().find(|x| x.0 == id) {
+                                Some(x) => x.1 = (x.1 + 1).min(99),
+                                None => c.push((id, 1)),
+                            })>
+                                <b>{m.name}</b>
+                                <span>{move || if m.out { p.t("अभी नहीं है", "Not available").to_owned() } else { rupees(m.price) }}<Show when=has><i>{qty}</i></Show></span>
+                            </button>
+                        }
+                    }
+                </For>
+            </div>
+            <div class="chosen">
+                <button class="plain" on:click=move |_| p.home()>{move || p.t("रद्द कीजिए", "Cancel")}</button>
+                <b>{move || rupees(p.price.get().totals.total)}</b>
+                <button disabled=move || plates() == 0 on:click=move |_| p.go(Step::Order)>{move || format!("{} ({})", p.t("आगे", "Next"), plates())}</button>
+            </div>
+        </div>
     }
 }
 
 fn home_view(p: Partner) -> impl IntoView {
     let app = p.app;
+    let start = move |_| {
+        p.cart.set(vec![]);
+        p.go(Step::Menu);
+    };
+    if p.touch {
+        return view! {
+            <h1>{p.t("यहाँ ऑर्डर दीजिए", "Order here")}</h1>
+            <p>{p.t("मेन्यू से चुनिए, पेमेंट कीजिए और टोकन लीजिए।", "Choose from the menu, pay and take your token.")}</p>
+            <button class="start" on:click=start>{p.t("शुरू कीजिए", "Start")}</button>
+        }.into_any();
+    }
     view! {
         <h1>{p.t("बोलिए “Hey Partner”", "Say “Hey Partner”")}</h1>
         <p>{p.t("जैसे: “Hey Partner, एक कोल्ड ड्रिंक चाहिए”", "Such as: “Hey Partner, one cold drink please”")}</p>
@@ -340,8 +417,9 @@ fn home_view(p: Partner) -> impl IntoView {
             Voice::Downloading(n, all) => view! { <p>{format!("{n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> }.into_any(),
             _ => view! { <button on:click=move |_| p.ask()>{move || if p.called.get() > 0.0 { p.t("सुन रहा हूँ, बोलिए", "Listening, please speak") } else { p.t("बोलकर ऑर्डर दीजिए", "Order by speaking") }}</button> }.into_any(),
         }}
+        <button class="soft" on:click=start>{p.t("या मेन्यू से चुनिए", "Or choose from the menu")}</button>
         <Show when=move || app.note.with(|n| n.1)><p class="bad">{move || app.note.get().0}</p></Show>
-    }
+    }.into_any()
 }
 
 fn order_view(p: Partner) -> impl IntoView {
@@ -371,7 +449,7 @@ fn order_view(p: Partner) -> impl IntoView {
             <Show when=upi><button disabled=move || p.app.busy.get() on:click=move |_| p.place(false)>"UPI"</button></Show>
         </div>
         <div class="two">
-            <button class="soft" on:click=move |_| p.ask()>{move || if p.called.get() > 0.0 { p.t("सुन रहा हूँ, बोलिए", "Listening, please speak") } else { p.t("और जोड़िए", "Add more") }}</button>
+            <button class="soft" on:click=move |_| if p.touch { p.go(Step::Menu) } else { p.ask() }>{move || if p.called.get() > 0.0 { p.t("सुन रहा हूँ, बोलिए", "Listening, please speak") } else { p.t("और जोड़िए", "Add more") }}</button>
             <button class="soft" on:click=move |_| p.home()>{p.t("रद्द कीजिए", "Cancel")}</button>
         </div>
     }
@@ -451,7 +529,7 @@ fn token_view(p: Partner, o: PartnerOrder) -> impl IntoView {
         <p>{p.t("पेमेंट मिल गया। आपका टोकन", "Payment received. Your token")}</p>
         <h1 class="token">{o.key}</h1>
         <h2>{p.t("सर्विंग काउंटर से ऑर्डर लीजिए", "Collect it at the serving counter")}</h2>
-        <button class="soft" on:click=move |_| { p.home(); p.after.set(Some(o.id)); p.ask(); }>{p.t("कुछ और चाहिए", "Order something more")}</button>
+        <button class="soft" on:click=move |_| { p.home(); p.after.set(Some(o.id)); if p.touch { p.go(Step::Menu) } else { p.ask() } }>{p.t("कुछ और चाहिए", "Order something more")}</button>
     }
 }
 

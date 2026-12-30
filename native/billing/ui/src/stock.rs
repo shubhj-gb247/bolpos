@@ -147,6 +147,116 @@ pub fn count_sheet(app: App, all: Vec<Ingredient>) -> impl IntoView {
     }
 }
 
+#[derive(Serialize)]
+struct Code {
+    code: String,
+}
+#[derive(Serialize)]
+struct Packed {
+    code: String,
+    expires: String,
+}
+#[derive(Serialize)]
+struct NewPack {
+    code: String,
+    ing: i64,
+    qty: i64,
+    expires: String,
+}
+
+/// Every scan of a known pack adds one to stock. A new barcode is asked about once.
+pub fn scan_sheet(app: App, all: Vec<Ingredient>) -> impl IntoView {
+    app.note.set(Default::default());
+    let all: Vec<_> = all.into_iter().filter(|i| i.makes == 0).collect();
+    let units: Vec<_> = all.iter().map(|i| (i.id, i.unit.clone())).collect();
+    let (code, expires, qty) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()));
+    let (new, ing) = (RwSignal::new(String::new()), RwSignal::new(0));
+    let last = RwSignal::new(String::new());
+    let (done, busy) = (RwSignal::new(Vec::<String>::new()), RwSignal::new(false));
+    let (input, how_much) = (NodeRef::<html::Input>::new(), NodeRef::<html::Input>::new());
+    let added = move |out: Result<Outcome, String>| match out {
+        Ok(out) => {
+            app.state.set(out.state);
+            app.note.set(Default::default());
+            done.update(|d| d.insert(0, out.note));
+            new.set(String::new());
+            ing.set(0);
+            qty.set(String::new());
+            if let Some(i) = input.get_untracked() {
+                let _ = i.focus();
+            }
+        }
+        Err(e) => app.note.set((e, true)),
+    };
+    let scan = move |e: SubmitEvent| {
+        e.prevent_default();
+        let text = code.get().trim().to_owned();
+        if text.is_empty() || busy.get() {
+            return;
+        }
+        code.set(String::new());
+        last.set(text.clone());
+        busy.set(true);
+        spawn_local(async move {
+            match call::<Option<Pack>>("pack", Code { code: text.clone() }).await {
+                Ok(Some(_)) => added(call("scan_pack", Packed { code: text, expires: expires.get_untracked() }).await),
+                Ok(None) => {
+                    app.note.set(Default::default());
+                    new.set(text);
+                    pause(50).await;
+                    if let Some(i) = how_much.get_untracked() {
+                        let _ = i.focus();
+                    }
+                }
+                Err(e) => app.note.set((e, true)),
+            }
+            busy.set(false);
+        });
+    };
+    let link = move |e: SubmitEvent| {
+        e.prevent_default();
+        if ing.get() == 0 {
+            return app.note.set(("Choose the ingredient".into(), true));
+        }
+        // A second scan can land in this box.
+        let Some(n) = fixed(&qty.get(), 3).filter(|n| *n < 1_000_000_000) else { return app.note.set((HOW.into(), true)) };
+        if busy.get() {
+            return;
+        }
+        busy.set(true);
+        spawn_local(async move {
+            added(call("link_pack", NewPack { code: new.get_untracked(), ing: ing.get_untracked(), qty: n, expires: expires.get_untracked() }).await);
+            busy.set(false);
+        });
+    };
+    let unit = StoredValue::new(units);
+    let all = StoredValue::new(all);
+    view! {
+        <div class="stack">
+            <h2>"Scan packs into stock"</h2>
+            <form on:submit=scan><label for="c_code">"Scan a pack, or type its barcode and press Enter"<input id="c_code" autofocus autocomplete="off" node_ref=input bind:value=code /></label></form>
+            <Show when=move || new.with(|n| !n.is_empty())>
+                <form class="stack box" on:submit=link>
+                    <p><b>{move || format!("What is in one pack of {}?", new.get())}</b></p>
+                    <label for="c_ing">"Ingredient"<select id="c_ing" on:change:target=move |e| ing.set(e.target().value().parse().unwrap_or(0))>
+                        <option value="0">"Choose"</option>
+                        {all.get_value().into_iter().map(|i| view! { <option value=i.id.to_string()>{i.name}</option> }).collect_view()}
+                    </select></label>
+                    <label for="c_qty">"One pack holds"{move || unit.with_value(|u| u.iter().find(|u| u.0 == ing.get()).map(|u| format!(" ({})", u.1)))}<input id="c_qty" inputmode="decimal" autocomplete="off" node_ref=how_much bind:value=qty /></label>
+                    <div class="act"><button class="plain" type="button" on:click=move |_| new.set(String::new())>"Skip"</button><button>"Remember and add"</button></div>
+                </form>
+            </Show>
+            <label for="c_exp">"Use before, for the next packs (optional)"<input id="c_exp" type="date" bind:value=expires /></label>
+            {sheet_error(app)}
+            <div class="log" role="status">{move || done.get().into_iter().map(|d| view! { <p class="sum">{d}</p> }).collect_view()}</div>
+            <Show when=move || done.with(|d| !d.is_empty()) && new.with(|n| n.is_empty())>
+                <button type="button" class="link" on:click=move |_| new.set(last.get())>"That was the wrong ingredient or size: set this barcode again"</button>
+            </Show>
+            <div class="act"><button type="button" on:click=move |_| { app.note.set(Default::default()); app.sheet.set(None) }>"Done"</button></div>
+        </div>
+    }
+}
+
 #[component]
 pub fn StockPage(app: App) -> impl IntoView {
     let all = RwSignal::new(Vec::<Ingredient>::new());
@@ -171,6 +281,7 @@ pub fn StockPage(app: App) -> impl IntoView {
                 <h1>"Stock"</h1>
                 <input class="find" aria-label="Find an ingredient" placeholder="Find an ingredient" bind:value=find />
                 <button class="quiet" on:click=move |_| edit(Ingredient { unit: "kg".into(), ..Default::default() })>"+ New ingredient"</button>
+                <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Scan(all.get_untracked())))>"Scan packs"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Count(all.get_untracked())))>"Count all"</button>
             </header>
             {status(app)}

@@ -507,3 +507,53 @@ fn partner_takes_an_order() {
     assert_eq!(shop.partner_hear("हे पार्टनर एक कोल्ड ड्रिंक चाहिए", false, false).unwrap(), Heard::Order { items: vec![], out: vec!["Cold Drink".into()], skipped: String::new() });
     assert!(shop.partner_order(&items, true, None).is_err());
 }
+
+#[test]
+fn tokens_follow_the_kitchen() {
+    let mut shop = Shop::in_memory().unwrap();
+    let tea = id(&shop.state().unwrap(), "Masala Chai");
+    let key = |out: Outcome| out.open.unwrap();
+    let (a, b) = (key(shop.new_takeaway().unwrap()), { shop.change("P1", tea, 1).unwrap(); key(shop.new_takeaway().unwrap()) });
+    shop.change(&b, tea, 2).unwrap();
+    assert_eq!(shop.tokens().unwrap(), Tokens::default());
+    shop.send_kot(&a).unwrap();
+    shop.send_kot(&b).unwrap();
+    assert_eq!(shop.tokens().unwrap().preparing, ["P1", "P2"]);
+    let no = shop.kitchen().unwrap().waiting[0].no;
+    shop.kot_ready(no, true).unwrap();
+    assert_eq!(shop.tokens().unwrap(), Tokens { preparing: vec!["P2".into()], ready: vec!["P1".into()] });
+    // One more dish: not ready any more. A cancelled order disappears.
+    shop.change(&a, tea, 1).unwrap();
+    shop.send_kot(&a).unwrap();
+    shop.change(&b, tea, -2).unwrap();
+    shop.send_kot(&b).unwrap();
+    assert_eq!(shop.tokens().unwrap(), Tokens { preparing: vec!["P1".into()], ready: vec![] });
+}
+
+#[test]
+fn barcodes() {
+    let mut shop = Shop::in_memory().unwrap();
+    let code = "8901764012273";
+    assert!(shop.run(code, "T2").is_err());
+    let mut d = dish(&shop, "Cold Drink");
+    d.barcode = "12".into();
+    assert!(shop.save_dish(d.clone()).is_err());
+    d.barcode = format!(" {code} ");
+    shop.save_dish(d.clone()).unwrap();
+    assert_eq!(dish(&shop, "Cold Drink").barcode, code);
+    let out = shop.run(code, "T2").unwrap();
+    assert_eq!(out.note, "1 × Cold Drink added to T2");
+    let mut other = dish(&shop, "Samosa");
+    other.barcode = code.into();
+    assert!(shop.save_dish(other.clone()).unwrap_err().to_string().contains("Cold Drink"));
+    shop.remove_dish(d.id).unwrap();
+    shop.save_dish(other).unwrap();
+
+    let bottle = ing(&shop, "Cold drink bottle");
+    assert_eq!(shop.pack(code).unwrap(), None);
+    assert!(shop.scan_pack(code, "").is_err());
+    shop.link_pack(code, bottle.id, 24_000, "").unwrap();
+    shop.scan_pack(code, "2030-01-01").unwrap();
+    let now = ing(&shop, "Cold drink bottle");
+    assert_eq!((now.stock - bottle.stock, now.batches.len()), (48_000, 1));
+}
