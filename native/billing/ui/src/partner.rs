@@ -281,8 +281,15 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
                 continue;
             }
             match call::<Option<String>>("overhear", Nothing {}).await {
-                Ok(Some(text)) => p.hear(text).await,
-                Ok(None) => pause(50).await,
+                Ok(said) => {
+                    if app.note.with_untracked(|n| n.1) {
+                        app.note.set(Default::default()); // the microphone is back
+                    }
+                    match said {
+                        Some(text) => p.hear(text).await,
+                        None => pause(50).await,
+                    }
+                }
                 Err(e) => {
                     app.note.set((e, true));
                     pause(1500).await;
@@ -330,36 +337,97 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
         }
     });
 
-    let listening = move || p.called.get() > 0.0 && !p.speaking.get();
-    let ready = move || p.orders.with(|all| all.iter().filter(|o| o.ready).map(|o| o.key.clone()).collect::<Vec<_>>());
-    let making = move || p.orders.with(|all| all.iter().filter(|o| o.paid && !o.ready).map(|o| o.key.clone()).collect::<Vec<_>>());
-    let picking = Memo::new(move |_| p.step.with(|s| *s == Step::Menu));
+    let kind = Memo::new(move |_| p.step.with(|s| (*s == Step::Menu, matches!(s, Step::Details(_)))));
+    // Dark from "Hey Partner" or the button until the order is heard, or the time is over.
+    let dark = Memo::new(move |_| !touch && p.called.get() > 0.0 && !kind.get().1);
+    // Blur is slow on small Linux computers such as a Raspberry Pi, and the glass reads well without it.
+    let plain = window().navigator().platform().is_ok_and(|n| n.starts_with("Linux"));
     view! {
-        <Show when=move || !picking.get() fallback=move || menu_view(p)>
-        <div class="partner">
-            <section class="left" class:live=listening class:still=touch>
-                <div class="shop"><b>{move || app.state.with(|s| s.settings.name.clone())}</b>
-                    <button on:click=move |_| p.english.update(|e| *e = !*e)>{move || if p.english.get() { "हिन्दी" } else { "English" }}</button></div>
-                <div class="wave" aria-hidden="true">{[28, 62, 104, 74, 126, 90, 48, 82, 36].map(|h| view! { <i style:height=format!("{h}px")></i> }).collect_view()}</div>
-                <p class="heard">{move || p.heard.with(|h| if h.is_empty() { String::new() } else { format!("“{h}”") })}</p>
-                <div class="tokens">
-                    {move || { let r = ready(); (!r.is_empty()).then(|| view! { <p><b>{p.t("तैयार", "Ready")}</b>" "{r.join(", ")}</p> }) }}
-                    {move || { let m = making(); (!m.is_empty()).then(|| view! { <p>{p.t("बन रहा है", "Preparing")}" "{m.join(", ")}</p> }) }}
-                </div>
-            </section>
-            <main on:pointerdown=move |_| p.touched.set(now())>
-                {move || match p.step.get() {
-                    Step::Home => home_view(p).into_any(),
-                    Step::Menu => ().into_any(), // fills the whole window, see above
-                    Step::Order => order_view(p).into_any(),
-                    Step::Details(o) => details_view(p, o).into_any(),
-                    Step::Pay(o, qr) => pay_view(p, o, qr).into_any(),
-                    Step::Token(o) => token_view(p, o).into_any(),
+        <div class="glass" class:dark=dark class:plain=plain on:pointerdown=move |_| p.touched.set(now())>
+            <Paper night=false /><Paper night=true />
+            <header><b>{move || app.state.with(|s| s.settings.name.clone())}</b>
+                <button on:click=move |_| p.english.update(|e| *e = !*e)>{move || if p.english.get() { "हिन्दी" } else { "English" }}</button></header>
+            <main>
+                {move || if dark.get() { listening_view(p).into_any() } else {
+                    match p.step.get() {
+                        Step::Home => home_view(p).into_any(),
+                        Step::Menu => menu_view(p).into_any(),
+                        Step::Order => order_view(p).into_any(),
+                        Step::Details(o) => details_view(p, o).into_any(),
+                        Step::Pay(o, qr) => pay_view(p, o, qr).into_any(),
+                        Step::Token(o) => token_view(p, o).into_any(),
+                    }
                 }}
                 <Show when=move || p.problem.with(|e| !e.is_empty())><p class="bad" role="alert">{move || p.problem.get()}</p></Show>
             </main>
+            // The menu and the keyboard need the room.
+            <Show when=move || dark.get() || kind.get() == (false, false)><Tokens p /></Show>
         </div>
-        </Show>
+    }
+}
+
+/// The wallpaper, by day and by night.
+#[component]
+fn Paper(night: bool) -> impl IntoView {
+    let c = if night { ["#2a1436", "#45183f", "#6d2145", "#a2353f", "#d9622f", "#d9622f"] } else { ["#ffe9b8", "#ffd877", "#ffc12e", "#ffa62b", "#ff8552", "#ff8552"] };
+    let id = move |n: usize| format!("{}{n}", if night { "n" } else { "d" });
+    let waves = ["M0 0H1280V800H0Z", "M0 250C260 90 480 400 760 260S1130 60 1280 170V800H0Z", "M0 420C240 300 420 560 700 440S1080 230 1280 350V800H0Z", "M0 590C300 470 520 720 820 580S1160 440 1280 500V800H0Z", "M0 730C260 640 560 820 860 710S1180 630 1280 660V800H0Z"];
+    view! {
+        <svg class="paper" class:night=night aria-hidden="true" viewBox="0 0 1280 800" preserveAspectRatio="none">
+            <defs>{(0..5).map(|n| view! { <linearGradient id=id(n) x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color=c[n] /><stop offset="1" stop-color=c[n + 1] /></linearGradient> }).collect_view()}</defs>
+            {waves.into_iter().enumerate().map(|(n, d)| view! { <path d=d fill=format!("url(#{})", id(n)) /> }).collect_view()}
+        </svg>
+    }
+}
+
+const MIC: &str = "M12 2.500a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V5.500a3 3 0 0 1 3-3ZM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500";
+const TICK: &str = "M5 12.500l4.500 4.500L19 7.500";
+const POT: &str = "M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6.500c0-1.500 1-1.500 1-3M14 6.500c0-1.500 1-1.500 1-3";
+const NOTE: &str = "M5 6h14a2.500 2.500 0 0 1 2.500 2.500v7A2.500 2.500 0 0 1 19 18H5a2.500 2.500 0 0 1-2.500-2.500v-7A2.500 2.500 0 0 1 5 6ZM14.600 12a2.600 2.600 0 1 1-5.200 0a2.600 2.600 0 1 1 5.200 0";
+const CODE: &str = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.500v2.500M20 14v6h-6";
+
+fn icon(d: &'static str) -> impl IntoView {
+    view! { <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d=d /></svg> }
+}
+
+/// The bars that move while the microphone is open.
+fn bars(heights: &'static [u8]) -> impl IntoView {
+    view! { <div class="bars" aria-hidden="true">{heights.iter().map(|h| view! { <i style:height=format!("{h}%")></i> }).collect_view()}</div> }
+}
+
+/// Which orders can be collected, and which are still being made.
+#[component]
+fn Tokens(p: Partner) -> impl IntoView {
+    const MOST: usize = 4;
+    let of = move |ready: bool| Memo::new(move |_| p.orders.with(|all| all.iter().filter(|o| o.paid && o.ready == ready).map(|o| (o.id, o.key.clone())).collect::<Vec<_>>()));
+    let (ready, making) = (of(true), of(false));
+    let mine = Memo::new(move |_| p.step.with(|s| if let Step::Token(o) = s { o.id } else { 0 }));
+    let chips = move |list: Memo<Vec<(i64, String)>>| {
+        let (all, mine) = (list.get(), mine.get());
+        let more = all.len().saturating_sub(MOST);
+        // The newest ones, and always the customer's own.
+        let shown = all.iter().enumerate().filter(|(n, o)| *n >= more || o.0 == mine).map(|(_, o)| view! { <b class:own=o.0 == mine>{o.1.clone()}</b> }).collect_view();
+        view! { {shown}{(more > 0).then(|| view! { <span>{format!("+{more}")}</span> })} }
+    };
+    view! {
+        <footer class:many=move || 4 < ready.with(Vec::len) + making.with(Vec::len) class:empty=move || ready.with(|r| r.is_empty()) && making.with(|m| m.is_empty())>
+            <Show when=move || ready.with(|r| !r.is_empty())><div class="done">{icon(TICK)}<span>{move || p.t("तैयार टोकन, ले लीजिए", "Tokens ready to collect")}</span>{move || chips(ready)}</div></Show>
+            <Show when=move || making.with(|m| !m.is_empty())><div>{icon(POT)}<span>{move || p.t("अभी बन रहे टोकन", "Tokens still cooking")}</span>{move || chips(making)}</div></Show>
+        </footer>
+    }
+}
+
+/// The whole screen while Partner listens.
+fn listening_view(p: Partner) -> impl IntoView {
+    view! {
+        <div class="ear">
+            <div class="ring">{bars(&[39, 75, 100, 62, 86, 45])}</div>
+            <h1>{move || if p.speaking.get() { p.t("जी!", "Yes!") } else { p.t("सुन रहा हूँ", "I’m listening") }}</h1>
+            <p>{p.t("अब बोलिए, जैसे “दो मसाला चाय”", "Speak now, such as “two masala chai”")}</p>
+            // Made anew whenever the time starts again.
+            <div class="time" aria-hidden="true">{move || { p.called.track(); (!p.speaking.get()).then(|| view! { <i style:animation-duration=format!("{CALLED}ms")></i> }) }}</div>
+            <button class="over" on:click=move |_| p.called.set(0.0)>{p.t("रहने दीजिए", "Not now")}</button>
+        </div>
     }
 }
 
@@ -374,7 +442,7 @@ fn menu_view(p: Partner) -> impl IntoView {
     });
     let plates = move || p.cart.with(|c| c.iter().map(|x| x.1).sum::<i64>());
     view! {
-        <div class="choose" on:pointerdown=move |_| p.touched.set(now())>
+        <div class="choose">
             <div class="cats">
                 <For each=move || cats.get() key=|c| c.clone() let:c>
                     {
@@ -382,7 +450,6 @@ fn menu_view(p: Partner) -> impl IntoView {
                         view! { <button class:on=move || cat.with(|x| *x == c) on:click=move |_| cat.set(pick.clone())>{move || if name.is_empty() { p.t("सब", "All").to_owned() } else { name.clone() }}</button> }
                     }
                 </For>
-                <button class="last" on:click=move |_| p.english.update(|e| *e = !*e)>{move || if p.english.get() { "हिन्दी" } else { "English" }}</button>
             </div>
             <div class="menu">
                 <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && cat.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone(), m.out) let:m>
@@ -419,9 +486,11 @@ fn home_view(p: Partner) -> impl IntoView {
     };
     if p.touch {
         return view! {
-            <h1>{p.t("यहाँ ऑर्डर दीजिए", "Order here")}</h1>
-            <p>{p.t("मेन्यू से चुनिए, पेमेंट कीजिए और टोकन लीजिए।", "Choose from the menu, pay and take your token.")}</p>
-            <button class="start" on:click=start>{p.t("शुरू कीजिए", "Start")}</button>
+            <div class="card">
+                <h1>{p.t("यहाँ ऑर्डर दीजिए", "Order here")}</h1>
+                <p>{p.t("मेन्यू से चुनिए, पेमेंट कीजिए और टोकन लीजिए।", "Choose from the menu, pay and take your token.")}</p>
+                <button class="start" on:click=start>{p.t("शुरू कीजिए", "Start")}</button>
+            </div>
         }.into_any();
     }
     // Only what is shown, so that the button is not made anew while the mouse is pressed on it.
@@ -430,18 +499,25 @@ fn home_view(p: Partner) -> impl IntoView {
         _ => Voice::Ready,
     });
     view! {
-        <h1>{p.t("बोलिए “Hey Partner”", "Say “Hey Partner”")}</h1>
-        <p>{p.t("जैसे: “Hey Partner, एक कोल्ड ड्रिंक चाहिए”", "Such as: “Hey Partner, one cold drink please”")}</p>
-        {move || match voice.get() {
-            Voice::Missing => view! {
-                <p>"Staff: Partner needs the voice pack once, 230 MB from the internet. After that it works offline."</p>
-                <button on:click=move |_| app.get_voice()>"Download the voice pack"</button>
-            }.into_any(),
-            Voice::Downloading(n, all) => view! { <p>{format!("{n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> }.into_any(),
-            _ => view! { <button on:click=move |_| p.ask()>{move || if p.called.get() > 0.0 { p.t("सुन रहा हूँ, बोलिए", "Listening, please speak") } else { p.t("बोलकर ऑर्डर दीजिए", "Order by speaking") }}</button> }.into_any(),
-        }}
-        <button class="soft" on:click=start>{p.t("या मेन्यू से चुनिए", "Or choose from the menu")}</button>
-        <Show when=move || app.note.with(|n| n.1)><p class="bad">{move || app.note.get().0}</p></Show>
+        <div class="card">
+            <div class="mic">{icon(MIC)}</div>
+            <h1>{p.t("बोलिए “Hey Partner”", "Say “Hey Partner”")}</h1>
+            <p>{p.t("फिर अपना ऑर्डर बताइए, जैसे", "Then tell me your order, such as")}<br/>{p.t("“एक कोल्ड ड्रिंक चाहिए”", "“one cold drink please”")}</p>
+            {move || match voice.get() {
+                Voice::Missing => view! { <p class="small">"Staff: Partner needs the voice pack once, 230 MB from the internet. After that it works offline."</p> }.into_any(),
+                Voice::Downloading(n, all) => view! { <p class="small">{format!("Downloading the voice pack: {n} of {all} MB")}</p><progress value=n.to_string() max=all.max(1).to_string()></progress> }.into_any(),
+                _ => ().into_any(),
+            }}
+            <div class="row">
+                {move || match voice.get() {
+                    Voice::Missing => view! { <button on:click=move |_| app.get_voice()>"Download the voice pack"</button> }.into_any(),
+                    Voice::Downloading(..) => ().into_any(),
+                    _ => view! { <button on:click=move |_| p.ask()>{p.t("छूकर बोलिए", "Tap to speak")}</button> }.into_any(),
+                }}
+                <button class="soft" on:click=start>{p.t("मेन्यू से चुनिए", "Choose from the menu")}</button>
+            </div>
+            <Show when=move || app.note.with(|n| n.1)><p class="small">{move || app.note.get().0}</p></Show>
+        </div>
     }.into_any()
 }
 
@@ -455,27 +531,32 @@ fn order_view(p: Partner) -> impl IntoView {
             p.home();
         }
     };
-    let upi = move || p.app.state.with(|s| !s.settings.upi.is_empty());
+    let upi = Memo::new(move |_| p.app.state.with(|s| !s.settings.upi.is_empty()));
+    let open = Memo::new(move |_| !p.touch && !p.speaking.get() && !matches!(p.app.voice.get(), Voice::Missing | Voice::Downloading(..)) && !p.app.note.with(|n| n.1));
     view! {
-        <h1>{p.t("आपका ऑर्डर", "Your order")}</h1>
-        // A dish keeps its row when its number changes, so quick clicks on + and − all count.
-        <div class="cart"><For each=move || p.price.get().lines key=|l| l.item let:l>{
-            let id = l.item;
-            let line = Memo::new(move |_| p.price.with(|o| o.lines.iter().find(|x| x.item == id).map_or((0, 0), |x| (x.qty, x.amount))));
-            view! {
-                <div><span>{l.name.clone()}</span>
-                    <button aria-label=format!("Less {}", l.name) on:click=move |_| by(id, -1)>"−"</button><b>{move || line.get().0}</b><button aria-label=format!("More {}", l.name) on:click=move |_| by(id, 1)>"+"</button>
-                    <span class="amount">{move || rupees(line.get().1)}</span></div>
-            }
-        }</For></div>
-        <p class="sum"><span>{p.t("कुल (GST के साथ)", "Total with GST")}</span><b>{move || rupees(p.price.get().totals.total)}</b></p>
-        <div class="two">
-            <button disabled=move || p.app.busy.get() on:click=move |_| p.place(true)>{p.t("कैश", "Cash")}</button>
-            <Show when=upi><button disabled=move || p.app.busy.get() on:click=move |_| p.place(false)>"UPI"</button></Show>
-        </div>
-        <div class="two">
-            <button class="soft" on:click=move |_| if p.touch { p.go(Step::Menu) } else { p.ask() }>{move || if p.called.get() > 0.0 { p.t("सुन रहा हूँ, बोलिए", "Listening, please speak") } else { p.t("और जोड़िए", "Add more") }}</button>
-            <button class="soft" on:click=move |_| p.home()>{p.t("रद्द कीजिए", "Cancel")}</button>
+        <div class="card order">
+            <div>
+                <Show when=move || p.heard.with(|h| !h.is_empty())><p class="heard">{move || format!("{} “{}”", p.t("आपने कहा", "You said"), p.heard.get())}</p></Show>
+                <h1>{p.t("क्या यह सही है?", "Is this right?")}</h1>
+            </div>
+            // A dish keeps its row when its number changes, so quick clicks on + and − all count.
+            <div class="cart"><For each=move || p.price.get().lines key=|l| l.item let:l>{
+                let id = l.item;
+                let line = Memo::new(move |_| p.price.with(|o| o.lines.iter().find(|x| x.item == id).map_or((0, 0), |x| (x.qty, x.amount))));
+                view! {
+                    <div><span>{l.name.clone()}</span>
+                        <button aria-label=format!("Less {}", l.name) on:click=move |_| by(id, -1)>"−"</button><b>{move || line.get().0}</b><button aria-label=format!("More {}", l.name) on:click=move |_| by(id, 1)>"+"</button>
+                        <span class="amount">{move || rupees(line.get().1)}</span></div>
+                }
+            }</For></div>
+            <p class="sum"><span>{p.t("कुल (GST के साथ)", "Total with GST")}</span><b>{move || rupees(p.price.get().totals.total)}</b></p>
+            <Show when=move || open.get()><div class="hears">{bars(&[47, 88, 65, 100, 53])}<span>{move || if upi.get() { p.t("सुन रहा हूँ। “कैश” या “यू पी आई” बोलिए, या नीचे दबाइए।", "Listening. Say “Cash” or “UPI”, or tap below.") } else { p.t("सुन रहा हूँ। “कैश” बोलिए, या नीचे दबाइए।", "Listening. Say “Cash”, or tap below.") }}</span></div></Show>
+            <div class="row">
+                <button class="wide" disabled=move || p.app.busy.get() on:click=move |_| p.place(true)>{icon(NOTE)}{p.t("कैश", "Cash")}</button>
+                <Show when=move || upi.get()><button class="wide" disabled=move || p.app.busy.get() on:click=move |_| p.place(false)>{icon(CODE)}"UPI"</button></Show>
+                <button class="soft" on:click=move |_| if p.touch { p.go(Step::Menu) } else { p.ask() }>{p.t("और जोड़िए", "Add more")}</button>
+                <button class="soft" on:click=move |_| p.home()>{p.t("रद्द कीजिए", "Cancel")}</button>
+            </div>
         </div>
     }
 }
@@ -515,8 +596,9 @@ fn details_view(p: Partner, o: PartnerOrder) -> impl IntoView {
         });
     };
     view! {
+        <div class="card who">
         <h1>{p.t("आपका नाम और नंबर", "Your name and number")}</h1>
-        <div class="two">
+        <div class="row">
             <input aria-label="Name" class:on=move || !on_phone.get() placeholder=p.t("नाम", "Name") autocomplete="off" bind:value=name on:focus=move |_| on_phone.set(false) />
             <input aria-label="Mobile number" class:on=on_phone placeholder=p.t("मोबाइल नंबर", "Mobile number") inputmode="numeric" autocomplete="off" maxlength="14" bind:value=phone on:focus=move |_| on_phone.set(true) />
         </div>
@@ -526,9 +608,10 @@ fn details_view(p: Partner, o: PartnerOrder) -> impl IntoView {
         }}
             <Show when=move || !on_phone.get()><div><button class="soft space" on:click=move |_| press(" ")>{p.t("खाली जगह", "Space")}</button></div></Show>
         </div>
-        <div class="two">
+        <div class="row">
             <button class="soft" on:click=move |_| p.cancel(id)>{p.t("रद्द कीजिए", "Cancel")}</button>
-            <button on:click=move |_| if !on_phone.get_untracked() && phone.with_untracked(|t| t.is_empty()) { on_phone.set(true) } else { send() }>{p.t("आगे", "Next")}</button>
+            <button class="wide" on:click=move |_| if !on_phone.get_untracked() && phone.with_untracked(|t| t.is_empty()) { on_phone.set(true) } else { send() }>{p.t("आगे", "Next")}</button>
+        </div>
         </div>
     }
 }
@@ -537,24 +620,41 @@ fn pay_view(p: Partner, o: PartnerOrder, qr: Option<Qr>) -> impl IntoView {
     let id = o.id;
     let cash = qr.is_none();
     view! {
-        <p>{p.t("ऑर्डर", "Order")}" "{o.key.clone()}</p>
-        <h1 class="money">{rupees(o.total)}</h1>
-        {qr.map(|q| view! { <svg class="qr" role="img" aria-label="UPI payment QR" viewBox=format!("-2 -2 {0} {0}", q.size + 4)><path d=q.path fill="#000" /></svg> })}
-        <h2>{if cash { p.t("काउंटर पर कैश दीजिए", "Please pay cash at the counter") } else { p.t("QR स्कैन करके पेमेंट कीजिए", "Scan the QR to pay") }}</h2>
-        <p>{p.t("पेमेंट मिलते ही टोकन यहाँ आएगा।", "Your token comes here after payment.")}</p>
-        <div class="two">
-            <button class="soft" on:click=move |_| p.cancel(id)>{p.t("रद्द कीजिए", "Cancel")}</button>
-            <button class="soft" on:click=move |_| p.home()>{p.t("नया ऑर्डर", "New order")}</button>
+        <div class="card pay" class:scan=!cash>
+            {match qr {
+                Some(q) => view! { <svg class="qr" role="img" aria-label="UPI payment QR" viewBox=format!("-2 -2 {0} {0}", q.size + 4)><path d=q.path fill="#000" /></svg> }.into_any(),
+                None => view! { <div class="mic">{icon(NOTE)}</div> }.into_any(),
+            }}
+            <div class="side">
+                <p>{p.t("ऑर्डर", "Order")}" "{o.key.clone()}</p>
+                <h1 class="money">{rupees(o.total)}</h1>
+                <h2>{if cash { p.t("काउंटर पर कैश दीजिए", "Please pay cash at the counter") } else { p.t("QR स्कैन करके पेमेंट कीजिए", "Scan the QR to pay") }}</h2>
+                <p>{p.t("पेमेंट मिलते ही टोकन यहाँ आएगा।", "Your token comes here after payment.")}</p>
+                <div class="row">
+                    <button class="soft" on:click=move |_| p.cancel(id)>{p.t("रद्द कीजिए", "Cancel")}</button>
+                    <button class="soft" on:click=move |_| p.home()>{p.t("नया ऑर्डर", "New order")}</button>
+                </div>
+            </div>
         </div>
     }
 }
 
 fn token_view(p: Partner, o: PartnerOrder) -> impl IntoView {
+    let (id, key) = (o.id, o.key.clone());
+    let ready = Memo::new(move |_| p.orders.with(|all| all.iter().any(|x| x.id == id && x.ready)));
     view! {
-        <p>{p.t("पेमेंट मिल गया। आपका टोकन", "Payment received. Your token")}</p>
-        <h1 class="token">{o.key}</h1>
-        <h2>{p.t("सर्विंग काउंटर से ऑर्डर लीजिए", "Collect it at the serving counter")}</h2>
-        <button class="soft" on:click=move |_| { p.home(); p.after.set(Some(o.id)); if p.touch { p.go(Step::Menu) } else { p.ask() } }>{p.t("कुछ और चाहिए", "Order something more")}</button>
+        <div class="card">
+            <p class="paid-up">{icon(TICK)}{p.t("पेमेंट मिल गया", "Payment received")}</p>
+            <h2>{p.t("आपका टोकन", "Your token")}</h2>
+            <h1 class="token">{o.key}</h1>
+            <p>{move || match (ready.get(), p.english.get()) {
+                (true, false) => "आपका खाना तैयार है। सर्विंग काउंटर से ले लीजिए।".to_owned(),
+                (true, true) => "Your food is ready. Collect it at the serving counter.".to_owned(),
+                (false, false) => format!("आपका खाना बन रहा है। {key} “तैयार” में आए तो सर्विंग काउंटर से ले लीजिए।"),
+                (false, true) => format!("Your food is cooking. Collect it at the serving counter when {key} moves to “ready”."),
+            }}</p>
+            <div class="row"><button class="soft" on:click=move |_| { p.home(); p.after.set(Some(id)); if p.touch { p.go(Step::Menu) } else { p.ask() } }>{p.t("कुछ और चाहिए", "Order something more")}</button></div>
+        </div>
     }
 }
 

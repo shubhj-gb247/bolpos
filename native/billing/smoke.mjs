@@ -44,7 +44,7 @@ try {
     };
     for (const full of [false, true]) {
       if (full) { await p.evaluate(() => window.__TAURI__.core.invoke("full_screen")); await p.waitForTimeout(1500); }
-      await press(p.getByRole("button", {name: "या मेन्यू से चुनिए"}));
+      await press(p.getByRole("button", {name: "मेन्यू से चुनिए"}));
       await press(p.getByRole("button", {name: /Samosa/}));
       await press(p.getByRole("button", {name: "आगे (1)"}));
       await press(p.getByRole("button", {name: "More Samosa"}), 3);
@@ -83,7 +83,7 @@ try {
   const partner = await opened;
   partner.setDefaultTimeout(60000);
   say("partner.wav");
-  await partner.getByText("आपका ऑर्डर").waitFor();
+  await partner.getByText("क्या यह सही है?").waitFor();
   const quiet = Buffer.alloc(16044); // half a second of nothing
   quiet.write("RIFF", 0); quiet.writeUInt32LE(16036, 4); quiet.write("WAVEfmt ", 8); quiet.writeUInt32LE(16, 16); quiet.writeUInt16LE(1, 20); quiet.writeUInt16LE(1, 22);
   quiet.writeUInt32LE(16000, 24); quiet.writeUInt32LE(32000, 28); quiet.writeUInt16LE(2, 32); quiet.writeUInt16LE(16, 34); quiet.write("data", 36); quiet.writeUInt32LE(16000, 40);
