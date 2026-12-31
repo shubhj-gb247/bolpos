@@ -171,6 +171,16 @@ fn Phone() -> impl IntoView {
     spawn_local(async move {
         role.set(own("role", Nothing {}).await.unwrap_or_default());
         ready.set(true);
+        loop {
+            if role.get_untracked().is_some() {
+                if let Ok(Some(now)) = own::<Option<Role>>("role_now", Nothing {}).await {
+                    if role.get_untracked().is_some_and(|old| old != now) {
+                        role.set(Some(now));
+                    }
+                }
+            }
+            pause(30_000).await;
+        }
     });
     move || {
         ready.get().then(|| match role.get() {

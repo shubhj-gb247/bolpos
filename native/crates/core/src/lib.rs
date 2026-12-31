@@ -16,6 +16,7 @@ mod money;
 mod moved;
 mod note;
 mod partner;
+mod people;
 mod screens;
 mod report;
 mod seed;
@@ -62,6 +63,9 @@ fn say<T>(s: impl Into<String>) -> Result<T> {
 
 pub struct Shop {
     db: Connection,
+    /// Who is working now, see people.rs.
+    who: i64,
+    wrong: people::Wrong,
 }
 
 impl Shop {
@@ -77,7 +81,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 14 {
+        if version > 15 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -143,8 +147,13 @@ impl Shop {
             tx.execute_batch(include_str!("v14.sql"))?;
             tx.execute_batch("PRAGMA user_version = 14")?;
         }
+        if version < 15 {
+            tx.execute_batch(include_str!("v15.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 15")?;
+        }
         tx.commit()?;
-        Ok(Shop { db })
+        people::watch(&db)?;
+        Ok(Shop { db, who: 0, wrong: None })
     }
 
     pub fn state(&self) -> Result<State> {
@@ -297,6 +306,7 @@ impl Shop {
     /// Everything in one action is saved together or not at all.
     fn act(&mut self, f: impl FnOnce(&Transaction) -> Result<Outcome>) -> Result<Outcome> {
         let tx = self.db.transaction()?;
+        tx.execute("UPDATE now_working SET id = ?1 WHERE id <> ?1", [self.who])?;
         let mut out = f(&tx)?;
         out.state = state(&tx)?;
         tx.commit()?;

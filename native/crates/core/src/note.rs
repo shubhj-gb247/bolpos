@@ -60,7 +60,7 @@ fn paying(words: &[String]) -> Option<(PayMode, String)> {
     Some((mode?, left.join(" ")))
 }
 
-fn owner_pin(db: &Connection) -> Result<Option<String>> {
+pub(crate) fn owner_pin(db: &Connection) -> Result<Option<String>> {
     Ok(db.query_row("SELECT value FROM secrets WHERE name = ?", [PIN], |r| r.get(0)).optional()?)
 }
 
@@ -88,6 +88,10 @@ pub(crate) fn log(db: &Connection, text: &str, what: &str, amount: Paise, staff:
 
 /// Somebody has to stand behind it, once there is a staff list.
 pub(crate) fn somebody(db: &Connection, staff: i64) -> Result<()> {
+    // The owner is not on the staff list.
+    if db.query_row("SELECT id FROM now_working", [], |r| r.get::<_, i64>(0))? == OWNER {
+        return Ok(());
+    }
     if staff <= 0 && db.query_row("SELECT COUNT(*) FROM staff WHERE NOT gone", [], |r| r.get::<_, i64>(0))? > 0 {
         return say("Choose who said it");
     }
@@ -110,11 +114,15 @@ impl Shop {
                 Some(v) => whose(&self.db, v)?.map_or(0, |w| w.0),
                 None => 0,
             };
+            // Or else it was probably the person who is signed in.
+            let staff = if staff == 0 { self.who.max(0) } else { staff };
             Ok(Spoken::Check(Noted { text: text.trim().to_owned(), what, amount, moves, staff }, self.staff()?.staff))
         };
+        let me = self.me(self.who)?;
         let menu: Vec<(i64, Vec<String>)> = menu_names(&self.db)?.into_iter().map(|m| (m.id, m.names)).collect();
         match dishes::read_dish(text, &menu) {
             Ok(None) => {}
+            Ok(Some(_)) if !me.can("Menu") => return say("Only somebody with the Menu page can change dishes and prices"),
             Ok(Some(dishes::Dish::New(name, price))) => return Ok(Spoken::NewDish(name, price)),
             Ok(Some(dishes::Dish::Price(id, price))) => {
                 let (name, old) = self.db.query_row("SELECT name, price FROM menu WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -125,6 +133,7 @@ impl Shop {
         let stock = stock::all(&self.db)?;
         let moved = moved::read_stock(text, &stock);
         match moved {
+            Ok(Some(_)) if !me.can("Stock") => return say("Only somebody with the Stock page can do this"),
             Ok(Some(moved::Said::Moved(moves, paid))) => return check(String::new(), paid, moves),
             Ok(Some(moved::Said::HowMuch(ids))) => {
                 let left = ids.iter().filter_map(|id| stock.iter().find(|i| i.id == *id)).map(|i| format!("{}: {} {} in stock", i.name, plain(i.stock, 3), i.unit)).collect::<Vec<_>>();
@@ -209,8 +218,9 @@ impl Shop {
 
     /// The owner's yes or no to goods without a bill.
     pub fn settle_goods(&mut self, id: i64, keep: bool, pin: &str) -> Result<Outcome> {
+        let owner = self.is_owner()?;
         self.act(|tx| {
-            if owner_pin(tx)?.is_some_and(|p| p != pin.trim()) {
+            if !owner && owner_pin(tx)?.is_some_and(|p| p != pin.trim()) {
                 return say("That is not the owner's PIN");
             }
             settle(tx, id, keep)
@@ -219,7 +229,7 @@ impl Shop {
 
     /// Nothing when the PIN is right, or when there is none.
     pub fn check_owner_pin(&self, pin: &str) -> Result<()> {
-        if owner_pin(&self.db)?.is_some_and(|p| p != pin.trim()) { say("That is not the owner's PIN") } else { Ok(()) }
+        if !self.is_owner()? && owner_pin(&self.db)?.is_some_and(|p| p != pin.trim()) { say("That is not the owner's PIN") } else { Ok(()) }
     }
 
     pub fn has_owner_pin(&self) -> Result<bool> {
@@ -235,6 +245,9 @@ impl Shop {
             let new = new.trim();
             tx.execute("DELETE FROM secrets WHERE name = ?", [PIN])?;
             if new.is_empty() {
+                if tx.query_row("SELECT EXISTS (SELECT 1 FROM staff WHERE pin IS NOT NULL AND NOT gone)", [], |r| r.get(0))? {
+                    return say("People sign in with PINs, so the owner needs one too");
+                }
                 return Ok(Outcome { note: "The owner's PIN is off".into(), ..Default::default() });
             }
             if !(4..=8).contains(&new.len()) || !new.chars().all(|c| c.is_ascii_digit()) {

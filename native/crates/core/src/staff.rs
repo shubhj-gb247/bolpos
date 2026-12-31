@@ -1,5 +1,5 @@
 //! The people who work here, and telling them apart by voice.
-use crate::{bills::day, clock_ms, report, say, Result, Shop};
+use crate::{bills::day, clock_ms, people, report, say, Result, Shop};
 use bolpos_types::*;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -29,14 +29,24 @@ pub(crate) fn whose(db: &Connection, voice: &[f32]) -> Result<Option<(i64, Strin
     Ok(best.filter(|b| b.0 >= SAME).map(|b| (b.1, b.2)))
 }
 
+pub(crate) fn job(saved: &str) -> Job {
+    Job::ALL.into_iter().find(|j| j.label() == saved).unwrap_or_default()
+}
+
+pub(crate) fn list(db: &Connection) -> Result<Vec<Staff>> {
+    Ok(db
+        .prepare_cached("SELECT id, name, voice IS NOT NULL, pin IS NOT NULL, pages, job FROM staff WHERE NOT gone ORDER BY name COLLATE NOCASE")?
+        .query_map([], |r| {
+            let job = job(&r.get::<_, String>(5)?);
+            let pages = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_else(|_| job.pages());
+            Ok(Staff { id: r.get(0)?, name: r.get(1)?, known: r.get(2)?, pin: r.get(3)?, job, pages })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 impl Shop {
     pub fn staff(&self) -> Result<StaffBook> {
-        let staff = self
-            .db
-            .prepare_cached("SELECT id, name, voice IS NOT NULL FROM staff WHERE NOT gone ORDER BY name COLLATE NOCASE")?
-            .query_map([], |r| Ok(Staff { id: r.get(0)?, name: r.get(1)?, known: r.get(2)? }))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(StaffBook { staff, said: said(&self.db, "s.at >= ?1", day(0).from)? })
+        Ok(StaffBook { staff: list(&self.db)?, said: said(&self.db, "s.at >= ?1", day(0).from)? })
     }
 
     pub fn save_staff(&mut self, id: i64, name: &str) -> Result<Outcome> {
@@ -61,7 +71,7 @@ impl Shop {
     /// The voice print is deleted, and their phone stops. What the person told Partner stays, with the name.
     pub fn remove_staff(&mut self, id: i64) -> Result<Outcome> {
         self.act(|tx| {
-            tx.execute("UPDATE staff SET gone = 1, voice = NULL WHERE id = ?", [id])?;
+            tx.execute("UPDATE staff SET gone = 1, voice = NULL, pin = NULL WHERE id = ?", [id])?;
             tx.execute("DELETE FROM devices WHERE staff = ?", [id])?;
             Ok(Outcome { note: "Removed, and the voice is forgotten".into(), ..Default::default() })
         })
@@ -124,7 +134,7 @@ impl Shop {
 /// `filter` uses ?1. The newest first.
 pub(crate) fn said(db: &Connection, filter: &str, value: i64) -> Result<Vec<Told>> {
     Ok(db
-        .prepare_cached(&format!("SELECT s.id, s.at, s.text, s.what, s.amount, s.state, f.name, EXISTS (SELECT 1 FROM photos WHERE said = s.id) FROM said s LEFT JOIN staff f ON f.id = s.staff WHERE {filter} ORDER BY s.id DESC LIMIT 200"))?
+        .prepare_cached(&format!("SELECT s.id, s.at, s.text, s.what, s.amount, s.state, COALESCE(f.name, {}), EXISTS (SELECT 1 FROM photos WHERE said = s.id) FROM said s LEFT JOIN staff f ON f.id = s.staff WHERE {filter} ORDER BY s.id DESC LIMIT 200", people::name("s.doer")))?
         .query_map([value], |r| {
             Ok(Told { id: r.get(0)?, time: clock_ms(r.get(1)?), text: r.get(2)?, what: r.get(3)?, amount: r.get(4)?, state: r.get(5)?, who: r.get::<_, Option<String>>(6)?.unwrap_or_default(), photo: r.get(7)? })
         })?

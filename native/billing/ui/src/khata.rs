@@ -80,7 +80,7 @@ pub fn entries_sheet(app: App, c: Customer) -> impl IntoView {
         <div class="stack">
             <h2>{c.name}</h2>
             <p>{format!("Owes {}", rs(c.owes))}</p>
-            <div class="log">{c.entries.into_iter().map(|(at, what, amount)| view! { <p class="sum"><span>{format!("{at}, {what}")}</span><b>{rs(amount)}</b></p> }).collect_view()}</div>
+            <div class="log">{c.entries.into_iter().map(|(at, what, amount, who)| view! { <p class="sum"><span>{format!("{at}, {what}")}{by(&who)}</span><b>{rs(amount)}</b></p> }).collect_view()}</div>
             <div class="act"><button autofocus on:click=move |_| app.sheet.set(None)>"Done"</button></div>
         </div>
     }
@@ -110,7 +110,7 @@ pub fn KhataPage(app: App) -> impl IntoView {
             {status(app)}
             <div class="list">
                 <Show when=move || rows().is_empty()><p class="none">"Nobody here. To add someone, open a bill and press Khata."</p></Show>
-                <For each=rows key=|c| (c.id, c.owes, c.phone.clone()) let:c>
+                <For each=rows key=|c| (c.id, c.owes, c.phone.clone(), c.entries.len()) let:c>
                     {
                         let (a, b) = (c.clone(), c.clone());
                         view! {

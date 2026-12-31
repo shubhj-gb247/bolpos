@@ -664,10 +664,14 @@ pub fn told(app: App) -> impl IntoView {
     let people = RwSignal::new(Vec::<Staff>::new());
     spawn_local(async move {
         loop {
-            if let Ok(now) = call::<Vec<Told>>("told", Nothing {}).await {
+            let now = call::<Vec<Told>>("told", Nothing {}).await;
+            if all.is_disposed() {
+                break; // signed out
+            }
+            if let Ok(now) = now {
                 if all.with_untracked(|old| *old != now) {
-                    people.set(call::<StaffBook>("staff", Nothing {}).await.unwrap_or_default().staff);
-                    all.set(now);
+                    people.try_set(call::<StaffBook>("staff", Nothing {}).await.unwrap_or_default().staff);
+                    all.try_set(now);
                 }
             }
             pause(2000).await;
@@ -711,7 +715,11 @@ pub fn waiting(app: App) -> impl IntoView {
     let all = RwSignal::new(Vec::<PartnerOrder>::new());
     spawn_local(async move {
         loop {
-            if let Ok(now) = call::<Vec<PartnerOrder>>("partner_orders", Nothing {}).await {
+            let now = call::<Vec<PartnerOrder>>("partner_orders", Nothing {}).await;
+            if all.is_disposed() {
+                break; // signed out
+            }
+            if let Ok(now) = now {
                 if all.with_untracked(|old| *old != now) {
                     all.set(now);
                     if let Ok(s) = call::<State>("state", Nothing {}).await {

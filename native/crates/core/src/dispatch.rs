@@ -52,6 +52,7 @@ impl Shop {
             close_shift(counted: Paise, why: String) => s.close_shift(counted, &why);
 
             stock() => s.stock();
+            stock_log(id: i64) => s.stock_log(id);
             move_stock(id: i64, kind: StockMove, qty: i64, price: Paise, expires: String) => s.move_dated(id, kind, qty, price, &expires);
             save_ingredient(ingredient: Ingredient) => s.save_ingredient(ingredient);
             remove_ingredient(id: i64) => s.remove_ingredient(id);
@@ -81,6 +82,8 @@ impl Shop {
 
             staff() => s.staff();
             save_staff(id: i64, name: String) => s.save_staff(id, &name);
+            save_login(id: i64, job: Job, pin: Option<String>, pages: Vec<String>, owner: String) => s.save_login(id, job, pin.as_deref(), &pages, &owner);
+            change_pin(old: String, new: String) => s.change_pin(&old, &new);
             remove_staff(id: i64) => s.remove_staff(id);
             learn_voice(id: i64, prints: Vec<Vec<f32>>) => s.learn_voice(id, &prints);
             knows_voices() => s.knows_voices();

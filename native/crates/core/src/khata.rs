@@ -1,5 +1,5 @@
 //! Credit customers: who owes what, and money they pay back.
-use crate::{clock_ms, say, Result, Shop};
+use crate::{clock_ms, people, say, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection};
@@ -12,9 +12,9 @@ impl Shop {
             .prepare("SELECT c.id, c.name, c.phone, COALESCE(SUM(k.amount), 0) AS owes FROM customers c LEFT JOIN khata k ON k.customer = c.id GROUP BY c.id ORDER BY owes DESC, c.name")?
             .query_map([], |r| Ok(Customer { id: r.get(0)?, name: r.get(1)?, phone: r.get(2)?, owes: r.get(3)?, entries: vec![] }))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut last = self.db.prepare("SELECT at, note, amount FROM khata WHERE customer = ? ORDER BY id DESC LIMIT 30")?;
+        let mut last = self.db.prepare(&format!("SELECT at, note, amount, {} FROM khata WHERE customer = ? ORDER BY id DESC LIMIT 30", people::name("doer")))?;
         for c in &mut all {
-            c.entries = last.query_map([c.id], |r| Ok((clock_ms(r.get(0)?), r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+            c.entries = last.query_map([c.id], |r| Ok((clock_ms(r.get(0)?), r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
         }
         Ok(all)
     }

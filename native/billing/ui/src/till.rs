@@ -13,6 +13,7 @@ pub const MIC: &str = "M12 3.500a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3z
 const DARK: &str = "M19.500 14.200A8.200 8.200 0 0 1 9.800 4.500a8.200 8.200 0 1 0 9.700 9.700z";
 const LIGHT: &str = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400";
 const DOWN: &str = "M7 10l5 5 5-5";
+const PERSON: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.500 20a7.500 7.500 0 0 1 15 0";
 const ABOUT: &str = "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 11v5M12 8h.01";
 const RECEIPT: &str = "M6 3.500h12v17l-2-1.500-2 1.500-2-1.500-2 1.500-2-1.500-2 1.500zM9 8.500h6M9 12.500h6";
 const CUP: &str = "M5 8h11v6.500a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 9.500h1.500a2.500 2.500 0 0 1 0 5H16M8 3v2M11 3v2M14 3v2";
@@ -171,14 +172,19 @@ pub fn Top(app: App) -> impl IntoView {
                 <b class="place">{move || app.state.with(|s| s.settings.name.clone())}</b>
                 <Show when=move || alone><button class="btn small" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer"</button></Show>
                 <Show when=move || !alone><div class="tabs" role="navigation" aria-label="Pages">
-                    {TABS.into_iter().map(|p| view! { <button class="tab" aria-pressed=move || (app.page.get() == p).to_string() on:click=move |_| { more.set(false); app.go(p) }>{name(p)}</button> }).collect_view()}
+                    {move || TABS.into_iter().filter(|p| app.can(name(*p))).map(|p| view! { <button class="tab" aria-pressed=move || (app.page.get() == p).to_string() on:click=move |_| { more.set(false); app.go(p) }>{name(p)}</button> }).collect_view()}
                     <span class="more">
                         <button class="tab" aria-label="More" aria-pressed=move || (!TABS.contains(&app.page.get())).to_string() aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>{move || if TABS.contains(&app.page.get()) { "More" } else { name(app.page.get()) }}{glyph(DOWN)}</button>
                         <Show when=move || more.get()>
                             <div class="shade" on:click=move |_| more.set(false)></div>
                             <div class="drop">
-                                {PAGES.into_iter().filter(|p| !TABS.contains(&p.0)).map(|(p, name)| view! { <button on:click=move |_| { more.set(false); app.go(p) }>{name}</button> }).collect_view()}
-                                <button on:click=move |_| { more.set(false); app.sheet.set(Some(Sheet::Settings(app.state.get_untracked().settings))) }>"Settings"</button>
+                                {PAGES.into_iter().filter(|p| !TABS.contains(&p.0) && app.can(p.1)).map(|(p, name)| view! { <button on:click=move |_| { more.set(false); app.go(p) }>{name}</button> }).collect_view()}
+                                {move || if app.can("Settings") {
+                                    view! { <button on:click=move |_| { more.set(false); app.sheet.set(Some(Sheet::Settings(app.state.get_untracked().settings))) }>"Settings"</button> }.into_any()
+                                } else {
+                                    view! { <button on:click=move |_| { more.set(false); screens::ask(app) }>"Second screens"</button> }.into_any()
+                                }}
+                                <Show when=move || app.me.with(|m| m.on && m.id > 0)><button on:click=move |_| { more.set(false); app.sheet.set(Some(Sheet::MyPin)) }>"Change my PIN"</button></Show>
                             </div>
                         </Show>
                     </span>
@@ -186,6 +192,7 @@ pub fn Top(app: App) -> impl IntoView {
             </div>
             <div>
                 <Show when=move || offline.get()><p class="offline" role="status" title="Bills are kept on this computer">{glyph(ABOUT)}<span>"No internet. Billing still works"</span></p></Show>
+                <Show when=move || app.me.with(|m| m.on)><button class="btn person" title="Sign out, for the next person" on:click=move |_| app.sign_out()>{glyph(PERSON)}<span>{move || app.me.with(|m| m.name.clone())}</span></button></Show>
                 <button class="btn square" aria-label=move || if app.dark.get() { "Switch to light" } else { "Switch to dark" } on:click=move |_| app.set_dark(!app.dark.get_untracked())>{move || glyph(if app.dark.get() { LIGHT } else { DARK })}</button>
             </div>
         </div>

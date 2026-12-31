@@ -11,6 +11,8 @@ serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # "bundled" builds SQLite in, so the same database engine ships on Linux, the Pi and Android.
 rusqlite = { version = "0.44", features = ["bundled"] }
+# For PINs.
+sha2 = "0.10"
 qrcode = { version = "0.15", default-features = false }
 
 [dev-dependencies]

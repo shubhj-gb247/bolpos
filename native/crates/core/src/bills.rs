@@ -1,5 +1,5 @@
 //! Discount on an open bill, and paid bills: list, reprint, refund.
-use crate::{bill_rows, bill_slip, lines, settings, shop_head, khata, clock, label, order_id, say, state, Result, Shop};
+use crate::{people, bill_rows, bill_slip, lines, settings, shop_head, khata, clock, label, order_id, say, state, Result, Shop};
 use bolpos_types::*;
 use chrono::{DateTime, Days, Local, NaiveTime};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -106,10 +106,12 @@ pub(crate) fn day(back: u64) -> Day {
 fn paid(db: &Connection, id: i64) -> Result<PaidBill> {
     let found = db
         .query_row(
-            "SELECT bill_no, key, paid_at, total, (SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = orders.id AND amount < 0),
+            &format!("SELECT bill_no, key, paid_at, total, (SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = orders.id AND amount < 0),
              (SELECT GROUP_CONCAT(qty || ' × ' || name, ', ') FROM lines WHERE order_id = orders.id AND qty > 0),
-             (SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = orders.id AND k.amount > 0)
-             FROM orders WHERE id = ? AND bill_no IS NOT NULL",
+             (SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = orders.id AND k.amount > 0),
+             COALESCE((SELECT {0} FROM payments WHERE order_id = orders.id AND amount > 0 ORDER BY id LIMIT 1), ''),
+             COALESCE((SELECT {0} FROM payments WHERE order_id = orders.id AND amount < 0 ORDER BY id DESC LIMIT 1), '')
+             FROM orders WHERE id = ? AND bill_no IS NOT NULL", people::name("payments.doer")),
             [id],
             |r| {
                 let at = DateTime::from_timestamp_millis(r.get(2)?).unwrap_or_default().with_timezone(&Local);
@@ -122,6 +124,8 @@ fn paid(db: &Connection, id: i64) -> Result<PaidBill> {
                     refunded: r.get(4)?,
                     items: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
                     khata: r.get(6)?,
+                    who: r.get(7)?,
+                    refunded_by: r.get(8)?,
                     paid_by: String::new(),
                 })
             },

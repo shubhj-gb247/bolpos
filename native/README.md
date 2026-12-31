@@ -78,7 +78,7 @@ The same app on another computer can be a second billing counter, the kitchen sc
 - `crates/core/src/guest.rs` has the rules and the pages, `crates/link/src/web.rs` the small web server.
 
 ## Phones
-One phone app for the owner, the manager and the staff. The code typed in decides which one it is. On the billing computer: Settings, Other computers and phones, add a phone.
+One phone app for the owner, the manager and the staff. The role of the person it belongs to decides which one it is. On the billing computer: Settings, Other computers and phones, Somebody's phone. The code typed in on the phone is the sign-in there.
 - Owner: the day's report, who is at work, bills not paid yet, the paid bills of a day with refunds, duty times, stock, the menu (prices, recipes, GST, on sale or not, new dishes), the restaurant's name, address, tables and GST setting, and approving goods that came without a bill. The owner's PIN has to be set, and typed to make the code. Its code is shown only until the phone has used it.
 - Manager: who is at work and who is late, stock without costs, and confirming cash or UPI for orders from Partner and the kiosk. No sales. The slips print at the billing computer when automatic printing is on. If the owner has a PIN, it is needed to add this phone.
 - Staff (in Hindi): check in and out, this week's duty, cash expenses, and goods that came in: typed (or spoken into the phone's keyboard), checked, and sent with a photo. With a photo of the bill they go in stock at once. Without a bill the owner decides. The online AI does not read these photos yet. The phone belongs to one person of the Staff page and can only write for that person. Removing the person stops the phone.
@@ -139,6 +139,10 @@ The microphone on every page of the main app (or F2) takes orders and everything
 - `crates/core/src/note.rs` decides what a sentence is about; `moved.rs` reads stock, `spent.rs` money, `dishes.rs` the menu.
 
 ### Staff
+- Signing in: on the Staff page the owner sets their own PIN first, and then gives each person a role (staff, manager or owner), a 4-digit PIN and pages. From the first PIN on, every counter asks who is working. A tap on the name at the top signs out for the next person. The owner signs in with the owner's PIN.
+- Staff start with Billing, Khata, Kitchen, Stock and Shift, managers also with Buy, and the owner can change this for each person. The rules are in `crates/core/src/people.rs` and count for every counter, not only for what the screen shows. Costs come with Buy, refunds with Past bills, prices with Menu. Accounts and settings are for owners.
+- The name of whoever is signed in is saved with every stock change, khata entry, payment, refund, expense and shift, by triggers, and is shown where these are listed.
+- Phones have the same role as their person, and follow when it is changed.
 - The Staff page keeps the list. "Teach voice" records three sentences, and the app then fills in who is speaking. CAM++ from 3D-Speaker (Apache 2.0) does this on this computer; voice packs from before 0.9.0 fetch it once (28 MB). Only numbers that describe the voice are saved, no recording, and they are deleted with the person.
 - A voice it does not know is chosen from the list. What was said, by whom, and the photo are listed on the Staff page for the day and kept for 90 days.
 - Measured on recordings of 65 Hindi speakers with some noise added, 6 of them as staff: 96 of 100 sentences get the right name, and 6 of 100 from strangers get a name by mistake. That is why the name is always shown. Not yet measured with real people at a counter. It does not guard against somebody playing a recording.

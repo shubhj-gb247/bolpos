@@ -144,14 +144,15 @@ pub fn StaffPage(app: App) -> impl IntoView {
             </header>
             {status(app)}
             <div class="list">
-                <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here. The app can then tell who is speaking."</p></Show>
+                <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here, and give each one a PIN to sign in with. Their name is then on what they save."</p></Show>
                 <For each=move || book.get().staff key=|s| format!("{s:?}") let:s>
                     {
-                        let (a, b) = (s.clone(), s.clone());
+                        let (a, b, c) = (s.clone(), s.clone(), s.clone());
                         view! {
                             <div class="entry">
-                                <div><b>{s.name}</b><small>{if s.known { "BolPOS knows this voice" } else { "BolPOS does not know this voice yet" }}</small></div>
+                                <div><b>{s.name}</b><small>{if s.pin { format!("{}. Signs in with a PIN. ", s.job.label()) } else { "Cannot sign in yet. ".to_owned() }}{if s.known { "BolPOS knows this voice" } else { "BolPOS does not know this voice yet" }}</small></div>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Staff(a.clone())))>"Edit"</button>
+                                <button on:click=move |_| people::ask(app, c.clone())>"Sign-in"</button>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Voice(b.clone())))>{if s.known { "Teach again" } else { "Teach voice" }}</button>
                             </div>
                         }

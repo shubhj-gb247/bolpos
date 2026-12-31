@@ -7,6 +7,7 @@ mod khata;
 mod kitchen;
 mod menu;
 mod partner;
+mod people;
 mod photo;
 mod printing;
 mod report;
@@ -157,6 +158,11 @@ enum Sheet {
     KeptPhoto(Told),
     /// Whether there is one already.
     OwnerPin(bool),
+    /// Role, PIN and pages of a person.
+    Login(Staff),
+    MyPin,
+    /// An ingredient, or everything, and what happened to it.
+    Moves(String, Vec<Moved>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -194,6 +200,8 @@ struct App {
     way: RwSignal<Option<PayMode>>,
     trouble: RwSignal<Vec<Failed>>,
     dark: RwSignal<bool>,
+    /// Who is signed in here.
+    me: RwSignal<Me>,
 }
 
 /// One thing that Undo can take back: what it changed on the bill `key`.
@@ -254,6 +262,8 @@ impl App {
             way: RwSignal::new(None),
             trouble: RwSignal::new(vec![]),
             dark: RwSignal::new(till::starts_dark()),
+            // Nothing shows until it is known who may see what.
+            me: RwSignal::new(Me { on: true, ..Default::default() }),
         };
         app.watch_voice();
         app.watch_changes();
@@ -267,6 +277,7 @@ impl App {
             loop {
                 if let Ok(v) = call::<String>("version", Nothing {}).await {
                     if v != seen {
+                        self.learn_me().await;
                         match call::<State>("state", Nothing {}).await {
                             Ok(s) => {
                                 self.settle(s);
@@ -383,6 +394,8 @@ impl App {
                     true
                 }
                 Err(e) => {
+                    // The billing computer was started again, or the owner changed something.
+                    self.learn_me().await;
                     self.note.set((e, true));
                     false
                 }
@@ -493,6 +506,9 @@ impl App {
     }
 
     fn go(self, page: Page) {
+        if let Some(p) = PAGES.iter().find(|p| p.0 == page && !self.me.with_untracked(|m| m.can(p.1))) {
+            return self.note.set((format!("You do not have the {} page. The owner can add it", p.1), true));
+        }
         self.note.set(Default::default());
         self.way.set(None);
         self.page.set(page);
@@ -541,6 +557,9 @@ fn Billing() -> impl IntoView {
     screens::follow(app);
     // A barcode scanner types like a keyboard, whatever was touched last.
     let keys = window_event_listener(leptos::ev::keydown, move |e| {
+        if !app.me.with_untracked(Me::signed) {
+            return;
+        }
         let free = app.sheet.with_untracked(Option::is_none);
         if e.key() == "F2" && free {
             e.prevent_default();
@@ -558,12 +577,15 @@ fn Billing() -> impl IntoView {
         }
     });
     on_cleanup(move || keys.remove());
+    let signed = Memo::new(move |_| app.me.with(Me::signed));
+    let billing = Memo::new(move |_| app.can("Billing"));
     view! {
         <div class="desk" data-look=move || app.dark.get().then_some("dark")>
         <div class="till">
         <till::Waves />
+        <Show when=move || signed.get() fallback=move || view! { <Show when=move || app.me.with(|m| !m.people.is_empty())><people::Lock app /></Show> }>
         <till::Top app />
-        <till::BillingPage app />
+        <Show when=move || billing.get()><till::BillingPage app /></Show>
         <Show when=move || app.page.get() != Page::Billing><div class="screen">
         <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
         <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
@@ -575,6 +597,7 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Staff><staff::StaffPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         </div></Show>
+        </Show>
         </div>
         <till::Trouble app />
         <SheetView app />
@@ -583,6 +606,11 @@ fn Billing() -> impl IntoView {
 }
 
 const PAGES: [(Page, &str); 10] = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
+
+/// Who did it, after what was done.
+fn by(who: &str) -> String {
+    if who.is_empty() { String::new() } else { format!(", by {who}") }
+}
 
 /// Amounts on the screens have a space after the sign.
 fn rs(p: Paise) -> String {
@@ -639,7 +667,7 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Moves(..) | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
                     Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
                     Sheet::Discount(order) => bills::discount_sheet(app, order).into_any(),
@@ -679,6 +707,9 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Goods(t) => said::goods_sheet(app, t).into_any(),
                     Sheet::KeptPhoto(t) => said::photo_sheet(app, t).into_any(),
                     Sheet::OwnerPin(has) => said::pin_sheet(app, has).into_any(),
+                    Sheet::Login(s) => people::login_sheet(app, s).into_any(),
+                    Sheet::MyPin => people::own_pin_sheet(app).into_any(),
+                    Sheet::Moves(name, all) => stock::moves_sheet(app, name, all).into_any(),
                     Sheet::Settings(s) => settings_sheet(app, s).into_any(),
                 })}
             </dialog>

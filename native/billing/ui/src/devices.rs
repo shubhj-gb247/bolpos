@@ -28,6 +28,9 @@ struct AiKey {
 static ROLE: OnceLock<Option<Role>> = OnceLock::new();
 
 /// What this computer is for. None is a billing computer with its own data.
+/// The person decides whether it is a staff, a manager's or an owner's phone.
+const PHONE: &str = "Somebody's phone";
+
 pub fn role() -> Option<Role> {
     ROLE.get().copied().flatten()
 }
@@ -106,7 +109,6 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
     let (whose, pin, people) = (RwSignal::new(0i64), RwSignal::new(String::new()), RwSignal::new(Vec::<Staff>::new()));
     spawn_local(async move {
         if let Ok(b) = call::<StaffBook>("staff", Nothing {}).await {
-            whose.try_set(b.staff.first().map_or(0, |s| s.id));
             people.try_set(b.staff);
         }
     });
@@ -184,22 +186,22 @@ pub fn sheet(app: App, book: DeviceBook) -> impl IntoView {
             }}</div>
             {move || book.with(|b| b.problem.clone()).map(|p| view! { <p class="note bad">{p}</p> })}
             <h3>"Add one"</h3>
-            <label for="d_role">"What it is for"<select id="d_role" on:change:target=move |e| kind.set(Role::ALL.into_iter().find(|r| r.label() == e.target().value()).unwrap_or(Role::Till))>
-                {Role::ALL.map(|r| view! { <option value=r.label()>{r.label()}</option> }).collect_view()}
+            <label for="d_role">"What it is for"<select id="d_role" on:change:target=move |e| kind.set(Role::ALL.into_iter().find(|r| r.label() == e.target().value()).unwrap_or(if e.target().value() == PHONE { Role::Owner } else { Role::Till }))>
+                {Role::ALL.into_iter().filter(|r| !r.is_phone()).map(|r| view! { <option value=r.label()>{r.label()}</option> }).collect_view()}
+                <option value=PHONE>{PHONE}</option>
             </select></label>
             {move || match kind.get() {
-                Role::Staff => view! {
+                k if k.is_phone() => view! {
                     <label for="d_staff">"Whose phone"<select id="d_staff" on:change:target=move |e| whose.set(e.target().value().parse().unwrap_or_default())>
-                        {move || people.get().into_iter().map(|p| view! { <option value=p.id.to_string()>{p.name}</option> }).collect_view()}
+                        <option value="0">"The owner's"</option>
+                        {move || people.get().into_iter().map(|p| view! { <option value=p.id.to_string()>{format!("{}, {}", p.name, p.job.label().to_lowercase())}</option> }).collect_view()}
                     </select></label>
-                }.into_any(),
-                Role::Owner => view! {
-                    {field("Name, such as My phone", "d_name", name)}
-                    <label for="d_pin">"The owner's PIN"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
-                }.into_any(),
-                Role::Manager => view! {
-                    {field("The manager's name", "d_name", name)}
-                    <label for="d_pin">"The owner's PIN, if there is one"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
+                    <p class="note">"It shows what this person's role needs. The role is set on the Staff page, with Sign-in."</p>
+                    <Show when=move || whose.get() == 0>{field("Name, such as My phone", "d_name", name)}</Show>
+                    // A staff phone needs none, and an owner who is signed in has typed it already.
+                    <Show when=move || !app.me.with(|m| m.on) && people.with(|p| p.iter().find(|p| p.id == whose.get()).is_none_or(|p| p.job != Job::Staff))>
+                        <label for="d_pin">"The owner's PIN"<input id="d_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
+                    </Show>
                 }.into_any(),
                 _ => field("Name, such as Kitchen", "d_name", name).into_any(),
             }}

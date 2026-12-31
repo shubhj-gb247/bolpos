@@ -1,5 +1,5 @@
 //! The cash drawer: what it should hold, and what was counted.
-use crate::{clock, clock_ms, say, Result, Shop};
+use crate::{clock, clock_ms, people, say, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -8,8 +8,8 @@ impl Shop {
     pub fn shifts(&self) -> Result<ShiftBook> {
         let past = self
             .db
-            .prepare("SELECT opened_at, closed_at, opening, expected, counted, note FROM shifts WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 60")?
-            .query_map([], |r| Ok(PastShift { opened: clock_ms(r.get(0)?), closed: clock_ms(r.get(1)?), opening: r.get(2)?, expected: r.get(3)?, counted: r.get(4)?, note: r.get(5)? }))?
+            .prepare(&format!("SELECT opened_at, closed_at, opening, expected, counted, note, {}, {} FROM shifts WHERE closed_at IS NOT NULL ORDER BY id DESC LIMIT 60", people::name("doer"), people::name("closer")))?
+            .query_map([], |r| Ok(PastShift { opened: clock_ms(r.get(0)?), closed: clock_ms(r.get(1)?), opening: r.get(2)?, expected: r.get(3)?, counted: r.get(4)?, note: r.get(5)?, opened_by: r.get(6)?, closed_by: r.get(7)? }))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(ShiftBook { open: open(&self.db)?.map(|o| o.1), past })
     }
@@ -47,7 +47,7 @@ impl Shop {
 }
 
 fn open(db: &Connection) -> Result<Option<(i64, OpenShift)>> {
-    let Some((id, at, opening)) = db.query_row("SELECT id, opened_at, opening FROM shifts WHERE closed_at IS NULL", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).optional()? else {
+    let Some((id, at, opening, who)) = db.query_row(&format!("SELECT id, opened_at, opening, {} FROM shifts WHERE closed_at IS NULL", people::name("doer")), [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get(3)?))).optional()? else {
         return Ok(None);
     };
     let sum = |sql: &str| db.query_row(sql, [at], |r| r.get::<_, i64>(0));
@@ -55,5 +55,5 @@ fn open(db: &Connection) -> Result<Option<(i64, OpenShift)>> {
     let refunds = -sum("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE mode = 'Cash' AND amount < 0 AND at >= ?")?;
     let khata = -sum("SELECT COALESCE(SUM(amount), 0) FROM khata WHERE mode = 'Cash' AND at >= ?")?;
     let expenses = sum("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE mode = 'Cash' AND at >= ?")?;
-    Ok(Some((id, OpenShift { since: clock_ms(at), opening, bills, khata, refunds, expenses, expected: opening + bills + khata - refunds - expenses })))
+    Ok(Some((id, OpenShift { since: clock_ms(at), who, opening, bills, khata, refunds, expenses, expected: opening + bills + khata - refunds - expenses })))
 }

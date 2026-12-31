@@ -31,6 +31,14 @@ pub fn connect(dir: &Path, code: &str, address: &str, version: &'static str, fit
     link.call("used", json!({})).map(|_| ())
 }
 
+/// The billing computer changed what this device is for.
+pub fn set_role(dir: &Path, role: &Value) -> Result<(), String> {
+    let bad = |e: String| format!("The connection could not be saved: {e}");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(file(dir)).map_err(|e| bad(e.to_string()))?).map_err(|e| bad(e.to_string()))?;
+    saved["role"] = role.clone();
+    std::fs::write(file(dir), saved.to_string()).map_err(|e| bad(e.to_string()))
+}
+
 pub fn disconnect(dir: &Path) -> Result<(), String> {
     std::fs::remove_file(file(dir)).map_err(|e| format!("The connection could not be removed: {e}"))
 }

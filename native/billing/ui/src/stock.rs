@@ -26,7 +26,7 @@ pub fn amount(v: RwSignal<String>, places: usize) -> Option<i64> {
     v.with(|t| if t.trim().is_empty() { Some(0) } else { fixed(t, places) })
 }
 
-fn by(b: &Batch, unit: &str) -> String {
+fn use_by(b: &Batch, unit: &str) -> String {
     let when = match b.days {
         ..0 => format!("expired {}", b.expires),
         0 => "expires today".into(),
@@ -52,11 +52,11 @@ pub fn move_sheet(app: App, i: Ingredient) -> impl IntoView {
         <form class="stack" on:submit=save>
             <h2>{i.name}</h2>
             <p>{format!("{} {} in stock", plain(i.stock, 3), i.unit)}</p>
-            {i.batches.into_iter().map(|b| view! { <p class="sum"><span class:bad={b.days <= 2}>{by(&b, &i.unit)}</span><button type="button" class="link" on:click=move |_| app.act("waste_batch", Id { id: b.id }, |_| ())>"Throw away"</button></p> }).collect_view()}
+            {i.batches.into_iter().map(|b| view! { <p class="sum"><span class:bad={b.days <= 2}>{use_by(&b, &i.unit)}</span><button type="button" class="link" on:click=move |_| app.act("waste_batch", Id { id: b.id }, |_| ())>"Throw away"</button></p> }).collect_view()}
             {choice(kind, &[first, (StockMove::Wasted, "Wasted"), (StockMove::Used, "Used"), (StockMove::Counted, "Counted")])}
             <label for="q_qty">{move || format!("{} ({unit})", match kind.get() { StockMove::Received => "How much came in", StockMove::Made => "How much was made", StockMove::Wasted => "How much was wasted", StockMove::Used => "How much was used", StockMove::Counted => "How much is really there" })}
                 <input id="q_qty" autofocus inputmode="decimal" autocomplete="off" bind:value=qty /></label>
-            <Show when=move || kind.get() == StockMove::Received>{field("Price for all of it ₹ (optional)", "q_price", price)}</Show>
+            <Show when=move || kind.get() == StockMove::Received && app.can("Buy")>{field("Price for all of it ₹ (optional)", "q_price", price)}</Show>
             <Show when=comes_in><label for="q_exp">"Use before (optional)"<input id="q_exp" type="date" bind:value=expires /></label></Show>
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Save"</button></div>
@@ -259,6 +259,34 @@ pub fn scan_sheet(app: App, all: Vec<Ingredient>) -> impl IntoView {
     }
 }
 
+#[derive(Serialize)]
+struct Which {
+    id: i64,
+}
+
+/// Opens what happened to one ingredient. 0 is all of them, without what the bills used.
+fn moves(app: App, id: i64, name: String) {
+    spawn_local(async move {
+        match call::<Vec<Moved>>("stock_log", Which { id }).await {
+            Ok(all) => app.sheet.set(Some(Sheet::Moves(name, all))),
+            Err(e) => app.note.set((e, true)),
+        }
+    });
+}
+
+pub fn moves_sheet(app: App, title: String, all: Vec<Moved>) -> impl IntoView {
+    let one = all.iter().all(|m| m.name == title);
+    let none = all.is_empty();
+    view! {
+        <div class="stack">
+            <h2>{title}</h2>
+            {none.then(|| view! { <p>"Nothing has changed yet."</p> })}
+            <div class="log">{all.into_iter().map(|m| view! { <p class="sum"><span>{if one { m.why.clone() } else { format!("{}: {}", m.name, m.why.to_lowercase()) }}{by(&m.who)}<small class="below">{m.time}</small></span><b>{format!("{}{} {}", if m.qty > 0 { "+" } else { "" }, plain(m.qty, 3), m.unit)}</b></p> }).collect_view()}</div>
+            <div class="act"><button autofocus on:click=move |_| app.sheet.set(None)>"Done"</button></div>
+        </div>
+    }
+}
+
 pub fn is_low(i: &Ingredient) -> bool {
     i.stock < 0 || (i.low > 0 && i.stock <= i.low)
 }
@@ -284,7 +312,8 @@ pub fn StockPage(app: App) -> impl IntoView {
             <header>
                 <h1>{move || match all.with(|a| a.iter().filter(|i| is_low(i)).count()) { 0 => "Nothing is running low".to_owned(), 1 => "1 thing is running low".to_owned(), n => format!("{n} things are running low") }}</h1>
                 <input class="find" aria-label="Find an ingredient" placeholder="Find an ingredient" bind:value=find />
-                <button class="quiet" on:click=move |_| edit(Ingredient { unit: "kg".into(), ..Default::default() })>"+ New ingredient"</button>
+                <Show when=move || app.can("Buy")><button class="quiet" on:click=move |_| edit(Ingredient { unit: "kg".into(), ..Default::default() })>"+ New ingredient"</button></Show>
+                <button class="quiet" on:click=move |_| moves(app, 0, "Stock changes".into())>"Changes"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Scan(all.get_untracked())))>"Scan packs"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Count(all.get_untracked())))>"Count all"</button>
                 {said::speak(app)}
@@ -296,14 +325,16 @@ pub fn StockPage(app: App) -> impl IntoView {
                 <Show when=move || rows().is_empty()><p class="none">"Nothing here."</p></Show>
                 <For each=rows key=|i| format!("{i:?}") let:i>
                     {
-                        let (a, b, low) = (i.clone(), i.clone(), is_low(&i));
+                        let (a, b, low) = (i.clone(), StoredValue::new(i.clone()), is_low(&i));
+                        let (id, name) = (i.id, i.name.clone());
                         view! {
                             <div class="entry">
                                 <div><b>{i.name}</b><small>{if i.low > 0 { format!("Warns at {} {}", plain(i.low, 3), i.unit) } else { "No warning set".into() }}</small>
-                                    {i.batches.first().map(|b| view! { <small class:bad={b.days <= 2}>{format!("Use first: {}", by(b, &i.unit))}</small> })}</div>
+                                    {i.batches.first().map(|b| view! { <small class:bad={b.days <= 2}>{format!("Use first: {}", use_by(b, &i.unit))}</small> })}</div>
                                 <span class="money" class:bad=low>{format!("{} {}", plain(i.stock, 3), i.unit)}{low.then(|| view! { <small class="bad">{if i.stock < 0 { "Count again" } else { "Running low" }}</small> })}</span>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::MoveStock(a.clone())))>"Update"</button>
-                                <button on:click=move |_| edit(b.clone())>"Edit"</button>
+                                <button on:click=move |_| moves(app, id, name.clone())>"History"</button>
+                                <Show when=move || app.can("Buy")><button on:click=move |_| edit(b.get_value())>"Edit"</button></Show>
                             </div>
                         }
                     }

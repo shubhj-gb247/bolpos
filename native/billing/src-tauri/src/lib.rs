@@ -61,32 +61,32 @@ fn link(till: At) -> LinkInfo {
 }
 #[tauri::command(async)]
 fn devices(till: At) -> Reply<DeviceBook> {
-    till.host()?.devices()
+    till.owners()?.devices()
 }
 #[tauri::command(async)]
 fn add_device(till: At, name: String, role: Role, staff: i64, pin: String) -> Reply<DeviceBook> {
-    till.host()?.add_device(&name, role, staff, &pin)
+    till.owners()?.add_device(&name, role, staff, &pin)
 }
 #[tauri::command(async)]
 fn guest_book(till: At, start: bool) -> Reply<GuestBook> {
-    till.host()?.guest_book(start)
+    till.owners()?.guest_book(start)
 }
 #[tauri::command(async)]
 fn guest_stop(till: At) -> Reply<GuestBook> {
-    till.host()?.guest_stop()
+    till.owners()?.guest_stop()
 }
 #[tauri::command(async)]
 fn save_relay(till: At, address: String, code: String) -> Reply<DeviceBook> {
-    till.host()?.save_relay(&address, &code)
+    till.owners()?.save_relay(&address, &code)
 }
 #[tauri::command(async)]
 fn remove_device(till: At, id: String) -> Reply<DeviceBook> {
-    till.host()?.remove_device(&id)
+    till.owners()?.remove_device(&id)
 }
 /// Works through another billing computer from now on. This computer's own data stays where it is.
 #[tauri::command(async)]
 fn connect(app: tauri::AppHandle, till: At, code: String, address: String) -> Reply<()> {
-    if !till.host()?.devices()?.devices.is_empty() {
+    if !till.owners()?.devices()?.devices.is_empty() {
         return Err("Other devices work through this computer. Remove them first".into());
     }
     let fits = |role: &Value| match serde_json::from_value::<Role>(role.clone()) {
@@ -104,7 +104,7 @@ fn disconnect(app: tauri::AppHandle) -> Reply<()> {
 }
 #[tauri::command(async)]
 fn save_ai_key(till: At, key: String) -> Reply<()> {
-    till.host()?.with(|s| s.save_ai_key(&key))
+    till.owners()?.with(|s| s.save_ai_key(&key))
 }
 
 /// What the billing page has open, for the customer display.

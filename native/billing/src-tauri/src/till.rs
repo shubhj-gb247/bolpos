@@ -19,6 +19,9 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// This computer among the counters where people sign in. The others go by their device's id.
+const HERE: &str = "";
+
 pub enum Till {
     Here(Arc<Host>),
     There(Link, Role),
@@ -31,20 +34,27 @@ impl Till {
         }
         let shop = Shop::open(&dir.join("bolpos.db")).map_err(|e| e.to_string())?;
         let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
-        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None), slips: Default::default() });
+        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), signed: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None), slips: Default::default() });
         host.serve();
         Ok(Till::Here(host))
     }
 
     pub fn call(&self, cmd: &str, args: Value) -> Reply<Value> {
         match self {
-            Till::Here(host) => host.run(cmd, args),
+            Till::Here(host) => host.counter(HERE, cmd, args),
             Till::There(link, _) => link.call(cmd, args),
         }
     }
 
     pub fn ask<T: DeserializeOwned>(&self, cmd: &str, args: Value) -> Reply<T> {
         from_value(self.call(cmd, args)?).map_err(|e| e.to_string())
+    }
+
+    /// The billing computer itself, for what only an owner may do there.
+    pub fn owners(&self) -> Reply<&Arc<Host>> {
+        let host = self.host()?;
+        host.work_as(HERE)?;
+        host.with(|s| s.allowed("owner", &Value::Null)).map(|_| host)
     }
 
     pub fn host(&self) -> Reply<&Arc<Host>> {
@@ -60,6 +70,8 @@ pub struct Host {
     started: u128,
     /// When each device last asked for something.
     seen: Mutex<HashMap<String, Instant>>,
+    /// Who is signed in at each counter. Nobody is after a restart.
+    signed: Mutex<HashMap<String, i64>>,
     /// Whether devices can connect. None until there is one.
     serving: Mutex<Option<Reply<Arc<Door>>>>,
     /// The connection to the relay, for the owner's phone outside.
@@ -73,7 +85,41 @@ impl Host {
         f(&mut lock(&self.shop)).map_err(|e| e.to_string())
     }
 
-    fn run(&self, cmd: &str, args: Value) -> Reply<Value> {
+    fn work_as(&self, seat: &str) -> Reply<i64> {
+        let who = lock(&self.signed).get(seat).copied().unwrap_or(0);
+        self.with(|s| { s.work_as(who); Ok(who) })
+    }
+
+    /// A counter, where people sign in. Everything they do goes under their name, and only on their pages.
+    fn counter(&self, seat: &str, cmd: &str, args: Value) -> Reply<Value> {
+        let sit = |who: i64| { lock(&self.signed).insert(seat.to_owned(), who); };
+        match cmd {
+            "sign_in" => {
+                let (who, pin) = (args["id"].as_i64().unwrap_or(0), args["pin"].as_str().unwrap_or_default());
+                self.with(|s| s.sign_in(who, pin))?;
+                sit(who);
+            }
+            "sign_out" => sit(0),
+            "me" => {}
+            _ => {
+                let who = lock(&self.signed).get(seat).copied().unwrap_or(0);
+                // Customers order in windows on this computer too.
+                let who = if cmd.starts_with("partner_") { 0 } else { who };
+                self.with(|s| { s.work_as(who); s.allowed(cmd, &args) })?;
+                let mut out = self.run(who, cmd, args)?;
+                self.with(|s| { s.work_as(who); s.trim(cmd, &mut out) })?;
+                // The owner has just typed their PIN to turn signing in on.
+                if cmd == "save_login" && who == 0 {
+                    sit(OWNER);
+                }
+                return Ok(out);
+            }
+        }
+        let who = lock(&self.signed).get(seat).copied().unwrap_or(0);
+        Ok(json!(self.with(|s| s.me(who))?))
+    }
+
+    fn run(&self, who: i64, cmd: &str, args: Value) -> Reply<Value> {
         #[derive(Deserialize)]
         struct Print {
             printer: String,
@@ -96,7 +142,11 @@ impl Host {
             }
             "has_ai_key" => Ok(json!(self.with(|s| s.ai_key())?.is_some())),
             "read_bill" => Ok(json!(self.read_bill(args["photo"].as_str().unwrap_or_default())?)),
-            _ => lock(&self.shop).call(cmd, args),
+            _ => {
+                let mut shop = lock(&self.shop);
+                shop.work_as(who);
+                shop.call(cmd, args)
+            }
         }
     }
 
@@ -228,6 +278,16 @@ impl Service for Visitors {
         // Looked up every time, so a removed device stops at once.
         let known = self.0.with(|s| s.device(device))?.ok_or(REMOVED)?;
         lock(&self.0.seen).insert(device.to_owned(), Instant::now());
+        // A second counter has people who sign in there.
+        let Some(who) = known.doer() else {
+            if cmd != "role" && cmd != "used" {
+                if !may(known.role, cmd) {
+                    return Err(format!("This device may not do that ({cmd})"));
+                }
+                return self.0.counter(device, cmd, args);
+            }
+            return if cmd == "role" { Ok(json!(known.role)) } else { self.0.with(|s| s.device_used(device)).map(|_| Value::Null) };
+        };
         match cmd {
             "role" => Ok(json!(known.role)),
             "used" => self.0.with(|s| s.device_used(device)).map(|_| Value::Null),
@@ -240,14 +300,14 @@ impl Service for Visitors {
                     args = json!({});
                 }
                 args["staff"] = json!(known.staff);
-                let mut out = self.0.run(cmd, args)?;
+                let mut out = self.0.run(who, cmd, args)?;
                 if let Some(o) = out.as_object_mut() {
                     o.remove("state");
                 }
                 Ok(out)
             }
             _ if known.role == Role::Manager && cmd != "version" => {
-                let mut out = self.0.run(cmd, args)?;
+                let mut out = self.0.run(who, cmd, args)?;
                 if cmd == "manager_paid" {
                     // The phone sees neither the bills nor the slips.
                     out.as_object_mut().map(|o| o.remove("state"));
@@ -258,13 +318,13 @@ impl Service for Visitors {
                 Ok(out)
             }
             "owner_refund" => {
-                let mut out = self.0.run(cmd, args)?;
+                let mut out = self.0.run(who, cmd, args)?;
                 if let Some(Value::Array(s)) = out.get_mut("slips").map(Value::take) {
                     lock(&self.0.slips).extend(s);
                 }
                 Ok(out)
             }
-            _ => self.0.run(cmd, args),
+            _ => self.0.run(who, cmd, args),
         }
     }
 }

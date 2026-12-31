@@ -72,6 +72,19 @@ fn role(phone: At) -> Option<Role> {
     lock(&phone.till).as_ref().map(|t| t.1)
 }
 
+/// Asks the billing computer again, because the owner can change what a person is.
+#[tauri::command(async)]
+fn role_now(phone: At) -> Reply<Option<Role>> {
+    let Some((link, old)) = lock(&phone.till).clone() else { return Ok(None) };
+    let found = link.call("role", json!({}))?;
+    let new: Role = from_value(found.clone()).map_err(|e| e.to_string())?;
+    if new != old && new.is_phone() {
+        saved::set_role(&phone.dir, &found)?;
+        phone.load()?;
+    }
+    Ok(Some(new))
+}
+
 #[tauri::command(async)]
 fn connect(phone: At, code: String, address: String) -> Reply<()> {
     let fits = |role: &Value| match from_value::<Role>(role.clone()) {
@@ -131,7 +144,7 @@ pub fn start() {
         app.manage(phone);
         Ok(())
     })
-    .invoke_handler(tauri::generate_handler![shop, role, connect, disconnect, spot])
+    .invoke_handler(tauri::generate_handler![shop, role, role_now, connect, disconnect, spot])
     .run(tauri::generate_context!())
     .expect("BolPOS could not start");
 }

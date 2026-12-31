@@ -1,5 +1,5 @@
 //! The daily report and cash expenses.
-use crate::{bills::day, say, stock, Result, Shop};
+use crate::{bills::day, people, say, stock, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection};
@@ -21,7 +21,7 @@ impl Shop {
         let refunds = -one("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE amount < 0 AND at >= ? AND at < ?")?;
         let spent = self
             .db
-            .prepare("SELECT e.id, e.what, e.amount, e.mode, e.fixed, COALESCE(f.name, '') FROM expenses e LEFT JOIN staff f ON f.id = e.staff WHERE e.at >= ? AND e.at < ? ORDER BY e.id")?
+            .prepare(&format!("SELECT e.id, e.what, e.amount, e.mode, e.fixed, COALESCE(f.name, {}) FROM expenses e LEFT JOIN staff f ON f.id = e.staff WHERE e.at >= ? AND e.at < ? ORDER BY e.id", people::name("e.doer")))?
             .query_map(span, |r| Ok(Expense { id: r.get(0)?, what: r.get(1)?, amount: r.get(2)?, mode: r.get(3)?, fixed: r.get(4)?, who: r.get(5)? }))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         // How much of each ingredient, and what it cost when that is known.

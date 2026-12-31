@@ -146,6 +146,97 @@ pub struct Staff {
     pub name: String,
     /// Partner has learned the voice.
     pub known: bool,
+    /// They have a PIN and can sign in.
+    pub pin: bool,
+    pub job: Job,
+    /// Which pages they see when they are signed in. An owner sees all.
+    pub pages: Vec<String>,
+}
+
+/// Who did something, when it is not a person on the staff list. OWNER signs in with the owner's PIN.
+pub const OWNER: i64 = -1;
+pub const MANAGER: i64 = -2;
+
+pub const PAGES: &[&str] = &["Billing", "Past bills", "Khata", "Kitchen", "Stock", "Buy", "Menu", "Shift", "Report", "Staff", "Settings"];
+/// What the owner can open for staff. The rest is for the owner alone.
+pub const STAFF_MAY: [&str; 9] = ["Billing", "Khata", "Kitchen", "Stock", "Shift", "Past bills", "Buy", "Menu", "Report"];
+
+/// What a person is here. The same on the counter and on their phone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Job {
+    #[default]
+    Staff,
+    Manager,
+    Owner,
+}
+
+impl Job {
+    pub const ALL: [Job; 3] = [Job::Staff, Job::Manager, Job::Owner];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Job::Staff => "Staff",
+            Job::Manager => "Manager",
+            Job::Owner => "Owner",
+        }
+    }
+
+    /// The pages to start with. The owner can change them for each person.
+    pub fn pages(self) -> Vec<String> {
+        let all: &[&str] = match self {
+            Job::Staff => &["Billing", "Khata", "Kitchen", "Stock", "Shift"],
+            Job::Manager => &["Billing", "Khata", "Kitchen", "Stock", "Shift", "Buy"],
+            Job::Owner => &STAFF_MAY,
+        };
+        all.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    pub fn phone(self) -> Role {
+        match self {
+            Job::Staff => Role::Staff,
+            Job::Manager => Role::Manager,
+            Job::Owner => Role::Owner,
+        }
+    }
+}
+
+/// Who is signed in at a computer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Me {
+    /// People sign in here. Otherwise everybody sees everything.
+    pub on: bool,
+    /// 0 is nobody yet.
+    pub id: i64,
+    pub name: String,
+    pub job: Job,
+    pub pages: Vec<String>,
+    /// Who can sign in.
+    pub people: Vec<(i64, String)>,
+}
+
+impl Me {
+    pub fn signed(&self) -> bool {
+        !self.on || self.id != 0
+    }
+    /// An owner, or a shop where nobody signs in.
+    pub fn boss(&self) -> bool {
+        !self.on || (self.id != 0 && self.job == Job::Owner)
+    }
+    pub fn can(&self, page: &str) -> bool {
+        self.boss() || self.pages.iter().any(|p| p == page)
+    }
+}
+
+/// One change of the stock.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moved {
+    pub time: String,
+    pub name: String,
+    pub why: String,
+    /// Above 0 when it came in.
+    pub qty: i64,
+    pub unit: String,
+    pub who: String,
 }
 
 /// Something staff said.
@@ -499,6 +590,9 @@ pub struct PaidBill {
     pub refunded: Paise,
     /// Whose khata it went on.
     pub khata: Option<String>,
+    /// Who took the payment, and who gave money back.
+    pub who: String,
+    pub refunded_by: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -642,8 +736,8 @@ pub struct Customer {
     pub name: String,
     pub phone: String,
     pub owes: Paise,
-    /// (when, what, amount), newest first
-    pub entries: Vec<(String, String, Paise)>,
+    /// (when, what, amount, who did it), newest first
+    pub entries: Vec<(String, String, Paise, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -672,6 +766,7 @@ impl StockMove {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpenShift {
     pub since: String,
+    pub who: String,
     pub opening: Paise,
     pub bills: Paise,
     pub khata: Paise,
@@ -689,6 +784,8 @@ pub struct PastShift {
     pub expected: Paise,
     pub counted: Paise,
     pub note: String,
+    pub opened_by: String,
+    pub closed_by: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -736,7 +833,7 @@ pub struct Expense {
     pub mode: String,
     /// A payment to a vendor, which stays.
     pub fixed: bool,
-    /// Who told Partner about it. Empty when it was typed.
+    /// Who spent it, or else who typed it.
     pub who: String,
 }
 

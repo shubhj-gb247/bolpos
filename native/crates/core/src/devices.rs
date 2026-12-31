@@ -1,5 +1,5 @@
 //! The other computers of the restaurant that work through this one, and the key for the online AI.
-use crate::{say, Error, Result, Shop};
+use crate::{say, staff, Error, Result, Shop};
 use bolpos_types::*;
 use rusqlite::{params, OptionalExtension};
 
@@ -29,10 +29,23 @@ pub struct Known {
     pub name: String,
     pub role: Role,
     pub secret: String,
-    /// Whose phone it is, for `Role::Staff`.
+    /// Whose phone it is. 0 when it is no one person's.
     pub staff: i64,
     /// It has connected once.
     pub used: bool,
+}
+
+impl Known {
+    /// Who gets the credit for what is done on it. None when people sign in on it themselves.
+    pub fn doer(&self) -> Option<i64> {
+        match self.role {
+            Role::Till => None,
+            _ if self.staff > 0 => Some(self.staff),
+            Role::Owner => Some(OWNER),
+            Role::Manager => Some(MANAGER),
+            _ => Some(0),
+        }
+    }
 }
 
 const AI: &str = "ai_key";
@@ -54,9 +67,19 @@ impl Shop {
         Ok(self.devices()?.into_iter().find(|d| d.id == id))
     }
 
-    /// `staff` is whose phone it is, for a staff phone. An owner's phone needs the owner's PIN, when there is one.
+    /// `staff` is whose phone it is. An owner's phone needs the owner's PIN, when there is one.
     pub fn add_device(&mut self, id: &str, name: &str, role: Role, secret: &str, staff: i64, pin: &str) -> Result<()> {
         let mut name = name.trim().to_owned();
+        // On a person's phone their job decides what it is for.
+        let mut role = role;
+        if role.is_phone() && staff > 0 {
+            let person = staff::list(&self.db)?.into_iter().find(|p| p.id == staff);
+            let person = person.ok_or(Error::Say("Choose whose phone it is. People are added on the Staff page".into()))?;
+            role = person.job.phone();
+            name = format!("{}'s phone", person.name);
+        } else if role == Role::Staff {
+            return say("Choose whose phone it is. People are added on the Staff page");
+        }
         if role == Role::Owner {
             if !self.has_owner_pin()? {
                 return say("Set the owner's PIN first, on the Staff page. Otherwise anybody here could add an owner's phone");
@@ -67,17 +90,13 @@ impl Shop {
         if role == Role::Manager {
             self.check_owner_pin(pin)?;
         }
-        if role == Role::Staff {
-            let person = self.db.query_row("SELECT name FROM staff WHERE id = ? AND NOT gone", [staff], |r| r.get::<_, String>(0)).optional()?;
-            name = format!("{}'s phone", person.ok_or(Error::Say("Choose whose phone it is. People are added on the Staff page".into()))?);
-        }
         if name.is_empty() {
             return say("Please type a name, such as Kitchen");
         }
         if self.devices()?.iter().any(|d| d.name.to_lowercase() == name.to_lowercase()) {
             return say(format!("{name} is already in the list"));
         }
-        let staff = if role == Role::Staff { staff } else { 0 };
+        let staff = if role.is_phone() { staff } else { 0 };
         self.db.execute("INSERT INTO devices (id, name, role, secret, staff) VALUES (?, ?, ?, ?, ?)", params![id, name, serde_json::to_string(&role).unwrap(), secret, staff])?;
         Ok(())
     }

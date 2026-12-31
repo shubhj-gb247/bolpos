@@ -1,5 +1,5 @@
 //! Counting stock by hand. Bills take it out by recipe on their own.
-use crate::{say, Result, Shop};
+use crate::{clock_ms, people, say, Result, Shop};
 use bolpos_types::*;
 use chrono::{Local, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -7,6 +7,15 @@ use rusqlite::{params, Connection, OptionalExtension};
 impl Shop {
     pub fn stock(&self) -> Result<Vec<Ingredient>> {
         all(&self.db)
+    }
+
+    /// What happened to one ingredient, the newest first, and who did it. 0 is all of them, without what the bills used.
+    pub fn stock_log(&self, id: i64) -> Result<Vec<Moved>> {
+        Ok(self
+            .db
+            .prepare(&format!("SELECT s.at, i.name, s.why, s.qty, i.unit, {} FROM stock_moves s JOIN ingredients i ON i.id = s.ing WHERE CASE ?1 WHEN 0 THEN s.why NOT LIKE 'Bill %' ELSE s.ing = ?1 END ORDER BY s.id DESC LIMIT 100", people::name("s.doer")))?
+            .query_map([id], |r| Ok(Moved { time: clock_ms(r.get(0)?), name: r.get(1)?, why: r.get(2)?, qty: r.get(3)?, unit: r.get(4)?, who: r.get(5)? }))?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn move_stock(&mut self, id: i64, kind: StockMove, qty: i64) -> Result<Outcome> {

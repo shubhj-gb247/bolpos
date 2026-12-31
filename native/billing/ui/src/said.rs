@@ -256,7 +256,7 @@ pub fn goods_sheet(app: App, t: Told) -> impl IntoView {
     app.note.set(Default::default());
     let (id, pin, locked) = (t.id, RwSignal::new(String::new()), RwSignal::new(false));
     spawn_local(async move {
-        if call::<bool>("has_owner_pin", Nothing {}).await == Ok(true) {
+        if !app.me.with_untracked(|m| m.on && m.boss()) && call::<bool>("has_owner_pin", Nothing {}).await == Ok(true) {
             locked.try_set(true);
         }
     });
@@ -267,7 +267,7 @@ pub fn goods_sheet(app: App, t: Told) -> impl IntoView {
             <p>{format!("{}: “{}”, {}. No bill.", if t.who.is_empty() { "Somebody".into() } else { t.who }, t.text, t.time)}</p>
             {(t.amount > 0).then(|| view! { <p>{format!("Paid in cash: {}", rs(t.amount))}</p> })}
             {saved_photo(app, id)}
-            <Show when=move || locked.get() fallback=|| view! { <p class="note">"Anybody here can approve this. Set the owner's PIN on the Staff page to change that."</p> }>
+            <Show when=move || locked.get() fallback=move || (!app.me.with(|m| m.on)).then(|| view! { <p class="note">"Anybody here can approve this. Set the owner's PIN on the Staff page to change that."</p> })>
                 <label for="g_pin">"Owner's PIN"<input id="g_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>
             </Show>
             {sheet_error(app)}

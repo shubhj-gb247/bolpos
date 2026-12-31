@@ -878,3 +878,84 @@ fn a_table_tells_where_its_dishes_are() {
     assert!(o.unsent);
     assert!(shop.print_bill("T2").is_err());
 }
+
+#[test]
+fn people_sign_in_and_their_name_stays_on_what_they_do() {
+    use serde_json::json;
+    let mut shop = Shop::in_memory().unwrap();
+    shop.save_staff(0, "Ravi").unwrap();
+    shop.save_staff(0, "Meena").unwrap();
+    let id = |s: &Shop, n: &str| s.staff().unwrap().staff.iter().find(|p| p.name == n).unwrap().id;
+    let (ravi, meena) = (id(&shop, "Ravi"), id(&shop, "Meena"));
+    let milk = shop.stock().unwrap().into_iter().find(|i| i.name == "Milk").unwrap();
+    shop.move_stock(milk.id, StockMove::Received, 1000).unwrap();
+    assert!(shop.allowed("save_settings", &json!({})).is_ok(), "nobody signs in yet");
+
+    // The owner's PIN comes first, and turns it on.
+    assert!(shop.save_login(ravi, Job::Staff, Some("1234"), &Job::Staff.pages(), "").is_err());
+    shop.save_owner_pin("", "987654").unwrap();
+    assert!(shop.save_login(ravi, Job::Staff, Some("1234"), &Job::Staff.pages(), "111111").is_err());
+    assert!(shop.save_login(ravi, Job::Staff, Some("12"), &Job::Staff.pages(), "987654").is_err());
+    shop.save_login(ravi, Job::Staff, Some("1234"), &Job::Staff.pages(), "987654").unwrap();
+    assert!(shop.allowed("change", &json!({})).is_err() && shop.allowed("state", &json!({})).is_ok());
+    assert!(shop.save_owner_pin("987654", "").is_err(), "the owner could not sign in any more");
+    assert_eq!(shop.me(0).unwrap().people.len(), 2, "Meena has no PIN");
+    assert!(shop.sign_in(ravi, "4321").is_err() && shop.sign_in(meena, "").is_err());
+    shop.sign_in(ravi, "1234").unwrap();
+
+    shop.work_as(ravi);
+    let noted = |moves: serde_json::Value| json!({ "noted": { "moves": moves } });
+    for (cmd, args, ok) in [("change", json!({}), true), ("move_stock", json!({}), true), ("save_noted", noted(json!([1])), true), ("refund", json!({}), false), ("report", json!({}), false), ("set_price", json!({}), false), ("save_ingredient", json!({}), false), ("save_login", json!({}), false), ("save_settings", json!({}), false), ("add_device", json!({}), false), ("nothing", json!({}), false)] {
+        assert_eq!(shop.allowed(cmd, &args).is_ok(), ok, "{cmd}");
+    }
+    assert!(shop.speak("chai ka price 50 rupaye", "T1", None).is_err());
+    let mut seen = json!([{ "name": "Milk", "cost": 6000, "vendor": 1 }]);
+    shop.trim("stock", &mut seen).unwrap();
+    assert_eq!(seen[0]["cost"], 0);
+
+    // Stock, khata, payments, shifts and expenses.
+    shop.move_stock(milk.id, StockMove::Wasted, 500).unwrap();
+    let chai = shop.state().unwrap().menu[0].id;
+    let total = shop.change("T1", chai, 1).unwrap().state.orders[0].totals.total;
+    shop.pay("T1", &[(PayMode::Khata, total)], total, Some(&Who { name: "Asha".into(), phone: String::new() })).unwrap();
+    shop.open_shift(0).unwrap();
+    shop.add_expense("Gas", 100, PayMode::Cash).unwrap();
+    let log = shop.stock_log(0).unwrap();
+    assert_eq!((log[0].why.as_str(), log[0].who.as_str(), log[0].qty), ("Wasted", "Ravi", -500));
+    assert_eq!((log[1].why.as_str(), log[1].who.as_str()), ("Received", ""));
+    assert_eq!(shop.khata().unwrap()[0].entries[0].3, "Ravi");
+    assert_eq!(shop.report(0).unwrap().spent[0].who, "Ravi");
+
+    shop.sign_in(OWNER, "987654").unwrap();
+    shop.work_as(OWNER);
+    let bill = shop.past_bills(0).unwrap().bills.remove(0);
+    shop.refund(bill.id, 100, PayMode::Cash, "cold").unwrap();
+    let bill = shop.past_bills(0).unwrap().bills.remove(0);
+    assert_eq!((bill.who.as_str(), bill.refunded_by.as_str()), ("Ravi", "Owner"));
+    shop.close_shift(0, "").unwrap();
+    let shift = shop.shifts().unwrap().past.remove(0);
+    assert_eq!((shift.opened_by.as_str(), shift.closed_by.as_str()), ("Ravi", "Owner"));
+
+    // One account for the counter and the phone: the phone follows the role.
+    shop.add_device("AB12", "", Role::Staff, "x", ravi, "").unwrap();
+    shop.save_login(ravi, Job::Manager, None, &Job::Manager.pages(), "").unwrap();
+    let phone = shop.device("AB12").unwrap().unwrap();
+    assert_eq!((phone.role, phone.doer()), (Role::Manager, Some(ravi)));
+    shop.save_login(meena, Job::Owner, Some("5555"), &Job::Owner.pages(), "").unwrap();
+    shop.work_as(meena);
+    assert!(shop.allowed("save_settings", &json!({})).is_ok());
+    shop.work_as(ravi);
+    assert!(shop.allowed("order_stock", &json!({})).is_ok() && shop.allowed("refund", &json!({})).is_err());
+    shop.change_pin("1234", "7777").unwrap();
+    assert!(shop.sign_in(ravi, "1234").is_err() && shop.sign_in(ravi, "7777").is_ok());
+
+    // A removed person is out at once, and their name stays on what they did.
+    shop.work_as(OWNER);
+    shop.remove_staff(ravi).unwrap();
+    assert!(!shop.me(ravi).unwrap().signed());
+    assert_eq!(shop.stock_log(0).unwrap()[0].who, "Ravi");
+    for _ in 0..5 {
+        assert!(shop.sign_in(meena, "0000").is_err());
+    }
+    assert!(shop.sign_in(meena, "5555").unwrap_err().to_string().contains("wait"));
+}

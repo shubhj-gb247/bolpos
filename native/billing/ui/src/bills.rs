@@ -181,9 +181,9 @@ pub fn PastPage(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{format!("Bill {}, {}", b.no, b.label)}</b><small>{b.items}</small></div>
-                                <span>{b.time}</span>
+                                <span>{b.time}{(!b.who.is_empty()).then(|| view! { <small class="below">{b.who.clone()}</small> })}</span>
                                 <span class="by">{match b.khata { Some(who) => format!("{} ({who})", b.paid_by), None => b.paid_by }}</span>
-                                <span class="money">{rs(b.total)}{(b.refunded > 0).then(|| view! { <small class="bad">{format!("{} refunded", rs(b.refunded))}</small> })}</span>
+                                <span class="money">{rs(b.total)}{(b.refunded > 0).then(|| view! { <small class="bad">{format!("{} refunded{}", rs(b.refunded), by(&b.refunded_by))}</small> })}</span>
                                 <button on:click=move |_| app.act("reprint", Id { id }, |_| ())>"Reprint"</button>
                                 <button disabled={b.refunded >= b.total} on:click=move |_| app.sheet.set(Some(Sheet::Refund(again.clone())))>"Refund"</button>
                             </div>
