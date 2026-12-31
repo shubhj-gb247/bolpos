@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-billing"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-core",
  "bolpos-link",
@@ -443,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-billing-ui"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-types",
  "console_error_panic_hook",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-core"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-types",
  "chrono",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-link"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "getrandom 0.3.4",
  "serde_json",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-phone"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-link",
  "bolpos-types",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "bolpos-phone-ui"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-types",
  "console_error_panic_hook",
@@ -508,14 +508,14 @@ dependencies = [
 
 [[package]]
 name = "bolpos-printer"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "bolpos-reader"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "anthropic",
  "bolpos-types",
@@ -527,21 +527,21 @@ dependencies = [
 
 [[package]]
 name = "bolpos-relay"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-link",
 ]
 
 [[package]]
 name = "bolpos-types"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "bolpos-voice"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "bolpos-types",
  "cpal",

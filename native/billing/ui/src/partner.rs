@@ -70,6 +70,9 @@ struct Partner {
     after: RwSignal<Option<i64>>,
 }
 
+/// How long an order is taken after "Hey Partner" or the button. It has to cover the speaking too.
+const CALLED: f64 = 15000.0;
+
 impl Partner {
     fn t(self, hindi: &'static str, english: &'static str) -> &'static str {
         if self.english.get() { english } else { hindi }
@@ -116,7 +119,7 @@ impl Partner {
                 pause(150).await;
             }
             if self.called.get_untracked() > 0.0 {
-                self.called.set(now() + 9000.0);
+                self.called.set(now() + CALLED);
             }
             self.speaking.set(false);
         });
@@ -124,7 +127,7 @@ impl Partner {
 
     fn ask(self) {
         self.touched.set(now());
-        self.called.set(now() + 9000.0);
+        self.called.set(now() + CALLED);
         self.problem.set(String::new());
     }
 
@@ -231,7 +234,9 @@ impl Partner {
 
     async fn refresh(self) {
         if let Ok(all) = call::<Vec<PartnerOrder>>("partner_orders", Nothing {}).await {
-            self.orders.set(all);
+            if self.orders.with_untracked(|old| *old != all) {
+                self.orders.set(all);
+            }
         }
     }
 }
@@ -308,6 +313,10 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
             }
             if matches!(&step, Step::Pay(x, _) | Step::Details(x) if !all.iter().any(|o| o.id == x.id)) {
                 p.home(); // cancelled at the counter
+            }
+            // Nobody spoke: the button says so again, and can be pressed again.
+            if !p.speaking.get_untracked() && (1.0..now()).contains(&p.called.get_untracked()) {
+                p.called.set(0.0);
             }
             let quiet = (now() - p.touched.get_untracked()) / 1000.0;
             match p.step.get_untracked() {
@@ -415,10 +424,15 @@ fn home_view(p: Partner) -> impl IntoView {
             <button class="start" on:click=start>{p.t("शुरू कीजिए", "Start")}</button>
         }.into_any();
     }
+    // Only what is shown, so that the button is not made anew while the mouse is pressed on it.
+    let voice = Memo::new(move |_| match app.voice.get() {
+        v @ (Voice::Missing | Voice::Downloading(..)) => v,
+        _ => Voice::Ready,
+    });
     view! {
         <h1>{p.t("बोलिए “Hey Partner”", "Say “Hey Partner”")}</h1>
         <p>{p.t("जैसे: “Hey Partner, एक कोल्ड ड्रिंक चाहिए”", "Such as: “Hey Partner, one cold drink please”")}</p>
-        {move || match app.voice.get() {
+        {move || match voice.get() {
             Voice::Missing => view! {
                 <p>"Staff: Partner needs the voice pack once, 230 MB from the internet. After that it works offline."</p>
                 <button on:click=move |_| app.get_voice()>"Download the voice pack"</button>
@@ -444,14 +458,16 @@ fn order_view(p: Partner) -> impl IntoView {
     let upi = move || p.app.state.with(|s| !s.settings.upi.is_empty());
     view! {
         <h1>{p.t("आपका ऑर्डर", "Your order")}</h1>
-        <div class="cart">{move || p.price.get().lines.into_iter().map(|l| {
+        // A dish keeps its row when its number changes, so quick clicks on + and − all count.
+        <div class="cart"><For each=move || p.price.get().lines key=|l| l.item let:l>{
             let id = l.item;
+            let line = Memo::new(move |_| p.price.with(|o| o.lines.iter().find(|x| x.item == id).map_or((0, 0), |x| (x.qty, x.amount))));
             view! {
                 <div><span>{l.name.clone()}</span>
-                    <button aria-label=format!("Less {}", l.name) on:click=move |_| by(id, -1)>"−"</button><b>{l.qty}</b><button aria-label=format!("More {}", l.name) on:click=move |_| by(id, 1)>"+"</button>
-                    <span class="amount">{rupees(l.amount)}</span></div>
+                    <button aria-label=format!("Less {}", l.name) on:click=move |_| by(id, -1)>"−"</button><b>{move || line.get().0}</b><button aria-label=format!("More {}", l.name) on:click=move |_| by(id, 1)>"+"</button>
+                    <span class="amount">{move || rupees(line.get().1)}</span></div>
             }
-        }).collect_view()}</div>
+        }</For></div>
         <p class="sum"><span>{p.t("कुल (GST के साथ)", "Total with GST")}</span><b>{move || rupees(p.price.get().totals.total)}</b></p>
         <div class="two">
             <button disabled=move || p.app.busy.get() on:click=move |_| p.place(true)>{p.t("कैश", "Cash")}</button>

@@ -176,7 +176,7 @@ nav .last{margin-left:auto}
 @media (prefers-reduced-motion:reduce){.partner .live .wave i{animation:none;transform:none}}
 .partner .heard{font-size:30px;font-weight:700;line-height:1.25;min-height:76px}
 .partner .tokens{font-size:22px;min-height:62px}
-.partner main{background:#fff;padding:30px 40px;justify-content:center;gap:18px}
+.partner main{background:#fff;padding:30px 40px;justify-content:safe center;gap:18px}
 .partner h1{font-size:46px;font-weight:700;line-height:1.2}
 .partner h2{font-size:28px;font-weight:700;line-height:1.25}
 .partner main>p{color:var(--mute)}

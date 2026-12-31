@@ -28,6 +28,34 @@ try {
   await page.getByText("Paid by Cash. Thank you!").waitFor();
   await page.getByRole("button", {name: "Done"}).click();
 
+  // Partner with the real Windows mouse, in a window and in full screen: menu, a dish, Next, then + three times quickly.
+  {
+    await page.getByRole("button", {name: "Settings"}).click();
+    await page.getByRole("button", {name: /Second screens/}).click();
+    const opening = browser.contexts()[0].waitForEvent("page");
+    await page.getByRole("button", {name: "Open Partner"}).click();
+    const p = await opening;
+    p.setDefaultTimeout(15000);
+    const press = async (what, times = 1) => {
+      await what.waitFor();
+      await p.waitForTimeout(400);
+      const b = await what.boundingBox(), dpr = await p.evaluate(() => devicePixelRatio);
+      execFileSync("powershell", ["-NoProfile", "-File", path.resolve("billing/mouse.ps1"), "BolPOS Partner", Math.round((b.x + b.width / 2) * dpr), Math.round((b.y + b.height / 2) * dpr), times], {stdio: "inherit"});
+    };
+    for (const full of [false, true]) {
+      if (full) { await p.evaluate(() => window.__TAURI__.core.invoke("full_screen")); await p.waitForTimeout(1500); }
+      await press(p.getByRole("button", {name: "या मेन्यू से चुनिए"}));
+      await press(p.getByRole("button", {name: /Samosa/}));
+      await press(p.getByRole("button", {name: "आगे (1)"}));
+      await press(p.getByRole("button", {name: "More Samosa"}), 3);
+      await p.locator(".cart b", {hasText: "4"}).waitFor();
+      await press(p.getByRole("button", {name: "रद्द कीजिए"}));
+      await p.getByText("बोलिए “Hey Partner”").waitFor();
+      console.log(`Partner follows the real mouse ${full ? "in full screen" : "in a window"}`);
+    }
+    await page.evaluate(() => window.__TAURI__.core.invoke("close_screen", {name: "partner"}));
+  }
+
   // The same table again, by voice: download the voice pack, then speak.
   await page.getByRole("button", {name: "Speak an order"}).click();
   await page.getByRole("button", {name: "Download"}).click();

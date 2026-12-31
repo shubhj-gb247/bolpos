@@ -150,11 +150,19 @@ fn open_screen(app: tauri::AppHandle, name: String) -> Reply<()> {
         .initialization_script(format!("window.BOLPOS_SCREEN = '{name}'"))
         .inner_size(1024.0, 600.0)
         .min_inner_size(800.0, 480.0);
+    let full = free.is_some();
     if let Some(m) = free {
         let at = m.position().to_logical::<f64>(m.scale_factor());
-        w = w.position(at.x, at.y).fullscreen(true);
+        w = w.position(at.x, at.y);
     }
-    w.build().map(|_| ()).map_err(|e| format!("{title} could not be opened: {e}"))
+    // Full screen only once the page is in the window: it then follows the move to a monitor with another scale,
+    // and the mouse points at what is under it.
+    w.build().and_then(|w| {
+        if full {
+            w.set_fullscreen(true)?;
+        }
+        w.set_focus()
+    }).map_err(|e| format!("{title} could not be opened: {e}"))
 }
 #[tauri::command(async)]
 fn close_screen(app: tauri::AppHandle, name: String) -> Reply<()> {
