@@ -1,6 +1,6 @@
 # BolPOS native apps (Rust)
 
-The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos in the Marigold design. Billing is the first app. The web app in the repository root still works and is not changed by anything here.
+The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos. The billing screen follows [docs/look.md](docs/look.md): read it before changing how a page looks. Billing is the first app. The web app in the repository root still works and is not changed by anything here.
 
 | Folder | What it is |
 |---|---|

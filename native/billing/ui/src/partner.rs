@@ -715,7 +715,7 @@ pub fn waiting(app: App) -> impl IntoView {
                 if all.with_untracked(|old| *old != now) {
                     all.set(now);
                     if let Ok(s) = call::<State>("state", Nothing {}).await {
-                        app.state.set(s);
+                        app.settle(s);
                     }
                 }
             }

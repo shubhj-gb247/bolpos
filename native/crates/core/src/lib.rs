@@ -77,7 +77,7 @@ impl Shop {
         // FULL: a paid bill survives a power cut.
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;")?;
         let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > 13 {
+        if version > 14 {
             return say("This data was saved by a newer BolPOS. Please update the app.");
         }
         let tx = db.transaction()?;
@@ -138,6 +138,10 @@ impl Shop {
         if version < 13 {
             tx.execute_batch(include_str!("v13.sql"))?;
             tx.execute_batch("PRAGMA user_version = 13")?;
+        }
+        if version < 14 {
+            tx.execute_batch(include_str!("v14.sql"))?;
+            tx.execute_batch("PRAGMA user_version = 14")?;
         }
         tx.commit()?;
         Ok(Shop { db })
@@ -342,8 +346,8 @@ fn order_id(db: &Connection, key: &str) -> Result<Option<i64>> {
 
 fn lines(db: &Connection, order: i64, s: &Settings) -> Result<(Vec<Line>, Totals)> {
     let rows = db
-        .prepare_cached("SELECT item, name, qty, price, gst FROM lines WHERE order_id = ? AND qty > 0 ORDER BY rowid")?
-        .query_map([order], |r| Ok((Line { item: r.get(0)?, name: r.get(1)?, qty: r.get(2)?, amount: 0 }, r.get(3)?, r.get(4)?)))?
+        .prepare_cached("SELECT item, name, qty, price, gst, sent FROM lines WHERE order_id = ? AND qty > 0 ORDER BY rowid")?
+        .query_map([order], |r| Ok((Line { item: r.get(0)?, name: r.get(1)?, qty: r.get(2)?, amount: 0, sent: r.get(5)?, ready: 0 }, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<Vec<(Line, i64, i64)>>>()?;
     let discount = discount(db, order)?;
     let totals = money::totals(rows.iter().map(|(l, price, gst)| (*price, l.qty, *gst)), discount, s.prices_include_gst);
@@ -369,11 +373,20 @@ fn state(db: &Connection) -> Result<State> {
     let mut orders = Vec::new();
     let mut push = |key: String, found: Option<(i64, bool)>| -> Result<()> {
         let discount = found.map_or(Ok(Discount::None), |f| discount(db, f.0))?;
-        let (lines, totals) = match found {
+        let (mut lines, totals) = match found {
             Some((id, _)) => lines(db, id, &settings)?,
             None => Default::default(),
         };
-        orders.push(Order { label: label(&key), key, lines, totals, discount, unsent: found.is_some_and(|f| f.1) });
+        let (mut cancelled, mut opened, mut waiting, mut billed) = (vec![], 0, 0, false);
+        if let Some((id, _)) = found {
+            (opened, billed) = db.query_row("SELECT opened_at, billed FROM orders WHERE id = ?", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            cancelled = db
+                .prepare_cached("SELECT item, name, sent - qty FROM lines WHERE order_id = ? AND qty < sent ORDER BY rowid")?
+                .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            waiting = cooking(db, &key, opened, &mut lines)?;
+        }
+        orders.push(Order { label: label(&key), key, lines, totals, discount, unsent: found.is_some_and(|f| f.1), cancelled, opened, waiting, billed });
         Ok(())
     };
     for n in 1..=settings.tables {
@@ -385,7 +398,22 @@ fn state(db: &Connection) -> Result<State> {
     for (id, key, unsent) in open {
         push(key, Some((id, unsent)))?;
     }
-    Ok(State { settings, menu, orders })
+    Ok(State { settings, menu, orders, now: Local::now().timestamp_millis() })
+}
+
+/// Fills in what the kitchen has marked ready, and returns when the oldest unfinished ticket was sent. Tickets name their dishes, as they are kept after the order is gone.
+fn cooking(db: &Connection, key: &str, opened: i64, lines: &mut [Line]) -> Result<i64> {
+    let tickets = db
+        .prepare_cached("SELECT at, ready_at IS NOT NULL, lines FROM kots WHERE key = ? AND at >= ? ORDER BY no")?
+        .query_map(params![key, opened], |r| Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default())))?
+        .collect::<rusqlite::Result<Vec<(i64, bool, Vec<(String, i64)>)>>>()?;
+    for l in lines.iter_mut() {
+        l.ready = tickets.iter().filter(|t| t.1).flat_map(|t| &t.2).filter(|(name, _)| *name == l.name).map(|(_, n)| n).sum();
+    }
+    if lines.iter().all(|l| l.places().1 == 0) {
+        return Ok(0);
+    }
+    Ok(tickets.iter().find(|t| !t.1 && t.2.iter().any(|(_, n)| *n > 0)).map_or(0, |t| t.0))
 }
 
 /// Dishes that the stock is not enough for, one more plate each.
@@ -510,6 +538,7 @@ fn change(db: &Connection, key: &str, item: i64, by: i64) -> Result<()> {
 /// Drops lines the kitchen never heard of, and frees a table that has nothing left.
 /// An empty takeaway stays, so its number is not lost while the person is still choosing.
 fn tidy(db: &Connection, id: i64) -> Result<()> {
+    db.execute("UPDATE orders SET billed = 0 WHERE id = ?", [id])?; // the printed bill is no longer right
     db.execute("DELETE FROM lines WHERE order_id = ? AND qty = 0 AND sent = 0", [id])?;
     db.execute("DELETE FROM orders WHERE id = ?1 AND key LIKE 'T%' AND NOT EXISTS (SELECT 1 FROM lines WHERE order_id = ?1)", [id])?;
     Ok(())
@@ -549,17 +578,16 @@ fn use_stock(db: &Connection, order: i64, bill: i64) -> Result<Vec<String>> {
     Ok(low)
 }
 
-/// The bill as it was paid. A copy says so, and shows any refund.
-fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
-    let s = settings(db)?;
-    let (bill, key, at, totals): (i64, String, i64, String) =
-        db.query_row("SELECT bill_no, key, paid_at, totals FROM orders WHERE id = ?", [order], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    let t: Totals = serde_json::from_str(&totals).map_err(|e| Error::Say(format!("The saved bill could not be read: {e}")))?;
-    let mut head: Vec<String> = [s.address.clone(), if s.gstin.is_empty() { String::new() } else { format!("GSTIN {}", s.gstin) }].into_iter().filter(|x| !x.is_empty()).collect();
-    head.push(format!("Bill {bill}, {}{}", label(&key), if copy { " (copy)" } else { "" }));
-    head.push(clock_ms(at));
+/// The restaurant's address and GSTIN, on top of every bill.
+fn shop_head(s: &Settings) -> Vec<String> {
+    [s.address.clone(), if s.gstin.is_empty() { String::new() } else { format!("GSTIN {}", s.gstin) }].into_iter().filter(|x| !x.is_empty()).collect()
+}
+
+type Rows = Vec<(String, String)>;
+
+/// The dishes and the sums of a bill.
+fn bill_rows(lines: Vec<Line>, t: &Totals) -> (Rows, Rows) {
     let amount = |p: Paise| format!("{}{}.{:02}", if p < 0 { "-" } else { "" }, p.abs() / 100, p.abs() % 100);
-    let lines = lines(db, order, &s)?.0;
     // The GST setting may have changed since, so the saved numbers say which kind of prices these were.
     let plain = lines.iter().map(|l| l.amount).sum::<Paise>() == t.sub;
     let rows = lines.into_iter().map(|l| (format!("{} × {}", l.qty, l.name), amount(l.amount))).collect();
@@ -572,6 +600,19 @@ fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
         sums.push(("Round off".into(), amount(t.round)));
     }
     sums.push(("Total".into(), rupees(t.total)));
+    (rows, sums)
+}
+
+/// The bill as it was paid. A copy says so, and shows any refund.
+fn bill_slip(db: &Connection, order: i64, copy: bool) -> Result<Slip> {
+    let s = settings(db)?;
+    let (bill, key, at, totals): (i64, String, i64, String) =
+        db.query_row("SELECT bill_no, key, paid_at, totals FROM orders WHERE id = ?", [order], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+    let t: Totals = serde_json::from_str(&totals).map_err(|e| Error::Say(format!("The saved bill could not be read: {e}")))?;
+    let mut head = shop_head(&s);
+    head.push(format!("Bill {bill}, {}{}", label(&key), if copy { " (copy)" } else { "" }));
+    head.push(clock_ms(at));
+    let (rows, sums) = bill_rows(lines(db, order, &s)?.0, &t);
     let refunded: Paise = db.query_row("SELECT COALESCE(-SUM(amount), 0) FROM payments WHERE order_id = ? AND amount < 0", [order], |r| r.get(0))?;
     let khata: Option<String> = db.query_row("SELECT c.name FROM khata k JOIN customers c ON c.id = k.customer WHERE k.order_id = ? AND k.amount > 0", [order], |r| r.get(0)).optional()?;
     head.extend(partner::token(db, order)?);

@@ -1,4 +1,4 @@
-//! The Marigold billing screen. It only shows state and sends actions: every rule is in bolpos-core.
+//! The billing app. It only shows state and sends actions: every rule is in bolpos-core.
 mod bills;
 mod buy;
 mod devices;
@@ -15,6 +15,7 @@ mod screens;
 mod shift;
 mod staff;
 mod stock;
+mod till;
 
 use bolpos_types::*;
 use leptos::{ev::SubmitEvent, html, prelude::*};
@@ -30,7 +31,7 @@ extern "C" {
 
 /// What this computer does itself. Everything else goes to the shop's data, which can be on another computer.
 const OWN: &[&str] = &[
-    "send_order", "link", "devices", "add_device", "remove_device", "save_relay", "guest_book", "guest_stop", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
+    "online", "send_order", "link", "devices", "add_device", "remove_device", "save_relay", "guest_book", "guest_stop", "connect", "disconnect", "save_ai_key", "knows_people", "people_download", "lesson",
     "show_customer", "customer_view", "open_screens", "open_screen", "close_screen", "full_screen", "overhear", "speak", "voice", "voice_download", "listen", "listen_stop",
 ];
 
@@ -100,7 +101,6 @@ struct Save {
 
 #[derive(Clone, PartialEq)]
 enum Sheet {
-    Pay(PayMode, Order),
     Split(Order),
     Discount(Order),
     /// The dish, and the categories and ingredients to choose from.
@@ -184,12 +184,47 @@ struct App {
     voice: RwSignal<Voice>,
     /// What is typed, or was heard.
     text: RwSignal<String>,
-    /// What the last spoken or typed order changed on which bill, until something else is done.
-    fresh: RwSignal<Option<Fresh>>,
+    /// The words of the last order, as they were heard or typed.
+    heard: RwSignal<String>,
+    /// Someone is typing, so the box shows that and not the last action.
+    typing: RwSignal<bool>,
+    /// What Undo takes back, the newest last.
+    steps: RwSignal<Vec<Step>>,
+    /// How the open bill is being paid.
+    way: RwSignal<Option<PayMode>>,
+    trouble: RwSignal<Vec<Failed>>,
+    dark: RwSignal<bool>,
 }
 
-/// A bill, and by how many each dish on it changed.
-type Fresh = (String, Vec<(i64, i64)>);
+/// One thing that Undo can take back: what it changed on the bill `key`.
+#[derive(Clone)]
+struct Step {
+    key: String,
+    lines: Vec<(i64, i64)>,
+    /// What the discount was before.
+    discount: Option<Discount>,
+    /// The order it belongs to, and how much of it the kitchen knew. Once these change, it is too late.
+    stand: (i64, i64),
+    text: String,
+}
+
+/// Which order is on this table, and how many plates the kitchen was told about.
+fn stand(s: &State, key: &str) -> (i64, i64) {
+    s.orders.iter().find(|o| o.key == key).map_or((0, 0), |o| {
+        let gone = o.cancelled.iter().filter(|c| o.lines.iter().all(|l| l.item != c.0)).map(|c| c.2).sum::<i64>();
+        (o.opened, o.lines.iter().map(|l| l.sent).sum::<i64>() + gone)
+    })
+}
+
+/// Slips that did not print.
+#[derive(Clone, PartialEq)]
+struct Failed {
+    text: String,
+    why: String,
+    /// The order whose ticket it is. None for a bill.
+    kitchen: Option<String>,
+    slips: Vec<Slip>,
+}
 
 /// What an order changed on the bill `key`: each dish, and by how many.
 fn changed(old: &State, new: &State, key: &str) -> Vec<(i64, i64)> {
@@ -213,7 +248,12 @@ impl App {
             busy: RwSignal::new(false),
             voice: RwSignal::new(Voice::Missing),
             text: RwSignal::new(String::new()),
-            fresh: RwSignal::new(None),
+            heard: RwSignal::new(String::new()),
+            typing: RwSignal::new(false),
+            steps: RwSignal::new(vec![]),
+            way: RwSignal::new(None),
+            trouble: RwSignal::new(vec![]),
+            dark: RwSignal::new(till::starts_dark()),
         };
         app.watch_voice();
         app.watch_changes();
@@ -229,7 +269,7 @@ impl App {
                     if v != seen {
                         match call::<State>("state", Nothing {}).await {
                             Ok(s) => {
-                                self.state.set(s);
+                                self.settle(s);
                                 seen = v;
                             }
                             Err(e) => self.note.set((e, true)),
@@ -263,6 +303,8 @@ impl App {
             Voice::Ready => {
                 self.voice.set(Voice::Listening);
                 self.note.set(Default::default());
+                self.heard.set(String::new());
+                self.typing.set(false);
                 spawn_local(async move {
                     let said = call::<String>("listen", Nothing {}).await;
                     self.voice.set(Voice::Ready);
@@ -307,25 +349,34 @@ impl App {
             return;
         }
         self.busy.set(true);
-        self.fresh.set(None);
+        let spoken = matches!(cmd, "run" | "hear");
+        if !spoken {
+            self.heard.set(String::new());
+        }
+        self.typing.set(false);
+        if let Some(e) = document().active_element().filter(|e| e.id() == "say").and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = e.blur(); // the next letter typed anywhere goes there again
+        }
         spawn_local(async move {
             let ok = match call::<Outcome>(cmd, args).await {
                 Ok(out) => {
+                    let mut out = out;
+                    let key = out.open.clone().unwrap_or_else(|| self.open.get_untracked());
                     // Not after a KOT: by then the kitchen is cooking it.
-                    if let (true, true, Some(key)) = (matches!(cmd, "run" | "hear"), out.slips.is_empty(), &out.open) {
-                        let what = self.state.with_untracked(|old| changed(old, &out.state, key));
-                        self.fresh.set((!what.is_empty()).then(|| (key.clone(), what)));
+                    if (spoken || matches!(cmd, "change" | "set_discount")) && out.slips.is_empty() {
+                        out.note = self.remember(&key, &out);
                     }
-                    self.state.set(out.state);
-                    if let Some(k) = out.open {
-                        self.open.set(k);
-                    }
+                    self.settle(out.state);
+                    self.open.set(key);
+                    self.way.set(None);
                     self.note.set((out.note, false));
                     if !out.slips.is_empty() {
                         if self.state.with_untracked(|s| s.settings.auto_print && !s.settings.printer.is_empty()) {
-                            printing::print(self, out.slips.clone());
+                            self.sheet.set(None);
+                            printing::print(self, out.slips);
+                        } else {
+                            self.sheet.set(Some(Sheet::Slips(out.slips)));
                         }
-                        self.sheet.set(Some(Sheet::Slips(out.slips)));
                     } else if self.sheet.get_untracked() != Some(Sheet::GetVoice) {
                         self.sheet.set(None);
                     }
@@ -341,25 +392,100 @@ impl App {
         });
     }
 
-    /// Takes back what the last spoken or typed order changed.
+    /// Shows the new state. Steps that are too late to take back are forgotten.
+    fn settle(self, new: State) {
+        if self.steps.with_untracked(|s| s.iter().any(|x| x.stand != stand(&new, &x.key))) {
+            self.steps.update(|s| s.retain(|x| x.stand == stand(&new, &x.key)));
+        }
+        self.state.set(new);
+    }
+
+    /// Keeps what an action changed, for Undo. Returns what to say about it.
+    fn remember(self, key: &str, out: &Outcome) -> String {
+        let (lines, was, discount) = self.state.with_untracked(|old| {
+            let off = |s: &State| s.orders.iter().find(|o| o.key == key).map(|o| o.discount).unwrap_or_default();
+            (changed(old, &out.state, key), stand(old, key), (off(old) != off(&out.state)).then(|| off(old)))
+        });
+        if lines.is_empty() && discount.is_none() {
+            return out.note.clone();
+        }
+        let text = if lines.is_empty() { out.note.clone() } else { till::in_words(&out.state, &self.state.get_untracked(), key, &lines) };
+        let stand = stand(&out.state, key);
+        let step = Step { key: key.into(), lines, discount, stand, text: text.clone() };
+        self.steps.update(|s| {
+            // A table's order starts with its first dish and ends with its last, so earlier steps move along.
+            s.iter_mut().filter(|x| x.key == key && x.stand == was).for_each(|x| x.stand = stand);
+            s.push(step);
+            if s.len() > 50 {
+                s.remove(0);
+            }
+        });
+        // What was not understood must stay in sight.
+        out.note.find(". Did not").map_or(text.clone(), |at| text + &out.note[at..])
+    }
+
+    /// Takes back the last thing that was done. Press it again for the one before.
     fn undo(self) {
-        let Some((key, what)) = self.fresh.get_untracked() else { return };
         if self.busy.get_untracked() {
             return;
         }
+        let Some(step) = self.steps.try_update(Vec::pop).flatten() else { return };
         self.busy.set(true);
-        self.fresh.set(None);
+        self.heard.set("Taken back".into());
+        self.typing.set(false);
+        self.way.set(None);
+        self.open.set(step.key.clone());
         spawn_local(async move {
-            let mut note = ("Taken back".to_owned(), false);
-            for (item, by) in what {
-                match call::<Outcome>("change", Change { key: key.clone(), item, by: -by }).await {
-                    Ok(out) => self.state.set(out.state),
-                    Err(e) => note = (e, true),
+            let key = step.key;
+            let mut note = (step.text, false);
+            let mut show = |out: Result<Outcome, String>| match out {
+                Ok(out) => {
+                    let (was, now) = (step.stand, stand(&out.state, &key));
+                    let earlier = self.state.with_untracked(|s| stand(s, &key));
+                    self.steps.update(|s| s.iter_mut().filter(|x| x.key == key && (x.stand == was || x.stand == earlier)).for_each(|x| x.stand = now));
+                    self.settle(out.state);
                 }
+                Err(e) => note = (e, true),
+            };
+            for (item, by) in step.lines {
+                show(call::<Outcome>("change", Change { key: key.clone(), item, by: -by }).await);
+            }
+            if let Some(discount) = step.discount {
+                show(call::<Outcome>("set_discount", bills::SetDiscount { key: key.clone(), discount }).await);
             }
             self.note.set(note);
             self.busy.set(false);
         });
+    }
+
+    /// Shows the box for typing, with what was not understood still in it.
+    fn write(self) {
+        self.typing.set(true);
+        self.note.set(Default::default());
+        if let Some(say) = document().get_element_by_id("say").and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = say.focus();
+        }
+    }
+
+    fn pick(self, key: String) {
+        self.open.set(key);
+        self.way.set(None);
+        self.typing.set(false);
+        self.heard.set(String::new());
+        self.note.set(Default::default());
+    }
+
+    /// The open bill was paid in full.
+    fn take(self, mode: PayMode) {
+        let Some(o) = self.order() else { return };
+        self.act("pay", Pay { key: o.key, parts: vec![(mode, o.totals.total)], expected: o.totals.total, who: None }, |_| ());
+    }
+
+    fn set_dark(self, dark: bool) {
+        self.dark.set(dark);
+        if let Ok(Some(keep)) = window().local_storage() {
+            let _ = keep.set_item("look", if dark { "dark" } else { "light" });
+        }
     }
 
     fn change(self, item: i64, by: i64) {
@@ -368,6 +494,7 @@ impl App {
 
     fn go(self, page: Page) {
         self.note.set(Default::default());
+        self.way.set(None);
         self.page.set(page);
     }
 
@@ -411,20 +538,17 @@ fn Billing() -> impl IntoView {
     let app = App::new();
     devices::print_for_phones(app);
 
-    let cat = RwSignal::new(String::new()); // empty = all
-    let cats = Memo::new(move |_| {
-        let mut out = vec![String::new()];
-        app.state.with(|s| s.menu.iter().filter(|m| !m.off).for_each(|m| if !out.contains(&m.cat) { out.push(m.cat.clone()) }));
-        out
-    });
-    // The category on screen can disappear when the menu is changed.
-    let shown = Memo::new(move |_| cat.with(|c| if cats.with(|all| all.contains(c)) { c.clone() } else { String::new() }));
     screens::follow(app);
     // A barcode scanner types like a keyboard, whatever was touched last.
     let keys = window_event_listener(leptos::ev::keydown, move |e| {
-        if e.key() == "F2" && app.sheet.with_untracked(Option::is_none) {
+        let free = app.sheet.with_untracked(Option::is_none);
+        if e.key() == "F2" && free {
             e.prevent_default();
             return app.mic();
+        }
+        if e.ctrl_key() && e.key().eq_ignore_ascii_case("k") && free && app.page.get_untracked() == Page::Billing {
+            e.prevent_default();
+            return app.write();
         }
         let typing = document().active_element().is_some_and(|a| matches!(a.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA"));
         if app.page.get_untracked() == Page::Billing && app.sheet.with_untracked(Option::is_none) && !typing && !e.ctrl_key() && !e.alt_key() && e.key().chars().count() == 1 && e.key() != " " {
@@ -435,54 +559,13 @@ fn Billing() -> impl IntoView {
     });
     on_cleanup(move || keys.remove());
     view! {
-        <div class="desk">
+        <div class="desk" class:at-till=move || app.page.get() == Page::Billing data-look=move || app.dark.get().then_some("dark")>
         <partner::Paper night=false />
         {nav(app)}
-        <div class="app" class:away=move || app.page.get() != Page::Billing>
-            <main>
-                {said::bar(app, "Type or speak: table 4 two masala chai")}
-                {guests::waiting(app)}
-                {partner::waiting(app)}
-                {partner::told(app)}
-                <div class="tables">
-                    <For each=move || app.state.get().orders key=|o| (o.key.clone(), o.totals.total, o.unsent, o.lines.is_empty()) let:o>
-                        {
-                            let (key, pick) = (o.key.clone(), o.key.clone());
-                            let used = !o.lines.is_empty() || o.unsent || key.starts_with('P');
-                            let money = if used { rupees(o.totals.total) } else { "Free".into() };
-                            view! {
-                                <button class:busy=used class:on=move || app.open.with(|k| *k == key) on:click=move |_| { app.open.set(pick.clone()); app.note.set(Default::default()); }>
-                                    <b>{o.label.strip_prefix("Takeaway ").unwrap_or(&o.label).to_owned()}</b>{money}
-                                </button>
-                            }
-                        }
-                    </For>
-                    <button class="add" aria-label="New takeaway" title="New takeaway" on:click=move |_| app.act("new_takeaway", Nothing {}, |_| ())>"+"</button>
-                </div>
-                <div class="cats">
-                    <For each=move || cats.get() key=|c| c.clone() let:c>
-                        {
-                            let (name, pick) = (c.clone(), c.clone());
-                            view! { <button class:on=move || shown.with(|x| *x == c) on:click=move |_| cat.set(pick.clone())>{if name.is_empty() { "All".into() } else { name }}</button> }
-                        }
-                    </For>
-                </div>
-                <div class="menu">
-                    <For each=move || app.state.with(|s| s.menu.iter().filter(|m| !m.off && shown.with(|c| c.is_empty() || *c == m.cat)).cloned().collect::<Vec<_>>()) key=|m| (m.id, m.price, m.name.clone(), m.out) let:m>
-                        {
-                            let qty = Memo::new(move |_| app.order().and_then(|o| o.lines.iter().find(|l| l.item == m.id).map(|l| l.qty)).unwrap_or(0));
-                            let has = move || qty.get() > 0;
-                            view! {
-                                <button class:has=has class:out=m.out on:click=move |_| app.change(m.id, 1)>
-                                    <b>{m.name}</b>
-                                    <span>{if m.out { "Out of stock".into() } else { rupees(m.price) }}<Show when=has><i>{qty}</i></Show></span>
-                                </button>
-                            }
-                        }
-                    </For>
-                </div>
-            </main>
-            <Bill app />
+        <div class="till" class:away=move || app.page.get() != Page::Billing>
+            <till::Waves />
+            <till::Top app />
+            <till::BillingPage app />
         </div>
         <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
         <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
@@ -493,6 +576,7 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
         <Show when=move || app.page.get() == Page::Staff><staff::StaffPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
+        <till::Trouble app />
         <SheetView app />
         </div>
     }
@@ -563,75 +647,6 @@ fn load<T: DeserializeOwned + Clone + Send + Sync + 'static>(app: App, cmd: &'st
 }
 
 #[component]
-fn Bill(app: App) -> impl IntoView {
-    let order = Memo::new(move |_| app.order());
-    let lines = move || order.get().map(|o| o.lines).unwrap_or_default();
-    let totals = move || order.get().map(|o| o.totals).unwrap_or_default();
-    let unsent = move || order.with(|o| o.as_ref().is_some_and(|o| o.unsent));
-    let name = move || order.get().map(|o| match o.key.strip_prefix('T') {
-        Some(n) => format!("Table {n}"),
-        None => o.label,
-    });
-    let pay = move |mode: PayMode| view! { <button disabled=move || lines().is_empty() on:click=move |_| app.ask(|o| Sheet::Pay(mode, o))>{mode.label()}</button> };
-    // Brings the dishes that were just spoken into view.
-    Effect::new(move |_| {
-        if app.fresh.with(Option::is_some) {
-            spawn_local(async {
-                pause(30).await;
-                if let Some(e) = document().query_selector(".line.new:last-child, .line.new").ok().flatten() {
-                    e.scroll_into_view();
-                }
-            });
-        }
-    });
-    view! {
-        <aside>
-            <h2>{name}</h2>
-            <div class="lines">
-                <Show when=move || lines().is_empty()>
-                    <p>{move || if unsent() { "Everything was cancelled. Send KOT to tell the kitchen." } else { "No items yet. Tap the menu, speak or type an order." }}</p>
-                </Show>
-                // A dish keeps its row when its number changes, so quick clicks on + and − all count.
-                <For each=lines key=|l| l.item let:l>
-                    {
-                        let item = l.item;
-                        let now = Memo::new(move |_| order.with(|o| o.as_ref().and_then(|o| o.lines.iter().find(|l| l.item == item)).map_or((0, 0), |l| (l.qty, l.amount))));
-                        let new = move || app.fresh.with(|f| f.as_ref().is_some_and(|(key, what)| app.open.with(|k| k == key) && what.iter().any(|c| c.0 == item && c.1 > 0)));
-                        view! {
-                            <div class="line" class:new=new>
-                                <span>{l.name.clone()}</span>
-                                <button aria-label=format!("One less {}", l.name) on:click=move |_| app.change(item, -1)>"−"</button>
-                                <b>{move || now.get().0}</b>
-                                <button aria-label=format!("One more {}", l.name) on:click=move |_| app.change(item, 1)>"+"</button>
-                                <span>{move || rupees(now.get().1)}</span>
-                            </div>
-                        }
-                    }
-                </For>
-            </div>
-            <Show when=move || { totals().discount > 0 }>
-                <div>
-                    <p class="sum"><span>"Subtotal"</span><span>{move || rupees(totals().sub)}</span></p>
-                    <p class="sum"><span>{move || match order.get().map(|o| o.discount) {
-                        Some(Discount::Percent(p)) => format!("Discount {}%", plain(p, 2)),
-                        _ => "Discount".into(),
-                    }}</span><span>{move || rupees(-totals().discount)}</span></p>
-                    <p class="sum"><span>"Round off"</span><span>{move || rupees(totals().round)}</span></p>
-                </div>
-            </Show>
-            <p class="total"><span>"Total"<small>{move || format!("with GST {}", rupees(totals().cgst + totals().sgst))}</small></span><b>{move || rupees(totals().total)}</b></p>
-            <button class="kot" disabled=move || !unsent() on:click=move |_| app.act("send_kot", Key { key: app.open.get() }, |_| ())>{move || if unsent() || lines().is_empty() { "Send KOT" } else { "KOT sent" }}</button>
-            <div class="pays">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}</div>
-            <div class="ways">
-                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Discount)>"Discount"</button>
-                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Split)>"Split"</button>
-                <button disabled=move || lines().is_empty() on:click=move |_| khata::ask(app)>"Khata"</button>
-            </div>
-        </aside>
-    }
-}
-
-#[component]
 fn SheetView(app: App) -> impl IntoView {
     let node = NodeRef::<html::Dialog>::new();
     Effect::new(move |_| {
@@ -644,9 +659,8 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Pay(PayMode::Upi, _) | Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
-                    Sheet::Pay(mode, order) => pay_sheet(app, mode, order).into_any(),
                     Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
                     Sheet::Discount(order) => bills::discount_sheet(app, order).into_any(),
                     Sheet::Refund(bill) => bills::refund_sheet(app, bill).into_any(),
@@ -712,35 +726,6 @@ fn show_qr(qr: RwSignal<Option<Option<Qr>>>) -> impl IntoView {
         Some(q) => view! { <svg class="qr" role="img" aria-label="UPI payment QR" viewBox=format!("-2 -2 {0} {0}", q.size + 4)><path d=q.path fill="#000" /></svg> }.into_any(),
         None => view! { <p>"Add your UPI ID in Settings to show a QR here."</p> }.into_any(),
     })
-}
-
-fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
-    app.note.set(Default::default());
-    let (key, total) = (order.key.clone(), order.totals.total);
-    let qr = RwSignal::new(None::<Option<Qr>>);
-    if mode == PayMode::Upi && total > 0 {
-        load_qr(app, qr, key.clone(), total);
-    }
-    view! {
-        <div class="paying" class:scan={mode == PayMode::Upi && total > 0}>
-            {show_qr(qr)}
-            <div class="stack">
-            <h2>{format!("{} by {}", order.label, mode.label())}</h2>
-            <p class="big">{rupees(total)}</p>
-            <p>{match mode {
-                PayMode::Cash => "Take the cash, then confirm.",
-                PayMode::Upi => "Check that the money has reached your UPI app, then confirm.",
-                PayMode::Card => "Check that the card machine says approved, then confirm.",
-                PayMode::Khata => "", // has its own sheet
-            }}</p>
-            {sheet_error(app)}
-            <div class="act">
-                <button class="plain" on:click=move |_| app.sheet.set(None)>"Back"</button>
-                <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total, who: None }, |_| ())>"Received"</button>
-            </div>
-            </div>
-        </div>
-    }
 }
 
 fn slips_sheet(app: App, slips: Vec<Slip>) -> impl IntoView {

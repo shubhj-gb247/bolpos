@@ -39,6 +39,8 @@ impl App {
     pub fn understand(self, said: String, aloud: bool) {
         self.text.set(said.clone());
         self.note.set(Default::default());
+        self.typing.set(false);
+        self.heard.set(format!("{} “{said}”", if aloud { "Heard" } else { "Typed" }));
         spawn_local(async move {
             let current = self.open.get_untracked();
             let clear = move || self.text.set(String::new());
@@ -69,7 +71,11 @@ impl App {
                     clear();
                     self.go(Page::Billing);
                     self.open.set(key);
-                    self.ask(|o| Sheet::Pay(mode, o));
+                    if self.order().is_some_and(|o| !o.lines.is_empty()) {
+                        self.way.set(Some(mode));
+                    } else {
+                        self.note.set(("Nothing to pay yet".into(), true));
+                    }
                 }
                 Ok(Spoken::Page(name)) => {
                     clear();
@@ -100,44 +106,6 @@ pub fn mic(app: App) -> impl IntoView {
                 _ => "Speak".to_owned(),
             }}</span>
         </button>
-    }
-}
-
-/// Speak or type anything: orders, stock, expenses, prices.
-pub fn bar(app: App, hint: &'static str) -> impl IntoView {
-    let run = move |e: SubmitEvent| {
-        e.prevent_default();
-        let text = app.text.get();
-        if !text.trim().is_empty() {
-            app.understand(text, false);
-        }
-    };
-    // What the last action did stands in the box until something is typed. A refused order stays there to be corrected, with the reason below.
-    let told = Memo::new(move |_| app.note.with(|n| !n.0.is_empty()) && app.text.with(|t| t.is_empty()));
-    let refused = Memo::new(move |_| app.note.with(|n| n.1) && app.text.with(|t| !t.is_empty()));
-    let write = move |_| {
-        app.note.set(Default::default());
-        if let Some(say) = document().get_element_by_id("say").and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok()) {
-            let _ = say.focus();
-        }
-    };
-    view! {
-        <form class="say" on:submit=run>
-            <div>
-                <input id="say" aria-label="Type an order" autocomplete="off" placeholder=hint bind:value=app.text />
-                <Show when=move || app.text.with(|t| !t.trim().is_empty())><button>"Add"</button></Show>
-                <Show when=move || told.get()>
-                    <div class="told" role="status" class:bad=move || app.note.with(|n| n.1)>
-                        {move || (!app.note.with(|n| n.1)).then(|| partner::icon(partner::TICK))}
-                        <p title=move || app.note.get().0 on:click=write>{move || app.note.get().0}</p>
-                        <Show when=move || app.fresh.with(Option::is_some)><button type="button" on:click=move |_| app.undo()>"Undo"</button></Show>
-                        <button type="button" aria-label="Close" on:click=write>"×"</button>
-                    </div>
-                </Show>
-            </div>
-            {mic(app)}
-        </form>
-        <Show when=move || refused.get()><p role="alert" class="note bad">{move || app.note.get().0}</p></Show>
     }
 }
 

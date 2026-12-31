@@ -30,6 +30,14 @@ fn shop(till: At, counter: AtCounter, cmd: String, args: Value) -> Reply<Value> 
     Ok(out)
 }
 
+/// Whether the internet can be reached. Only a connection is made, nothing is sent.
+#[tauri::command(async)]
+fn online() -> bool {
+    let test = std::env::var("BOLPOS_TEST_NET").ok().and_then(|a| a.parse().ok());
+    let ask = test.map_or_else(|| vec![([1, 1, 1, 1], 443).into(), ([8, 8, 8, 8], 443).into()], |a| vec![a]);
+    ask.iter().any(|a| std::net::TcpStream::connect_timeout(a, Duration::from_secs(3)).is_ok())
+}
+
 /// Opens WhatsApp with the order typed in. The person presses send there.
 #[tauri::command(async)]
 fn send_order(till: At, id: i64) -> Reply<()> {
@@ -245,7 +253,7 @@ pub fn start() {
                 w.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![shop, send_order, speak, link, devices, add_device, remove_device, guest_book, guest_stop, save_relay, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
+        .invoke_handler(tauri::generate_handler![shop, online, send_order, speak, link, devices, add_device, remove_device, guest_book, guest_stop, save_relay, connect, disconnect, save_ai_key, knows_people, people_download, lesson, show_customer, customer_view, open_screens, open_screen, close_screen, full_screen, overhear, voice, voice_download, listen, listen_stop])
         .run(tauri::generate_context!())
         .expect("BolPOS could not start");
 }

@@ -22,14 +22,15 @@ try {
   page.setDefaultTimeout(20000);
   await page.getByLabel("Type an order").fill("टेबल 4 पर दो मसाला चाय, 1 sandwich aur 1 paneer tikka");
   await page.getByRole("button", {name: "Add", exact: true}).click();
-  await page.locator(".total", {hasText: "₹389"}).waitFor();
+  await page.locator(".total", {hasText: /₹\s389/}).waitFor();
   await page.getByRole("button", {name: "Cash", exact: true}).click();
-  await page.getByRole("button", {name: "Received"}).click();
+  await page.getByRole("button", {name: "Paid, print the bill"}).click();
   await page.getByText("Paid by Cash. Thank you!").waitFor();
   await page.getByRole("button", {name: "Done"}).click();
 
   // Partner with the real Windows mouse, in a window and in full screen: menu, a dish, Next, then + three times quickly.
   {
+    await page.getByRole("button", {name: "More", exact: true}).click();
     await page.getByRole("button", {name: "Settings"}).click();
     await page.getByRole("button", {name: /Second screens/}).click();
     const opening = browser.contexts()[0].waitForEvent("page");
@@ -61,11 +62,10 @@ try {
   await page.getByRole("button", {name: "Download"}).click();
   await page.getByText("Voice is ready").waitFor({timeout: 300000});
   await page.getByRole("button", {name: "Speak an order"}).click();
-  await page.getByText("T4: 2 × Masala Chai, 1 × Paneer Tikka").waitFor({timeout: 60000});
-  await page.locator(".total", {hasText: "₹294"}).waitFor();
-  await page.locator(".line.new").nth(1).waitFor();
+  await page.getByText("2 Masala Chai, 1 Paneer Tikka for Table 4").waitFor({timeout: 60000});
+  await page.locator(".total", {hasText: /₹\s294/}).waitFor();
   await page.getByRole("button", {name: "Undo"}).click();
-  await page.locator(".total", {hasText: "₹0"}).waitFor();
+  await page.locator(".total", {hasText: /₹\s0/}).waitFor();
 
   // The app learns a voice: "Hey Partner, safai wale ko sadhe teen sau rupaye diye", three times.
   await page.getByRole("button", {name: "More", exact: true}).click();
@@ -80,6 +80,7 @@ try {
   await page.getByRole("button", {name: "Billing", exact: true}).click();
 
   // A customer at Partner: "Hey Partner, do samose aur ek masala chai dena", cash, then the token.
+  await page.getByRole("button", {name: "More", exact: true}).click();
   await page.getByRole("button", {name: "Settings"}).click();
   await page.getByRole("button", {name: /Second screens/}).click();
   const opened = browser.contexts()[0].waitForEvent("page");
@@ -101,6 +102,7 @@ try {
   await page.getByText("TOKEN P1").waitFor();
   await partner.locator(".token", {hasText: "P1"}).waitFor();
   await page.getByRole("button", {name: "Done"}).click();
+  await page.getByRole("button", {name: "More", exact: true}).click();
   await page.getByRole("button", {name: "Settings"}).click();
   await page.getByRole("button", {name: /Second screens/}).click();
   const board = browser.contexts()[0].waitForEvent("page");
@@ -125,6 +127,7 @@ try {
   await page.getByAltText("The photo you added").waitFor();
   await page.getByLabel(/There is no bill/).check();
   await page.getByRole("button", {name: "Send to the owner"}).click();
+  await page.getByRole("button", {name: "More", exact: true}).click();
   await page.getByRole("button", {name: "Stock", exact: true}).click();
   await page.getByRole("button", {name: "Owner: look"}).click();
   await page.getByAltText("The photo that was added").waitFor();

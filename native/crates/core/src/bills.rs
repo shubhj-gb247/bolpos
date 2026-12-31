@@ -1,5 +1,5 @@
 //! Discount on an open bill, and paid bills: list, reprint, refund.
-use crate::{bill_slip, khata, clock, label, order_id, say, state, Result, Shop};
+use crate::{bill_rows, bill_slip, lines, settings, shop_head, khata, clock, label, order_id, say, state, Result, Shop};
 use bolpos_types::*;
 use chrono::{DateTime, Days, Local, NaiveTime};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -13,13 +13,30 @@ impl Shop {
         }
         self.act(|tx| {
             let Some(id) = order_id(tx, key)? else { return say("Add items before the discount") };
-            tx.execute("UPDATE orders SET discount = ? WHERE id = ?", params![serde_json::to_string(&discount).unwrap(), id])?;
+            tx.execute("UPDATE orders SET discount = ?, billed = 0 WHERE id = ?", params![serde_json::to_string(&discount).unwrap(), id])?;
             let sub = state(tx)?.orders.into_iter().find(|o| o.key == key).map_or(0, |o| o.totals.sub);
             if matches!(discount, Discount::Amount(a) if a > sub) {
                 return say(format!("The bill is only {}", rupees(sub)));
             }
             let note = if discount == Discount::None { "Discount removed" } else { "Discount added" };
             Ok(Outcome { note: note.into(), open: Some(key.into()), ..Default::default() })
+        })
+    }
+
+    /// The bill to look at before paying. It gets its number when it is paid.
+    pub fn print_bill(&mut self, key: &str) -> Result<Outcome> {
+        self.act(|tx| {
+            let Some(id) = order_id(tx, key)? else { return say(format!("{} has nothing to pay", label(key))) };
+            let s = settings(tx)?;
+            let (lines, t) = lines(tx, id, &s)?;
+            if lines.is_empty() {
+                return say(format!("{} has nothing to pay", label(key)));
+            }
+            tx.execute("UPDATE orders SET billed = 1 WHERE id = ?", [id])?;
+            let mut head = shop_head(&s);
+            head.extend([label(key), clock(Local::now())]);
+            let (rows, sums) = bill_rows(lines, &t);
+            Ok(Outcome { note: format!("The bill for {} is ready", label(key)), open: Some(key.into()), slips: vec![Slip { title: s.name, head, rows, sums, foot: "Not paid yet".into() }], ..Default::default() })
         })
     }
 

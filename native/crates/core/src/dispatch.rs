@@ -28,6 +28,7 @@ impl Shop {
             change(key: String, item: i64, by: i64) => s.change(&key, item, by);
             new_takeaway() => s.new_takeaway();
             send_kot(key: String) => s.send_kot(&key);
+            print_bill(key: String) => s.print_bill(&key);
             pay(key: String, parts: Vec<(PayMode, Paise)>, expected: Paise, who: Option<Who>) => s.pay(&key, &parts, expected, who.as_ref());
             run(text: String, current: String) => s.run(&text, &current);
             hear(text: String, current: String) => s.hear(&text, &current);

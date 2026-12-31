@@ -2,9 +2,9 @@
 use super::*;
 
 #[derive(Serialize)]
-struct SetDiscount {
-    key: String,
-    discount: Discount,
+pub struct SetDiscount {
+    pub key: String,
+    pub discount: Discount,
 }
 #[derive(Serialize)]
 pub struct Back {

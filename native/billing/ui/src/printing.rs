@@ -128,15 +128,32 @@ pub fn print(app: App, slips: Vec<Slip>) {
             let _ = wasm_bindgen_futures::JsFuture::from(document().fonts().load_with_text(f, "a₹क")).await;
         }
         let dots = if s.narrow { 384 } else { 576 };
+        let kept = slips.clone();
         let done = match slips.iter().map(|x| draw(x, dots)).collect::<Option<Vec<_>>>() {
             Some(slips) => call::<()>("print", PrintArgs { printer: s.printer, dots, slips }).await,
             None => Err("The slip could not be drawn".into()),
         };
         if let Err(e) = done {
-            app.note.set((e, true));
+            // Partner's own window and the printer test have no red bar.
+            let bar = document().query_selector(".till").ok().flatten().is_some();
+            let Some(first) = kept.first().filter(|s| bar && s.head != [TEST]) else { return app.note.set((e, true)) };
+            // The kitchen's ticket matters most: without it nobody cooks.
+            let kot = kept.iter().find(|s| s.head.iter().any(|h| h.starts_with("KOT ")));
+            let text = match kot {
+                Some(s) => format!("The KOT for {} did not print", till::named(&s.title)),
+                None if first.title.starts_with("TOKEN") => "The token did not print".into(),
+                None => "The bill did not print".into(),
+            };
+            let kitchen = kot.map(|s| s.title.clone());
+            if matches!(app.sheet.get_untracked(), Some(Sheet::Slips(_))) {
+                app.sheet.set(None);
+            }
+            app.trouble.update(|t| t.push(Failed { text, why: e, kitchen, slips: kept }));
         }
     });
 }
+
+const TEST: &str = "Printer test";
 
 pub fn printer_sheet(app: App, s: Settings, names: Vec<String>) -> impl IntoView {
     app.note.set(Default::default());
@@ -165,7 +182,7 @@ pub fn printer_sheet(app: App, s: Settings, names: Vec<String>) -> impl IntoView
         app.act("save_settings", Save { settings: settings() }, move |ok| {
             if ok && !kind.get_untracked().is_empty() {
                 let row = |a: &str, b: &str| (a.to_owned(), b.to_owned());
-                let test = Slip { title: "BolPOS".into(), head: vec!["Printer test".into()], rows: vec![row("2 × Masala Chai", "60.00"), row("1 × मसाला डोसा", "90.00")], sums: vec![row("Total", "₹150")], foot: "यह पर्ची साफ़ दिखे तो सब ठीक है".into() };
+                let test = Slip { title: "BolPOS".into(), head: vec![TEST.into()], rows: vec![row("2 × Masala Chai", "60.00"), row("1 × मसाला डोसा", "90.00")], sums: vec![row("Total", "₹150")], foot: "यह पर्ची साफ़ दिखे तो सब ठीक है".into() };
                 print(app, vec![test]);
             }
         });

@@ -69,8 +69,8 @@ pub fn show_customer(key: String, upi: Option<Paise>) {
 pub fn follow(app: App) {
     Effect::new(move |_| {
         let key = app.open.get();
-        // The payment sheets say themselves when their QR is on.
-        if !app.sheet.with(|s| matches!(s, Some(Sheet::Pay(..) | Sheet::Split(_)))) {
+        // Payment says itself when its QR is on.
+        if app.way.get() != Some(PayMode::Upi) && !app.sheet.with(|s| matches!(s, Some(Sheet::Split(_)))) {
             show_customer(key, None);
         }
     });

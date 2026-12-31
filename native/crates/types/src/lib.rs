@@ -513,6 +513,21 @@ pub struct Line {
     pub name: String,
     pub qty: i64,
     pub amount: Paise,
+    /// Plates the kitchen knows about. More than `qty` when some were cancelled since.
+    #[serde(default)]
+    pub sent: i64,
+    /// Plates the kitchen has marked ready.
+    #[serde(default)]
+    pub ready: i64,
+}
+
+impl Line {
+    /// Plates that are not sent yet, in the kitchen, and on the table.
+    pub fn places(&self) -> (i64, i64, i64) {
+        let known = self.qty.min(self.sent);
+        let ready = self.ready.clamp(0, known);
+        (self.qty - known, known - ready, ready)
+    }
 }
 
 /// One table or takeaway. A free table has no lines.
@@ -526,6 +541,18 @@ pub struct Order {
     pub discount: Discount,
     /// The kitchen has not been told about the latest changes.
     pub unsent: bool,
+    /// Dishes the kitchen still has to be told to stop: item, name, plates.
+    #[serde(default)]
+    pub cancelled: Vec<(i64, String, i64)>,
+    /// When the order was started, in milliseconds. 0 for a free table.
+    #[serde(default)]
+    pub opened: i64,
+    /// When the oldest ticket that the kitchen has not finished was sent. 0 when there is none.
+    #[serde(default)]
+    pub waiting: i64,
+    /// The bill was printed and nothing changed since, so they are about to pay.
+    #[serde(default)]
+    pub billed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -578,6 +605,9 @@ pub struct State {
     pub settings: Settings,
     pub menu: Vec<MenuItem>,
     pub orders: Vec<Order>,
+    /// The time on the billing computer, because another counter's clock can be wrong.
+    #[serde(default)]
+    pub now: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

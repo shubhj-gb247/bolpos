@@ -78,11 +78,11 @@ fn a_bad_command_changes_nothing() {
     for bad in ["parcel two pizza", "table 40 one chai", "table 0 chai", "parcel kot"] {
         assert!(shop.run(bad, "T1").is_err(), "{bad}");
     }
-    assert_eq!(shop.state().unwrap(), before);
+    assert_eq!(State { now: before.now, ..shop.state().unwrap() }, before);
     assert!(shop.change("T99", 1, 1).is_err());
     assert!(shop.change("T1", 9999, 1).is_err());
     assert!(shop.change("T1", 1, -1).is_ok());
-    assert_eq!(shop.state().unwrap(), before);
+    assert_eq!(State { now: before.now, ..shop.state().unwrap() }, before);
 }
 
 #[test]
@@ -847,4 +847,34 @@ fn manager_confirms_partner_orders() {
     assert!(shop.manager_paid(id, o.total + 100).is_err() && shop.manager_paid(9999, o.total).is_err());
     assert!(!shop.manager_paid(id, o.total).unwrap().slips.is_empty());
     assert!(shop.manager_paid(id, o.total).unwrap().slips.is_empty() && shop.manager_home().unwrap().orders.is_empty());
+}
+
+#[test]
+fn a_table_tells_where_its_dishes_are() {
+    let mut shop = Shop::open(&tempfile::tempdir().unwrap().path().join("shop.db")).unwrap();
+    let at = |s: &Shop| s.state().unwrap().orders[0].clone();
+    let places = |o: &Order| o.lines.iter().map(|l| l.places()).collect::<Vec<_>>();
+    assert_eq!((at(&shop).opened, at(&shop).waiting), (0, 0));
+    shop.run("table 1 2 chai kot", "T1").unwrap();
+    shop.run("table 1 1 chai 1 samosa", "T1").unwrap();
+    let o = at(&shop);
+    assert_eq!(places(&o), [(1, 2, 0), (1, 0, 0)]);
+    assert!(o.opened > 0 && o.waiting >= o.opened);
+    shop.kot_ready(1, true).unwrap();
+    let o = at(&shop);
+    assert_eq!((places(&o), o.waiting), (vec![(1, 0, 2), (1, 0, 0)], 0));
+
+    // The bill before payment says so, has no number, and is forgotten when something changes.
+    let out = shop.print_bill("T1").unwrap();
+    assert!(out.state.orders[0].billed && out.slips[0].foot == "Not paid yet" && !out.slips[0].head.iter().any(|h| h.contains("Bill")));
+    let samosa = o.lines[1].item;
+    let o = shop.change("T1", samosa, 1).unwrap().state.orders[0].clone();
+    assert!(!o.billed);
+
+    // Everything is sent, then the samosas are cancelled: the kitchen still has to hear it.
+    shop.send_kot("T1").unwrap();
+    let o = shop.change("T1", samosa, -2).unwrap().state.orders[0].clone();
+    assert_eq!(o.cancelled, [(samosa, "Samosa".to_owned(), 2)]);
+    assert!(o.unsent);
+    assert!(shop.print_bill("T2").is_err());
 }

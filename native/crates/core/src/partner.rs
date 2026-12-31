@@ -46,7 +46,7 @@ impl Shop {
         for (id, qty) in items {
             let found = self.db.query_row("SELECT name, price, gst FROM menu WHERE id = ? AND NOT gone", [id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).optional()?;
             let Some((name, price, gst)) = found else { return say("That item is no longer on the menu") };
-            rows.push((Line { item: *id, name, qty: *qty, amount: price * qty }, price, gst));
+            rows.push((Line { item: *id, name, qty: *qty, amount: price * qty, sent: 0, ready: 0 }, price, gst));
         }
         let totals = crate::money::totals(rows.iter().map(|(l, price, gst)| (*price, l.qty, *gst)), Discount::None, s.prices_include_gst);
         Ok(Order { lines: rows.into_iter().map(|r| r.0).collect(), totals, ..Default::default() })

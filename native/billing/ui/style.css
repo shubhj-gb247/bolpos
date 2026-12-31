@@ -17,24 +17,12 @@ h1,h2,p{margin:0}
 .desk{position:relative;height:100%;display:flex;gap:26px;padding:22px 22px 22px 18px;overflow:hidden;background:#fff6e6;font-family:Inter,"Anek Devanagari",sans-serif;font-size:16px}
 .desk>.paper{opacity:.58}
 .desk>:not(.paper,dialog){position:relative}
-.app{flex:1;display:flex;gap:26px}
 main{flex:1;padding:20px 24px;display:flex;flex-direction:column;gap:16px;overflow-y:auto}
 .desk main{padding:0;gap:20px}
 .desk *{scrollbar-width:thin}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px}
 .desk header{gap:10px}
 .desk header h1{font-size:34px;font-weight:700;letter-spacing:-.03em;line-height:1.2;margin-right:auto}
-.say{flex:none;display:flex;gap:12px}
-.say>div{position:relative;flex:1;display:flex;align-items:center;height:56px;border-radius:28px;background:rgba(255,255,255,.8);overflow:hidden}
-.say:focus-within>div{background:#fff}
-.say input{flex:1;height:56px;border:0;border-radius:28px;background:none;padding:0 8px 0 22px;font-size:16px;-webkit-user-select:text;user-select:text;outline-offset:-3px}
-.say input::placeholder{color:#5a5e68}
-.say>div button{flex:none;height:44px;margin-right:6px;padding:0 18px;border-radius:22px;background:none;font-weight:600}
-.say>div>button{background:var(--ink);color:#fff}
-.told{position:absolute;inset:0;display:flex;align-items:center;gap:12px;padding-left:18px;background:#fff;font-weight:600}
-.told p{flex:1;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.25;cursor:text}
-.told .icon{color:#17692f}
-.told.bad{color:var(--bad)}
 .mic{flex:none;display:flex;align-items:center;justify-content:center;gap:9px;height:56px;padding:0 26px 0 20px;border-radius:28px;background:var(--gold);font-size:17px;font-weight:700}
 header .mic{height:48px;padding:0 20px 0 15px;font-size:16px}
 .mic.live{background:var(--ink);color:#fff;animation:pulse 1.2s ease-in-out infinite}
@@ -44,15 +32,6 @@ header .mic{height:48px;padding:0 20px 0 15px;font-size:16px}
 progress{width:100%;height:14px;accent-color:var(--gold)}
 .quiet{background:rgba(255,255,255,.85);height:48px;border-radius:24px;padding:0 18px;font-weight:600}
 .cats{display:flex;flex-wrap:wrap;gap:8px}
-.tables{flex:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(82px,1fr));gap:10px;max-height:194px;overflow-y:auto}
-.tables button{height:58px;border-radius:18px;padding:0 6px;line-height:1.3;background:none;font-size:14px;font-weight:500;white-space:nowrap}
-.tables b{display:block;font-size:16px;font-weight:700}
-.tables .busy{background:rgba(255,255,255,.8)}
-.tables .on{background:var(--ink);color:#fff}
-.tables .add{box-shadow:inset 0 0 0 1.5px rgba(22,24,29,.3);font-size:24px}
-.desk main>.cats{flex:none;gap:6px}
-.desk main>.cats button{padding:0 16px;background:none;font-size:16px;font-weight:500}
-.desk main>.cats .on{background:rgba(255,255,255,.8);color:var(--ink);font-weight:600}
 .cats button{height:44px;padding:0 20px;border-radius:22px;background:#fff;font-size:17px;font-weight:600}
 .cats .on{background:var(--ink);color:#fff}
 .menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
@@ -62,46 +41,15 @@ progress{width:100%;height:14px;accent-color:var(--gold)}
 .menu b{font-size:20px;font-weight:700;line-height:1.15}
 .menu span{display:flex;justify-content:space-between;align-items:center;font-size:18px;font-weight:500;min-height:30px}
 .menu i{font-style:normal;font-size:17px;font-weight:700;background:var(--ink);color:#fff;border-radius:15px;min-width:30px;padding:0 8px;height:30px;line-height:31px;text-align:center}
-.desk .menu{grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:16px}
-.desk .menu button{height:80px;border-radius:18px;padding:0 16px;justify-content:center;gap:4px;background:rgba(255,255,255,.66)}
-.desk .menu button.has{background:#fff}
-.desk .menu button:active{background:var(--pale)}
-.desk .menu b{font-size:16px;font-weight:600;line-height:1.2;max-height:2.4em;overflow:hidden}
-.desk .menu span{font-size:15px;font-weight:400;color:var(--mute);min-height:26px;line-height:26px}
-.desk .menu i{font-size:14px;border-radius:13px;min-width:26px;height:26px;line-height:26px}
-.desk .menu .out{background:rgba(255,255,255,.3)}
-aside{width:328px;flex:none;border-radius:30px;padding:26px 28px 12px;display:flex;flex-direction:column;background:rgba(255,255,255,.92);box-shadow:0 14px 40px rgba(120,60,0,.12)}
-aside h2{font-size:28px;font-weight:700;letter-spacing:-.02em;line-height:1.2;margin-bottom:12px}
 .note{color:var(--mute);min-height:22px}
-.desk main>.note:empty{display:none}
 .note.bad{color:var(--bad);font-weight:600}
-.lines{flex:1;overflow-y:auto;margin:0 -12px;display:flex;flex-direction:column;gap:4px}
-.lines>p{padding:0 12px;color:var(--mute)}
-.line{flex:none;display:flex;align-items:center;min-height:54px;padding:0 12px;border-radius:14px;font-weight:500;line-height:1.2}
-.line.new{background:#fff0c2}
-.line>span:first-child{flex:1}
-.line button{width:44px;height:44px;border-radius:12px;background:none;font-size:20px;line-height:1;padding:0;flex:none;color:var(--mute)}
-.line button:active{background:rgba(22,24,29,.08)}
-.line b{min-width:18px;text-align:center;font-weight:700;flex:none}
-.line>span:last-child{min-width:52px;text-align:right}
 .sum{display:flex;justify-content:space-between;color:var(--mute)}
 .total{display:flex;justify-content:space-between;align-items:flex-end;font-size:18px;font-weight:600}
-aside .total{margin:12px 0 18px}
 .total small{display:block;font-size:15px;font-weight:400;color:var(--mute)}
 .total b{font-size:46px;font-weight:700;letter-spacing:-.04em;line-height:1}
-.kot{flex:none;height:54px;border-radius:18px;background:var(--gold);font-size:17px;font-weight:700}
-.kot:disabled{background:rgba(22,24,29,.07);opacity:.7}
-.pays{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 6px}
-.pays button{height:58px;padding:0;border-radius:18px;background:var(--ink);color:#fff;font-size:17px;font-weight:700}
-.pays button:disabled{opacity:.35}
-.ways{display:flex;justify-content:space-between;margin:0 -10px}
-.ways button{height:44px;padding:0 12px;background:none;font-weight:600}
 .act{display:flex;gap:10px}
 .act button{flex:1;min-height:58px;border-radius:16px;font-size:18px;font-weight:700;background:var(--ink);color:#fff}
 .act .plain{background:rgba(22,24,29,.07);color:var(--ink)}
-.paying.scan{display:flex;gap:36px;align-items:center}
-.paying .stack{flex:1}
-.paying.scan .qr{flex:none;width:270px;height:270px;border-radius:20px;box-shadow:0 0 0 1px rgba(22,24,29,.12)}
 dialog{border:0;border-radius:28px;padding:30px 32px;width:460px;box-shadow:0 30px 80px rgba(0,0,0,.3);max-width:calc(100% - 32px);max-height:calc(100% - 32px);color:var(--ink);overflow-y:auto}
 dialog::backdrop{background:rgba(60,25,0,.42)}
 dialog details{border-top:1px solid var(--line);padding-top:10px}
@@ -235,7 +183,6 @@ nav .low{margin-top:auto}
 .came{display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:4px 10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .came b{grid-column:1/-1}
 .from-partner{background:rgba(255,255,255,.92);box-shadow:0 0 0 2px var(--gold)}
-.app>main>.from-partner{margin:2px;padding:2px 20px}
 .entry .paid{background:var(--gold);font-weight:700}
 /* Partner and the kiosk: glass on a wallpaper. 1rem is 16px on a 1280 x 800 screen, and everything grows with the screen. */
 :root:has(.glass){font-size:max(10px,min(1.25vw,2vh))}
