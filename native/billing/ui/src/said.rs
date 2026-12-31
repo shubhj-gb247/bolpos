@@ -96,9 +96,9 @@ pub fn speak(app: App) -> impl IntoView {
 
 pub fn mic(app: App) -> impl IntoView {
     view! {
-        <button type="button" class="mic" class:live=move || app.voice.get() == Voice::Listening disabled=move || app.voice.get() == Voice::Thinking title="Speak (F2)"
+        <button type="button" class="btn strong voice" disabled=move || app.voice.get() == Voice::Thinking title="Speak (F2)"
             aria-label=move || if app.voice.get() == Voice::Listening { "Stop listening" } else { "Speak an order" } on:click=move |_| app.mic()>
-            {partner::icon(partner::MIC)}
+            {till::glyph(till::MIC)}
             <span>{move || match app.voice.get() {
                 Voice::Listening => "Listening…".to_owned(),
                 Voice::Thinking => "One moment…".to_owned(),
@@ -209,7 +209,7 @@ pub fn price_sheet(app: App, id: i64, name: String, old: Paise, new: Paise) -> i
     view! {
         <form class="stack" on:submit=save>
             <h2>{name}</h2>
-            <p>{format!("Now {}", rupees(old))}</p>
+            <p>{format!("Now {}", rs(old))}</p>
             {field("New price ₹", "v_price", price)}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button autofocus disabled=move || app.busy.get()>"Change the price"</button></div>
@@ -230,7 +230,7 @@ pub fn waiting(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{format!("No bill: {}", t.what)}</b><small>{format!("{}{}{}", t.time, if t.who.is_empty() { "" } else { ", " }, t.who)}</small></div>
-                                {(t.amount > 0).then(|| view! { <span class="money">{rupees(t.amount)}</span> })}
+                                {(t.amount > 0).then(|| view! { <span class="money">{rs(t.amount)}</span> })}
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Goods(whole.clone())))>"Owner: look"</button>
                             </div>
                         }
@@ -265,7 +265,7 @@ pub fn goods_sheet(app: App, t: Told) -> impl IntoView {
         <form class="stack" on:submit=move |e: SubmitEvent| { e.prevent_default(); settle(true) }>
             <h2>{t.what}</h2>
             <p>{format!("{}: “{}”, {}. No bill.", if t.who.is_empty() { "Somebody".into() } else { t.who }, t.text, t.time)}</p>
-            {(t.amount > 0).then(|| view! { <p>{format!("Paid in cash: {}", rupees(t.amount))}</p> })}
+            {(t.amount > 0).then(|| view! { <p>{format!("Paid in cash: {}", rs(t.amount))}</p> })}
             {saved_photo(app, id)}
             <Show when=move || locked.get() fallback=|| view! { <p class="note">"Anybody here can approve this. Set the owner's PIN on the Staff page to change that."</p> }>
                 <label for="g_pin">"Owner's PIN"<input id="g_pin" type="password" inputmode="numeric" autocomplete="off" bind:value=pin /></label>

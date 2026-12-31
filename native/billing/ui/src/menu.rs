@@ -97,7 +97,7 @@ pub fn MenuPage(app: App) -> impl IntoView {
                             <div class="entry" class:off=d.off>
                                 <div><b>{d.name.clone()}</b><small>{recipe(&d)}</small></div>
                                 <span>{d.cat.clone()}</span>
-                                <span class="money">{rupees(d.price)}<small>{format!("GST {}%", d.gst)}</small></span>
+                                <span class="money">{rs(d.price)}<small>{format!("GST {}%", d.gst)}</small></span>
                                 <button aria-label=format!("{} {}", if d.off { "Put on sale" } else { "Take off sale" }, d.name) on:click=move |_| app.act("save_dish", SaveDish { dish: flip.clone() }, |_| ())>{if d.off { "Off" } else { "On sale" }}</button>
                                 <button aria-label=format!("Edit {}", d.name) on:click=move |_| edit(again.clone())>"Edit"</button>
                             </div>

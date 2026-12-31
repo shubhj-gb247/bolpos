@@ -26,34 +26,42 @@ pub fn KitchenPage(app: App) -> impl IntoView {
     });
     let mark = move |no: i64, ready: bool| app.act("kot_ready", ReadyArgs { no, ready }, |_| ());
     view! {
-        <main class="page">
-            <header><h1>{move || match k.with(|k| k.waiting.len()) { 0 => "Kitchen, nothing waiting".into(), n => format!("Kitchen, {n} waiting") }}</h1>{said::speak(app)}</header>
+        <main class="page full">
+            <header>
+                <p class="lead"><b>{move || match k.with(|k| k.waiting.len()) { 0 => "Nothing to cook.".to_owned(), 1 => "1 order to cook.".to_owned(), n => format!("{n} orders to cook.") }}</b>
+                    {move || k.with(|k| k.waiting.first().filter(|t| t.minutes >= till::LATE && k.waiting.len() > 1).map(|t| format!(" {} has waited longest.", till::named(&t.label))))}</p>
+                {said::speak(app)}
+            </header>
             {status(app)}
-            <div class="tickets">
-                <For each=move || k.get().waiting key=|t| (t.no, t.minutes) let:t>
-                    <section class="ticket" class:late={t.minutes >= 15}>
-                        <h2>{t.label}</h2>
-                        <p>{format!("KOT {}, {}, {} min", t.no, t.time, t.minutes)}</p>
-                        <ul>{t.lines.into_iter().map(|(n, q)| if q > 0 { view! { <li>{format!("{q} × {n}")}</li> }.into_any() } else { view! { <li class="bad">{format!("CANCEL {} × {n}", -q)}</li> }.into_any() }).collect_view()}</ul>
-                        <button on:click=move |_| mark(t.no, true)>"Ready"</button>
-                    </section>
+            <div class="orders">
+                <For each=move || { let mut n = 0; k.get().waiting.into_iter().map(|t| { n += 1; (n == 1, t) }).collect::<Vec<_>>() } key=|t| (t.0, t.1.no, t.1.minutes) let:t>
+                    {
+                        let (first, t) = t;
+                        view! {
+                            <section class="card order">
+                                <div class="head"><div><b>{till::named(&t.label)}</b><small>{format!("KOT {}, {}", t.no, t.time)}</small></div><span class:risk={t.minutes >= till::LATE}>{match t.minutes { 0 => "Just now".into(), m => till::span(m) }}</span></div>
+                                <ul>{t.lines.into_iter().map(|(n, q)| if q > 0 { view! { <li><span>{q}</span>{n}</li> }.into_any() } else { view! { <li class="bad"><span>{-q}</span><s>{n}</s>" Cancelled"</li> }.into_any() }).collect_view()}</ul>
+                                <button class="btn" class:main=first on:click=move |_| mark(t.no, true)>"Ready"</button>
+                            </section>
+                        }
+                    }
                 </For>
             </div>
             <Show when=move || k.with(|k| !k.done.is_empty())>
-                <h3>"Just made"</h3>
-                <div class="names white">{move || k.get().done.into_iter().map(|t| view! { <button on:click=move |_| mark(t.no, false)>{format!("{}, KOT {}: bring back", t.label, t.no)}</button> }).collect_view()}</div>
+                <h2>"Just made"</h2>
+                <div class="names">{move || k.get().done.into_iter().map(|t| view! { <button on:click=move |_| mark(t.no, false)>{format!("{}, KOT {}: bring back", t.label, t.no)}</button> }).collect_view()}</div>
             </Show>
-            <h3>"Prepare for today"</h3>
+            <h2>"Prepare for today"</h2>
             {move || {
                 let k = k.get();
                 if k.expect.is_empty() {
-                    view! { <p class="note">"This list fills in after a day or two of bills."</p> }.into_any()
+                    view! { <p class="said">"This list fills in after a day or two of bills."</p> }.into_any()
                 } else {
                     view! {
-                        <p class="note">{format!("Average of {}.", k.basis)}</p>
+                        <p class="said">{format!("Average of {}.", k.basis)}</p>
                         <div class="two">
-                            <section class="box"><h3>"Plates to expect"</h3>{pairs(k.expect.into_iter().map(|(n, q)| (n, q.to_string())).collect())}</section>
-                            <section class="box"><h3>"To buy"</h3>{if k.buy.is_empty() { view! { <p>"There is enough of everything."</p> }.into_any() } else { pairs(k.buy).into_any() }}</section>
+                            <section class="box"><h2>"Plates to expect"</h2>{pairs(k.expect.into_iter().map(|(n, q)| (n, q.to_string())).collect())}</section>
+                            <section class="box"><h2>"To buy"</h2>{if k.buy.is_empty() { view! { <p>"There is enough of everything."</p> }.into_any() } else { pairs(k.buy).into_any() }}</section>
                         </div>
                     }.into_any()
                 }

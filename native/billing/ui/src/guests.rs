@@ -90,7 +90,7 @@ pub fn waiting(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{format!("{}: {}", o.label, o.items)}</b><small>{format!("From the customer's phone, {}", o.time)}</small></div>
-                                <span class="money">{rupees(o.total)}</span>
+                                <span class="money">{rs(o.total)}</span>
                                 <button on:click=move |_| if sure.get() == id { settle(id, false) } else { sure.set(id) }>{move || if sure.get() == id { "Yes, refuse" } else { "Refuse" }}</button>
                                 <button class="paid" disabled=move || app.busy.get() on:click=move |_| settle(id, true)>"Accept"</button>
                             </div>

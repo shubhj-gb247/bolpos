@@ -105,7 +105,7 @@ pub fn delivery_sheet(app: App, p: Purchase) -> impl IntoView {
                     <label>"Use before"<input type="date" aria-label=format!("{} use before", l.name) bind:value=exp /></label>
                 </div>
             }).collect_view()}</div>
-            <p class="total"><span>"Bill"</span><b>{move || rupees(total())}</b></p>
+            <p class="total"><span>"Bill"</span><b>{move || rs(total())}</b></p>
             {field("Paid now ₹ (the rest is owed)", "d_paid", paid)}
             {choice(mode, MODES)}
             {sheet_error(app)}
@@ -129,10 +129,10 @@ pub fn dues_sheet(app: App, v: Vendor) -> impl IntoView {
     view! {
         <form class="stack" on:submit=save>
             <h2>{v.name}</h2>
-            <p>{format!("We owe {}", rupees(v.owed))}</p>
+            <p>{format!("We owe {}", rs(v.owed))}</p>
             {owes.then(|| view! { {field("Pay ₹", "d_amount", pay)} {choice(mode, MODES)} })}
             {sheet_error(app)}
-            <div class="log">{v.entries.into_iter().map(|(at, what, amount)| view! { <p class="sum"><span>{format!("{at}, {what}")}</span><b>{rupees(amount)}</b></p> }).collect_view()}</div>
+            <div class="log">{v.entries.into_iter().map(|(at, what, amount)| view! { <p class="sum"><span>{format!("{at}, {what}")}</span><b>{rs(amount)}</b></p> }).collect_view()}</div>
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button>{owes.then(|| view! { <button disabled=move || app.busy.get()>"Paid"</button> })}</div>
         </form>
     }
@@ -154,17 +154,24 @@ pub fn BuyPage(app: App) -> impl IntoView {
     view! {
         <main class="page">
             <header>
-                <h1>"Buy"</h1>
+                <h1>{move || b.with(|b| {
+                    let low = b.vendors.iter().map(|v| v.low.len()).sum::<usize>() + b.no_vendor.len();
+                    match (low, b.open.len()) {
+                        (0, 0) => "Nothing to buy now".to_owned(),
+                        (0, n) => format!("{n} {} on the way", if n == 1 { "order" } else { "orders" }),
+                        (n, _) => format!("{n} {} to buy", if n == 1 { "thing" } else { "things" }),
+                    }
+                })}</h1>
                 <button class="quiet" on:click=move |_| photo::ask(app)>"Bill photo"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Vendor(Vendor::default())))>"+ New vendor"</button>
                 {said::speak(app)}
             </header>
             {status(app)}
             <Show when=move || b.with(|b| !b.no_vendor.is_empty())>
-                <p>{move || format!("Running low with no vendor set: {}. Set one with Edit on the Stock page.", b.with(|b| b.no_vendor.join(", ")))}</p>
+                <p class="said">{move || format!("Running low with no vendor set: {}. Set one with Edit on the Stock page.", b.with(|b| b.no_vendor.join(", ")))}</p>
             </Show>
             <Show when=move || b.with(|b| !b.open.is_empty())>
-                <h3>"On the way"</h3>
+                <h2>"On the way"</h2>
                 <div class="list">{move || b.get().open.into_iter().map(|p| {
                     let (id, again) = (p.id, p.clone());
                     view! {
@@ -177,7 +184,7 @@ pub fn BuyPage(app: App) -> impl IntoView {
                     }
                 }).collect_view()}</div>
             </Show>
-            <h3>"Vendors"</h3>
+            <h2>"Vendors"</h2>
             <div class="list">
                 <Show when=move || b.with(|b| b.vendors.is_empty())><p class="none">"No vendors yet."</p></Show>
                 {move || b.get().vendors.into_iter().map(|v| {
@@ -186,7 +193,7 @@ pub fn BuyPage(app: App) -> impl IntoView {
                     view! {
                         <div class="entry">
                             <div><b>{v.name}</b><small class:bad={!v.low.is_empty()}>{sells}</small></div>
-                            <span class="money">{(v.owed != 0).then(|| view! { {rupees(v.owed)}<small>"we owe"</small> })}</span>
+                            <span class="money">{(v.owed != 0).then(|| view! { {rs(v.owed)}<small>"we owe"</small> })}</span>
                             <button on:click=move |_| app.sheet.set(Some(Sheet::Vendor(a.clone())))>"Edit"</button>
                             <button on:click=move |_| app.sheet.set(Some(Sheet::Dues(c.clone())))>"Payments"</button>
                             <button disabled={v.sells.is_empty()} on:click=move |_| app.sheet.set(Some(Sheet::Order(d.clone())))>"Order"</button>

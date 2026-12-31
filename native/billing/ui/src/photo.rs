@@ -291,7 +291,7 @@ pub fn check_sheet(app: App, bill: SupplierBill, shot: Shot, stock: Vec<Ingredie
                 {field("Bill total ₹, with tax", "k_total", total)}
                 {field("Paid now ₹ (the rest is owed)", "k_paid", paid)}
             </div>
-            {move || differs().map(|d| view! { <p class="note bad">{format!("The lines add up to {}, which is {} {} than the bill total. That can be tax or a discount, or a number that was read wrong.", rupees(sum()), rupees(d.abs()), if d > 0 { "less" } else { "more" })}</p> })}
+            {move || differs().map(|d| view! { <p class="note bad">{format!("The lines add up to {}, which is {} {} than the bill total. That can be tax or a discount, or a number that was read wrong.", rs(sum()), rs(d.abs()), if d > 0 { "less" } else { "more" })}</p> })}
             {choice(mode, MODES)}
             {sheet_error(app)}
             <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Put in stock"</button></div>

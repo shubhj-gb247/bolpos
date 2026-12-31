@@ -259,6 +259,10 @@ pub fn scan_sheet(app: App, all: Vec<Ingredient>) -> impl IntoView {
     }
 }
 
+pub fn is_low(i: &Ingredient) -> bool {
+    i.stock < 0 || (i.low > 0 && i.stock <= i.low)
+}
+
 #[component]
 pub fn StockPage(app: App) -> impl IntoView {
     let all = RwSignal::new(Vec::<Ingredient>::new());
@@ -268,7 +272,6 @@ pub fn StockPage(app: App) -> impl IntoView {
     load(app, "buying", buying);
     let edit = move |i: Ingredient| app.sheet.set(Some(Sheet::Ingredient(i, all.get_untracked(), buying.with_untracked(|b| b.vendors.clone()))));
     let soon = |i: &Ingredient| i.batches.first().is_some_and(|b| b.days <= 2);
-    let is_low = |i: &Ingredient| i.stock < 0 || (i.low > 0 && i.stock <= i.low);
     // What needs attention comes first.
     let rows = move || {
         let want = find.get().trim().to_lowercase();
@@ -279,7 +282,7 @@ pub fn StockPage(app: App) -> impl IntoView {
     view! {
         <main class="page">
             <header>
-                <h1>"Stock"</h1>
+                <h1>{move || match all.with(|a| a.iter().filter(|i| is_low(i)).count()) { 0 => "Nothing is running low".to_owned(), 1 => "1 thing is running low".to_owned(), n => format!("{n} things are running low") }}</h1>
                 <input class="find" aria-label="Find an ingredient" placeholder="Find an ingredient" bind:value=find />
                 <button class="quiet" on:click=move |_| edit(Ingredient { unit: "kg".into(), ..Default::default() })>"+ New ingredient"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Scan(all.get_untracked())))>"Scan packs"</button>

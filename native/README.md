@@ -1,6 +1,6 @@
 # BolPOS native apps (Rust)
 
-The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos. The billing screen follows [docs/look.md](docs/look.md): read it before changing how a page looks. Billing is the first app. The web app in the repository root still works and is not changed by anything here.
+The desktop version of BolPOS, built with Rust, Tauri 2 and Leptos. All its pages follow [docs/look.md](docs/look.md): read it before changing how a page looks. Billing is the first app. The web app in the repository root still works and is not changed by anything here.
 
 | Folder | What it is |
 |---|---|
@@ -27,7 +27,7 @@ The speech library is downloaded from GitHub during the build. If that is not po
 On a Raspberry Pi use a 64-bit system and build on the Pi itself. This has not been tried yet.
 
 ## Windows
-Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.18.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
+Every pull request that touches `native` builds a Windows installer. Open the run of "Windows billing app" on the Actions page and download `bolpos-billing-windows`. The version is set once, in `Cargo.toml`: raise it for every build that is handed out, because the file name (`BolPOS-Billing-0.19.0-setup.exe`) and the app both use it. Data is kept in `%APPDATA%\in.bolpos.billing\bolpos.db`. The installer is not signed, so Windows shows a warning the first time.
 
 ## What billing does
 - Tables and numbered takeaways, menu by category, + and − on each line.

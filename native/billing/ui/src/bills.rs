@@ -92,7 +92,7 @@ pub fn split_sheet(app: App, order: Order) -> impl IntoView {
     view! {
         <form class="stack" on:submit=save>
             <h2>{format!("{}, split payment", order.label)}</h2>
-            <p class="big">{rupees(total)}</p>
+            <p class="big">{rs(total)}</p>
             {row("p_cash", "Cash", cash)}
             {row("p_upi", "UPI", upi)}
             {row("p_card", "Card", card)}
@@ -103,8 +103,8 @@ pub fn split_sheet(app: App, order: Order) -> impl IntoView {
             <p role="status" class="note" class:bad=move || left.get().is_none_or(|l| l < 0)>{move || match left.get() {
                 None => "Type amounts as numbers, such as 100".into(),
                 Some(0) => "Check that all the money has come, then confirm.".into(),
-                Some(l) if l < 0 => format!("{} too much", rupees(-l)),
-                Some(l) => format!("{} left", rupees(l)),
+                Some(l) if l < 0 => format!("{} too much", rs(-l)),
+                Some(l) => format!("{} left", rs(l)),
             }}</p>
             {sheet_error(app)}
             <div class="act">
@@ -131,7 +131,7 @@ pub fn refund_sheet(app: App, bill: PaidBill) -> impl IntoView {
     view! {
         <form class="stack" on:submit=save>
             <h2>{format!("Refund bill {}", bill.no)}</h2>
-            <p>{format!("Up to {} can be given back. Stock does not change.", rupees(left))}</p>
+            <p>{format!("Up to {} can be given back. Stock does not change.", rs(left))}</p>
             {field("Amount ₹", "r_amount", amount)}
             {choice(mode, &modes)}
             {field("Reason", "r_why", why)}
@@ -157,21 +157,25 @@ pub fn PastPage(app: App) -> impl IntoView {
         });
     });
     let sum = move || day.with(|d| (d.bills.len(), d.bills.iter().map(|b| b.total - b.refunded).sum::<Paise>()));
+    let find = RwSignal::new(String::new());
+    let rows = move || {
+        let want = find.get().trim().to_lowercase();
+        day.with(|d| d.bills.iter().filter(|b| format!("bill {} {} {}", b.no, b.label, b.items).to_lowercase().contains(&want)).cloned().collect::<Vec<_>>())
+    };
     view! {
         <main class="page">
             <header>
-                <h1>"Past bills"</h1>
+                <h1>{move || match sum() { (0, _) => "No bills on this day".to_owned(), (1, s) => format!("{} from 1 bill", rs(s)), (n, s) => format!("{} from {n} bills", rs(s)) }}</h1>
+                <input class="find" aria-label="Find a bill" placeholder="Bill, table or dish" bind:value=find />
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
                 <b class="day">{move || day.with(|d| d.day.clone())}</b>
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
                 {said::speak(app)}
             </header>
-            <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>
-                {move || Some(app.note.get().0).filter(|n| !n.is_empty()).unwrap_or_else(|| { let (n, s) = sum(); format!("{n} {}, {} after refunds", if n == 1 { "bill" } else { "bills" }, rupees(s)) })}
-            </p>
+            {status(app)}
             <div class="list">
-                <Show when=move || day.with(|d| d.bills.is_empty())><p class="none">"No bills on this day."</p></Show>
-                <For each=move || day.get().bills key=|b| (b.id, b.refunded) let:b>
+                <Show when=move || rows().is_empty()><p class="none">"Nothing here."</p></Show>
+                <For each=rows key=|b| (b.id, b.refunded) let:b>
                     {
                         let (id, again) = (b.id, b.clone());
                         view! {
@@ -179,7 +183,7 @@ pub fn PastPage(app: App) -> impl IntoView {
                                 <div><b>{format!("Bill {}, {}", b.no, b.label)}</b><small>{b.items}</small></div>
                                 <span>{b.time}</span>
                                 <span class="by">{match b.khata { Some(who) => format!("{} ({who})", b.paid_by), None => b.paid_by }}</span>
-                                <span class="money">{rupees(b.total)}{(b.refunded > 0).then(|| view! { <small class="bad">{format!("{} refunded", rupees(b.refunded))}</small> })}</span>
+                                <span class="money">{rs(b.total)}{(b.refunded > 0).then(|| view! { <small class="bad">{format!("{} refunded", rs(b.refunded))}</small> })}</span>
                                 <button on:click=move |_| app.act("reprint", Id { id }, |_| ())>"Reprint"</button>
                                 <button disabled={b.refunded >= b.total} on:click=move |_| app.sheet.set(Some(Sheet::Refund(again.clone())))>"Refund"</button>
                             </div>

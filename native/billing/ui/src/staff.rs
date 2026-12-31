@@ -137,7 +137,7 @@ pub fn StaffPage(app: App) -> impl IntoView {
     view! {
         <main class="page">
             <header>
-                <h1>"Staff"</h1>
+                <h1>{move || match book.with(|b| b.staff.len()) { 0 => "Nobody is added yet".to_owned(), 1 => "1 person works here".to_owned(), n => format!("{n} people work here") }}</h1>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Staff(Staff::default())))>"+ Staff member"</button>
                 <button class="quiet" on:click=move |_| said::ask_pin(app)>"Owner's PIN"</button>
                 {said::speak(app)}
@@ -174,7 +174,7 @@ pub fn StaffPage(app: App) -> impl IntoView {
                             <div class="entry">
                                 <div><b>{if t.who.is_empty() { "Somebody".to_owned() } else { t.who.clone() }}{format!(": “{}”", t.text)}</b><small>{t.time.clone()}{(!state.is_empty()).then(|| format!(", {state}"))}</small></div>
                                 {t.photo.then(|| { let whole = t.clone(); view! { <button on:click=move |_| app.sheet.set(Some(Sheet::KeptPhoto(whole.clone())))>"Photo"</button> } })}
-                                {(t.amount > 0).then(|| view! { <span class="money">{rupees(t.amount)}</span> })}
+                                {(t.amount > 0).then(|| view! { <span class="money">{rs(t.amount)}</span> })}
                             </div>
                         }
                     }

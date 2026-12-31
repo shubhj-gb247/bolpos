@@ -118,7 +118,7 @@ try {
   if (await page.getByLabel("Cash paid ₹").inputValue() !== "350") throw new Error("The amount was not understood");
   if (await page.getByLabel("Said by").locator("option:checked").textContent() !== "Ramesh") throw new Error("The voice was not known");
   await page.getByRole("button", {name: "Yes, save"}).click();
-  await page.getByText("₹350 saved").first().waitFor();
+  await page.getByText(/₹\s350 saved/).first().waitFor();
   // Goods without a bill, typed, with a photo, and approved.
   await page.getByLabel("Type an order").fill("10 kg pyaaz aaya hai");
   await page.getByRole("button", {name: "Add", exact: true}).click();
@@ -133,6 +133,7 @@ try {
   await page.getByAltText("The photo that was added").waitFor();
   await page.getByRole("button", {name: "Approve"}).click();
   await page.getByRole("status").filter({hasText: "Onion 10 kg received. In stock now"}).waitFor();
+  await page.getByRole("button", {name: "More", exact: true}).click();
   await page.getByRole("button", {name: "Report", exact: true}).click();
   await page.getByText(/, Cash, Ramesh/).waitFor();
   const db = path.join(process.env.APPDATA, "in.bolpos.billing", "bolpos.db");

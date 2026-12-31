@@ -36,11 +36,11 @@ pub fn khata_sheet(app: App, order: Order, people: Vec<Customer>) -> impl IntoVi
     view! {
         <form class="stack" on:submit=save>
             <h2>{format!("{} on khata", order.label)}</h2>
-            <p class="big">{rupees(total)}</p>
+            <p class="big">{rs(total)}</p>
             {field("Customer's name", "k_name", name)}
             <div class="names">{move || near().into_iter().map(|c| {
                 let (n, p) = (c.name.clone(), c.phone.clone());
-                view! { <button type="button" on:click=move |_| { name.set(n.clone()); phone.set(p.clone()); }>{format!("{}, owes {}", c.name, rupees(c.owes))}</button> }
+                view! { <button type="button" on:click=move |_| { name.set(n.clone()); phone.set(p.clone()); }>{format!("{}, owes {}", c.name, rs(c.owes))}</button> }
             }).collect_view()}</div>
             {field("Phone (optional)", "k_phone", phone)}
             {sheet_error(app)}
@@ -66,7 +66,7 @@ pub fn receive_sheet(app: App, c: Customer) -> impl IntoView {
     view! {
         <form class="stack" on:submit=save>
             <h2>{format!("Payment from {}", c.name)}</h2>
-            <p>{format!("Owes {}", rupees(c.owes))}</p>
+            <p>{format!("Owes {}", rs(c.owes))}</p>
             {field("Amount ₹", "k_amount", amount)}
             {choice(mode, MODES)}
             {sheet_error(app)}
@@ -79,8 +79,8 @@ pub fn entries_sheet(app: App, c: Customer) -> impl IntoView {
     view! {
         <div class="stack">
             <h2>{c.name}</h2>
-            <p>{format!("Owes {}", rupees(c.owes))}</p>
-            <div class="log">{c.entries.into_iter().map(|(at, what, amount)| view! { <p class="sum"><span>{format!("{at}, {what}")}</span><b>{rupees(amount)}</b></p> }).collect_view()}</div>
+            <p>{format!("Owes {}", rs(c.owes))}</p>
+            <div class="log">{c.entries.into_iter().map(|(at, what, amount)| view! { <p class="sum"><span>{format!("{at}, {what}")}</span><b>{rs(amount)}</b></p> }).collect_view()}</div>
             <div class="act"><button autofocus on:click=move |_| app.sheet.set(None)>"Done"</button></div>
         </div>
     }
@@ -93,12 +93,17 @@ pub fn KhataPage(app: App) -> impl IntoView {
     load(app, "khata", people);
     let rows = move || {
         let want = find.get().trim().to_lowercase();
-        people.get().into_iter().filter(|c| c.name.to_lowercase().contains(&want) || c.phone.contains(&want)).collect::<Vec<_>>()
+        let mut v: Vec<_> = people.get().into_iter().filter(|c| c.name.to_lowercase().contains(&want) || c.phone.contains(&want)).collect();
+        v.sort_by_key(|c| -c.owes); // who owes most comes first
+        v
     };
     view! {
         <main class="page">
             <header>
-                <h1>{move || format!("Khata, {} to collect", rupees(people.with(|p| p.iter().map(|c| c.owes.max(0)).sum())))}</h1>
+                <h1>{move || people.with(|p| match p.iter().filter(|c| c.owes > 0).count() {
+                    0 => "Nobody owes you anything".to_owned(),
+                    n => format!("{} to collect from {n} {}", rs(p.iter().map(|c| c.owes.max(0)).sum()), if n == 1 { "person" } else { "people" }),
+                })}</h1>
                 <input class="find" aria-label="Find a customer" placeholder="Name or phone" bind:value=find />
                 {said::speak(app)}
             </header>
@@ -111,7 +116,7 @@ pub fn KhataPage(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{c.name}</b><small>{c.phone}</small></div>
-                                <span class="money">{rupees(c.owes)}</span>
+                                <span class="money">{rs(c.owes)}</span>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Entries(a.clone())))>"History"</button>
                                 <button disabled={c.owes <= 0} on:click=move |_| app.sheet.set(Some(Sheet::Receive(b.clone())))>"Receive"</button>
                             </div>

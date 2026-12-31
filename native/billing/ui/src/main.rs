@@ -559,14 +559,12 @@ fn Billing() -> impl IntoView {
     });
     on_cleanup(move || keys.remove());
     view! {
-        <div class="desk" class:at-till=move || app.page.get() == Page::Billing data-look=move || app.dark.get().then_some("dark")>
-        <partner::Paper night=false />
-        {nav(app)}
-        <div class="till" class:away=move || app.page.get() != Page::Billing>
-            <till::Waves />
-            <till::Top app />
-            <till::BillingPage app />
-        </div>
+        <div class="desk" data-look=move || app.dark.get().then_some("dark")>
+        <div class="till">
+        <till::Waves />
+        <till::Top app />
+        <till::BillingPage app />
+        <Show when=move || app.page.get() != Page::Billing><div class="screen">
         <Show when=move || app.page.get() == Page::Menu><menu::MenuPage app /></Show>
         <Show when=move || app.page.get() == Page::Past><bills::PastPage app /></Show>
         <Show when=move || app.page.get() == Page::Khata><khata::KhataPage app /></Show>
@@ -576,6 +574,8 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Stock><stock::StockPage app /></Show>
         <Show when=move || app.page.get() == Page::Staff><staff::StaffPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
+        </div></Show>
+        </div>
         <till::Trouble app />
         <SheetView app />
         </div>
@@ -584,53 +584,33 @@ fn Billing() -> impl IntoView {
 
 const PAGES: [(Page, &str); 10] = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
 
-/// The pages under More, because they are needed less often.
-const LESS: [Page; 4] = [Page::Buy, Page::Menu, Page::Shift, Page::Staff];
-
-fn page_icon(p: Page) -> &'static str {
-    match p {
-        Page::Billing => "M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6",
-        Page::Past => "M12 7v5l3 2M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500",
-        Page::Khata => "M6 3h12v18H6zM6 7H4M6 12H4M6 17H4M10 8h4",
-        Page::Kitchen => partner::POT,
-        Page::Stock => "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
-        Page::Report => "M5 20V11M12 20V4M19 20v-6",
-        Page::Buy => "M3 4h2.500l2 11h10l2-8H6.500M9 20h.01M16 20h.01",
-        Page::Menu => "M5 6h14M5 12h14M5 18h9",
-        Page::Shift => "M12 7v5l3 2M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0",
-        Page::Staff => "M12.500 8a3.500 3.500 0 1 1-7 0a3.500 3.500 0 1 1 7 0M2.500 20c0-3.500 2.500-6 6.500-6s6.500 2.500 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2.200.8 3.500 2.800 3.500 5.500",
-    }
+/// Amounts on the screens have a space after the sign.
+fn rs(p: Paise) -> String {
+    spaced(&rupees(p))
 }
 
-/// The pages, down the left side.
-fn nav(app: App) -> impl IntoView {
-    let shop = move || app.state.with(|s| s.settings.name.clone());
-    if devices::role() == Some(Role::Kitchen) {
-        return view! { <nav aria-label="Pages"><b>{shop}</b><button class="low" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>{partner::icon(page_icon(Page::Kitchen))}<span>"This computer"</span></button></nav> }.into_any();
-    }
-    let more = RwSignal::new(false);
-    let link = move |(p, name): (Page, &'static str)| view! {
-        <button class:on=move || app.page.get() == p aria-label=name aria-current=move || (app.page.get() == p).then_some("page") on:click=move |_| { more.set(false); app.go(p) }>{partner::icon(page_icon(p))}<span>{name}</span></button>
-    };
-    view! {
-        <nav aria-label="Pages">
-            <b>{shop}</b>
-            {PAGES.into_iter().filter(|p| !LESS.contains(&p.0)).map(link).collect_view()}
-            <div class="low more">
-                <Show when=move || more.get()>
-                    <div class="shade" on:click=move |_| more.set(false)></div>
-                    <div class="pop">{PAGES.into_iter().filter(|p| LESS.contains(&p.0)).map(link).collect_view()}</div>
-                </Show>
-                <button aria-label="More" aria-expanded=move || more.get().to_string() class:on=move || LESS.contains(&app.page.get()) on:click=move |_| more.update(|m| *m = !*m)>{partner::icon("M5 12h.01M12 12h.01M19 12h.01")}<span>{move || PAGES.iter().find(|p| p.0 == app.page.get() && LESS.contains(&p.0)).map_or("More", |p| p.1)}</span></button>
-            </div>
-            <button aria-label="Settings" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>{partner::icon("M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4")}<span>"Settings"</span></button>
-        </nav>
-    }.into_any()
+fn spaced(text: &str) -> String {
+    text.replace('₹', "₹\u{a0}")
 }
 
-/// The line that says what the last action did.
+/// The black bar at the bottom of a page that says what the last action did. Errors stay until they are closed.
 fn status(app: App) -> impl IntoView {
-    view! { <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>{move || app.note.get().0}</p> }
+    Effect::new(move |_| {
+        let now = app.note.get();
+        if !now.0.is_empty() && !now.1 {
+            spawn_local(async move {
+                pause(8000).await;
+                if app.page.get_untracked() != Page::Billing && app.note.get_untracked() == now {
+                    app.note.set(Default::default());
+                }
+            });
+        }
+    });
+    view! {
+        <Show when=move || app.note.with(|n| !n.0.is_empty()) && app.sheet.with(Option::is_none)>
+            <div role="status" class="toast"><span>{move || spaced(&app.note.get().0)}</span><button on:click=move |_| app.note.set(Default::default())>"Close"</button></div>
+        </Show>
+    }
 }
 
 /// Loads a page's data, and loads it again after every saved change.
@@ -708,7 +688,7 @@ fn SheetView(app: App) -> impl IntoView {
 
 /// The error of an action started from a sheet, shown on the sheet because it covers the page.
 fn sheet_error(app: App) -> impl IntoView {
-    view! { <Show when=move || app.note.with(|n| n.1)><p role="alert" class="note bad">{move || app.note.get().0}</p></Show> }
+    view! { <Show when=move || app.note.with(|n| n.1)><p role="alert" class="note bad">{move || spaced(&app.note.get().0)}</p></Show> }
 }
 
 fn load_qr(app: App, qr: RwSignal<Option<Option<Qr>>>, key: String, amount: Paise) {

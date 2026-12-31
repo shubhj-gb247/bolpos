@@ -688,7 +688,7 @@ pub fn told(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{format!("Expense told to Partner: {}", t.what)}</b><small>{format!("{}, “{}”", t.time, t.text)}</small></div>
-                                <span class="money">{rupees(t.amount)}</span>
+                                <span class="money">{rs(t.amount)}</span>
                                 <Show when=move || people.with(|p| !p.is_empty())>
                                     <select aria-label="Who spent it" bind:value=who>
                                         <option value="0">"Who spent it?"</option>
@@ -735,7 +735,7 @@ pub fn waiting(app: App) -> impl IntoView {
                         view! {
                             <div class="entry">
                                 <div><b>{format!("Partner {}: {}", o.key, o.items)}</b><small>{format!("{}, {}{who}", o.how, o.time)}</small></div>
-                                <span class="money">{rupees(o.total)}</span>
+                                <span class="money">{rs(o.total)}</span>
                                 <button on:click=move |_| if sure.get() == id { app.act("partner_cancel", Id { id }, |_| ()) } else { sure.set(id) }>{move || if sure.get() == id { "Yes, cancel" } else { "Cancel" }}</button>
                                 <button class="paid" disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total, who: None }, |_| ())>{if upi { "UPI received" } else { "Paid in Cash" }}</button>
                             </div>

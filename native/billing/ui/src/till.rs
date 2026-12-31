@@ -3,13 +3,13 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// A table that waits longer than this gets the amber outline.
-const LATE: i64 = 20;
+pub const LATE: i64 = 20;
 
 const PLUS: &str = "M12 5v14M5 12h14";
 const MINUS: &str = "M5 12h14";
 const CLOSE: &str = "M6 6l12 12M18 6L6 18";
 const TICK: &str = "M5.500 12.500l4.500 4.500 8.500-9.500";
-const MIC: &str = "M12 3.500a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3";
+pub const MIC: &str = "M12 3.500a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0v-5a3 3 0 0 0-3-3zM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3";
 const DARK: &str = "M19.500 14.200A8.200 8.200 0 0 1 9.800 4.500a8.200 8.200 0 1 0 9.700 9.700z";
 const LIGHT: &str = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400";
 const DOWN: &str = "M7 10l5 5 5-5";
@@ -22,13 +22,8 @@ const PLATE: &str = "M4 17h16M5.500 17a6.500 6.500 0 0 1 13 0M12 10.500V8.500M3 
 const POT: &str = "M5 10h14v6a3.500 3.500 0 0 1-3.500 3.500h-7A3.500 3.500 0 0 1 5 16zM2.500 12H5M19 12h2.500M9.500 7c-.8-1 .8-2 0-3.200M14.500 7c-.8-1 .8-2 0-3.200";
 const SAMOSA: &str = "M12 4.500c.9 0 1.500.5 2 1.300l6 10.700c.7 1.400-.1 2.800-1.700 2.800H5.700c-1.600 0-2.400-1.400-1.700-2.800l6-10.700c.5-.8 1.100-1.300 2-1.300zM7.500 15.500c3-1.600 6-1.600 9 0";
 
-fn glyph(d: &'static str) -> impl IntoView {
+pub fn glyph(d: &'static str) -> impl IntoView {
     view! { <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d=d /></svg> }
-}
-
-/// Amounts on this screen have a space after the sign.
-fn rs(p: Paise) -> String {
-    rupees(p).replace('₹', "₹\u{a0}")
 }
 
 pub fn title(o: &Order) -> String {
@@ -117,6 +112,10 @@ fn minutes(o: &Order, now: i64) -> i64 {
     if from == 0 { 0 } else { (now - from).max(0) / 60_000 }
 }
 
+pub fn span(minutes: i64) -> String {
+    if minutes < 100 { format!("{minutes} min") } else { format!("{} h", minutes / 60) }
+}
+
 /// The time on the billing computer, moving on by itself.
 fn clock(app: App) -> Memo<i64> {
     let ahead = Memo::new(move |_| app.state.with(|s| if s.now == 0 { 0 } else { s.now - js_sys::Date::now() as i64 }));
@@ -151,6 +150,8 @@ const TABS: [Page; 4] = [Page::Billing, Page::Past, Page::Khata, Page::Shift];
 #[component]
 pub fn Top(app: App) -> impl IntoView {
     let more = RwSignal::new(false);
+    // The kitchen's own screen shows orders and nothing else.
+    let alone = devices::role() == Some(Role::Kitchen);
     let name = |p: Page| PAGES.iter().find(|x| x.0 == p).map_or("", |x| x.1);
     let offline = RwSignal::new(false);
     spawn_local(async move {
@@ -168,10 +169,11 @@ pub fn Top(app: App) -> impl IntoView {
         <div class="top">
             <div>
                 <b class="place">{move || app.state.with(|s| s.settings.name.clone())}</b>
-                <div class="tabs" role="navigation" aria-label="Pages">
+                <Show when=move || alone><button class="btn small" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer"</button></Show>
+                <Show when=move || !alone><div class="tabs" role="navigation" aria-label="Pages">
                     {TABS.into_iter().map(|p| view! { <button class="tab" aria-pressed=move || (app.page.get() == p).to_string() on:click=move |_| { more.set(false); app.go(p) }>{name(p)}</button> }).collect_view()}
                     <span class="more">
-                        <button class="tab" aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>"More"{glyph(DOWN)}</button>
+                        <button class="tab" aria-label="More" aria-pressed=move || (!TABS.contains(&app.page.get())).to_string() aria-expanded=move || more.get().to_string() on:click=move |_| more.update(|m| *m = !*m)>{move || if TABS.contains(&app.page.get()) { "More" } else { name(app.page.get()) }}{glyph(DOWN)}</button>
                         <Show when=move || more.get()>
                             <div class="shade" on:click=move |_| more.set(false)></div>
                             <div class="drop">
@@ -180,7 +182,7 @@ pub fn Top(app: App) -> impl IntoView {
                             </div>
                         </Show>
                     </span>
-                </div>
+                </div></Show>
             </div>
             <div>
                 <Show when=move || offline.get()><p class="offline" role="status" title="Bills are kept on this computer">{glyph(ABOUT)}<span>"No internet. Billing still works"</span></p></Show>
@@ -237,7 +239,7 @@ fn Say(app: App) -> impl IntoView {
                     <b title=move || app.note.get().0>{move || match app.voice.get() {
                         Voice::Listening => "Say the table and the dishes".into(),
                         Voice::Thinking => "Working out what you said".into(),
-                        _ => app.note.get().0,
+                        _ => spaced(&app.note.get().0),
                     }}</b>
                 </span>
             </Show>
@@ -270,7 +272,7 @@ pub fn BillingPage(app: App) -> impl IntoView {
     let shown = Memo::new(move |_| cat.with(|c| if cats.with(|all| all.contains(c)) { c.clone() } else { String::new() }));
     let keys = Memo::new(move |_| app.state.with(|s| s.orders.iter().map(|o| o.key.clone()).collect::<Vec<_>>()));
     view! {
-        <div class="counter">
+        <div class="counter" class:away=move || app.page.get() != Page::Billing>
             <div class="left">
                 <Say app />
                 {guests::waiting(app)}
@@ -288,7 +290,7 @@ pub fn BillingPage(app: App) -> impl IntoView {
                             let late = move || is.get() == Now::Waiting && time.get() >= LATE;
                             view! {
                                 <button class="table" class:free=move || is.get() == Now::Free class:late=late aria-pressed=move || app.open.with(|k| *k == mine).to_string() on:click=move |_| app.pick(pick.clone())>
-                                    <span><b>{short}</b><Show when=move || is.get() != Now::Free><small class="time">{move || match time.get() { 0 => "now".into(), m if m < 100 => format!("{m} min"), m => format!("{} h", m / 60) }}</small></Show></span>
+                                    <span><b>{short}</b><Show when=move || is.get() != Now::Free><small class="time">{move || match time.get() { 0 => "now".into(), m => span(m) }}</small></Show></span>
                                     <small class="is">{move || match is.get() { Now::Free => "Free", Now::Ordering => "Ordering", Now::Waiting => "Waiting", Now::Eating => "Eating", Now::Paying => "Paying" }}</small>
                                     <small>{move || (is.get() != Now::Free).then(|| rs(o.with(|o| o.totals.total)))}</small>
                                 </button>
@@ -400,7 +402,7 @@ fn Bill(app: App, now: Memo<i64>) -> impl IntoView {
     view! {
         <section class="card bill" aria-label="Bill">
             <div class="bill-head"><h1>{name}</h1>
-                <Show when=move || way.get().is_some() fallback=move || view! { <Show when=move || any.get()><span class="stay">{move || order.with(|o| o.as_ref().map(|o| match minutes(o, now.get()) { 0 => "now".into(), m => format!("{m} min") }))}</span></Show> }>
+                <Show when=move || way.get().is_some() fallback=move || view! { <Show when=move || any.get()><span class="stay">{move || order.with(|o| o.as_ref().map(|o| match minutes(o, now.get()) { 0 => "now".into(), m => span(m) }))}</span></Show> }>
                     <button class="btn small" on:click=move |_| app.way.set(None)>"Back to the bill"</button>
                 </Show>
             </div>

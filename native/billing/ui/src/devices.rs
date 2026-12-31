@@ -87,7 +87,7 @@ pub fn print_for_phones(app: App) {
 #[component]
 pub fn KitchenAlone() -> impl IntoView {
     let app = App::new();
-    view! { <div class="desk"><partner::Paper night=false />{nav(app)}<kitchen::KitchenPage app /><SheetView app /></div> }
+    view! { <div class="desk" data-look=move || app.dark.get().then_some("dark")><div class="till"><till::Waves /><till::Top app /><div class="screen"><kitchen::KitchenPage app /></div></div><SheetView app /></div> }
 }
 
 pub fn ask(app: App) {
