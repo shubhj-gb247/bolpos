@@ -27,8 +27,7 @@ pub fn KitchenPage(app: App) -> impl IntoView {
     let mark = move |no: i64, ready: bool| app.act("kot_ready", ReadyArgs { no, ready }, |_| ());
     view! {
         <main class="page">
-            {nav(app)}
-            <header><h1>{move || match k.with(|k| k.waiting.len()) { 0 => "Kitchen, nothing waiting".into(), n => format!("Kitchen, {n} waiting") }}</h1></header>
+            <header><h1>{move || match k.with(|k| k.waiting.len()) { 0 => "Kitchen, nothing waiting".into(), n => format!("Kitchen, {n} waiting") }}</h1>{said::speak(app)}</header>
             {status(app)}
             <div class="tickets">
                 <For each=move || k.get().waiting key=|t| (t.no, t.minutes) let:t>

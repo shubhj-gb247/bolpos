@@ -278,13 +278,13 @@ pub fn StockPage(app: App) -> impl IntoView {
     };
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>"Stock"</h1>
                 <input class="find" aria-label="Find an ingredient" placeholder="Find an ingredient" bind:value=find />
                 <button class="quiet" on:click=move |_| edit(Ingredient { unit: "kg".into(), ..Default::default() })>"+ New ingredient"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Scan(all.get_untracked())))>"Scan packs"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Count(all.get_untracked())))>"Count all"</button>
+                {said::speak(app)}
             </header>
             {status(app)}
             <p class="hint">"Press the microphone and say: “दस किलो प्याज आया”, “दो लीटर दूध खराब हो गया”, “टमाटर खत्म”, “चीनी कितनी है?”"</p>

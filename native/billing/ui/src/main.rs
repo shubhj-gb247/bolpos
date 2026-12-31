@@ -184,6 +184,22 @@ struct App {
     voice: RwSignal<Voice>,
     /// What is typed, or was heard.
     text: RwSignal<String>,
+    /// What the last spoken or typed order changed on which bill, until something else is done.
+    fresh: RwSignal<Option<Fresh>>,
+}
+
+/// A bill, and by how many each dish on it changed.
+type Fresh = (String, Vec<(i64, i64)>);
+
+/// What an order changed on the bill `key`: each dish, and by how many.
+fn changed(old: &State, new: &State, key: &str) -> Vec<(i64, i64)> {
+    let lines = |s: &State| s.orders.iter().find(|o| o.key == key).map(|o| o.lines.clone()).unwrap_or_default();
+    let qty = |all: &[Line], item: i64| all.iter().find(|l| l.item == item).map_or(0, |l| l.qty);
+    let (old, new) = (lines(old), lines(new));
+    let mut items: Vec<i64> = old.iter().chain(&new).map(|l| l.item).collect();
+    items.sort();
+    items.dedup();
+    items.into_iter().map(|i| (i, qty(&new, i) - qty(&old, i))).filter(|c| c.1 != 0).collect()
 }
 
 impl App {
@@ -197,6 +213,7 @@ impl App {
             busy: RwSignal::new(false),
             voice: RwSignal::new(Voice::Missing),
             text: RwSignal::new(String::new()),
+            fresh: RwSignal::new(None),
         };
         app.watch_voice();
         app.watch_changes();
@@ -290,9 +307,15 @@ impl App {
             return;
         }
         self.busy.set(true);
+        self.fresh.set(None);
         spawn_local(async move {
             let ok = match call::<Outcome>(cmd, args).await {
                 Ok(out) => {
+                    // Not after a KOT: by then the kitchen is cooking it.
+                    if let (true, true, Some(key)) = (matches!(cmd, "run" | "hear"), out.slips.is_empty(), &out.open) {
+                        let what = self.state.with_untracked(|old| changed(old, &out.state, key));
+                        self.fresh.set((!what.is_empty()).then(|| (key.clone(), what)));
+                    }
                     self.state.set(out.state);
                     if let Some(k) = out.open {
                         self.open.set(k);
@@ -315,6 +338,27 @@ impl App {
             };
             self.busy.set(false);
             done(ok);
+        });
+    }
+
+    /// Takes back what the last spoken or typed order changed.
+    fn undo(self) {
+        let Some((key, what)) = self.fresh.get_untracked() else { return };
+        if self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        self.fresh.set(None);
+        spawn_local(async move {
+            let mut note = ("Taken back".to_owned(), false);
+            for (item, by) in what {
+                match call::<Outcome>("change", Change { key: key.clone(), item, by: -by }).await {
+                    Ok(out) => self.state.set(out.state),
+                    Err(e) => note = (e, true),
+                }
+            }
+            self.note.set(note);
+            self.busy.set(false);
         });
     }
 
@@ -391,13 +435,12 @@ fn Billing() -> impl IntoView {
     });
     on_cleanup(move || keys.remove());
     view! {
+        <div class="desk">
+        <partner::Paper night=false />
+        {nav(app)}
         <div class="app" class:away=move || app.page.get() != Page::Billing>
             <main>
-                {nav(app)}
-                <header>
-                    <h1>{move || app.state.with(|s| s.settings.name.clone())}</h1>
-                    {said::bar(app, "Speak or type: table 4 two masala chai, 10 kilo pyaaz aaya")}
-                </header>
+                {said::bar(app, "Type or speak: table 4 two masala chai")}
                 {guests::waiting(app)}
                 {partner::waiting(app)}
                 {partner::told(app)}
@@ -409,12 +452,12 @@ fn Billing() -> impl IntoView {
                             let money = if used { rupees(o.totals.total) } else { "Free".into() };
                             view! {
                                 <button class:busy=used class:on=move || app.open.with(|k| *k == key) on:click=move |_| { app.open.set(pick.clone()); app.note.set(Default::default()); }>
-                                    <b>{o.label}</b>{money}
+                                    <b>{o.label.strip_prefix("Takeaway ").unwrap_or(&o.label).to_owned()}</b>{money}
                                 </button>
                             }
                         }
                     </For>
-                    <button class="busy" on:click=move |_| app.act("new_takeaway", Nothing {}, |_| ())><b>"+ Takeaway"</b>"New number"</button>
+                    <button class="add" aria-label="New takeaway" title="New takeaway" on:click=move |_| app.act("new_takeaway", Nothing {}, |_| ())>"+"</button>
                 </div>
                 <div class="cats">
                     <For each=move || cats.get() key=|c| c.clone() let:c>
@@ -451,23 +494,52 @@ fn Billing() -> impl IntoView {
         <Show when=move || app.page.get() == Page::Staff><staff::StaffPage app /></Show>
         <Show when=move || app.page.get() == Page::Shift><shift::ShiftPage app /></Show>
         <SheetView app />
+        </div>
     }
 }
 
 const PAGES: [(Page, &str); 10] = [(Page::Billing, "Billing"), (Page::Past, "Past bills"), (Page::Khata, "Khata"), (Page::Kitchen, "Kitchen"), (Page::Stock, "Stock"), (Page::Buy, "Buy"), (Page::Menu, "Menu"), (Page::Shift, "Shift"), (Page::Report, "Report"), (Page::Staff, "Staff")];
 
-/// The row of pages at the top of every page.
-fn nav(app: App) -> impl IntoView {
-    if devices::role() == Some(Role::Kitchen) {
-        return view! { <nav><button class="last" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>"This computer"</button></nav> }.into_any();
+/// The pages under More, because they are needed less often.
+const LESS: [Page; 4] = [Page::Buy, Page::Menu, Page::Shift, Page::Staff];
+
+fn page_icon(p: Page) -> &'static str {
+    match p {
+        Page::Billing => "M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6",
+        Page::Past => "M12 7v5l3 2M4 12a8 8 0 1 0 2.500-5.800L4 8.500M4 4v4.500h4.500",
+        Page::Khata => "M6 3h12v18H6zM6 7H4M6 12H4M6 17H4M10 8h4",
+        Page::Kitchen => partner::POT,
+        Page::Stock => "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8",
+        Page::Report => "M5 20V11M12 20V4M19 20v-6",
+        Page::Buy => "M3 4h2.500l2 11h10l2-8H6.500M9 20h.01M16 20h.01",
+        Page::Menu => "M5 6h14M5 12h14M5 18h9",
+        Page::Shift => "M12 7v5l3 2M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0",
+        Page::Staff => "M12.500 8a3.500 3.500 0 1 1-7 0a3.500 3.500 0 1 1 7 0M2.500 20c0-3.500 2.500-6 6.500-6s6.500 2.500 6.500 6M16 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500c2.200.8 3.500 2.800 3.500 5.500",
     }
+}
+
+/// The pages, down the left side.
+fn nav(app: App) -> impl IntoView {
+    let shop = move || app.state.with(|s| s.settings.name.clone());
+    if devices::role() == Some(Role::Kitchen) {
+        return view! { <nav aria-label="Pages"><b>{shop}</b><button class="low" on:click=move |_| app.sheet.set(Some(Sheet::ThisDevice))>{partner::icon(page_icon(Page::Kitchen))}<span>"This computer"</span></button></nav> }.into_any();
+    }
+    let more = RwSignal::new(false);
+    let link = move |(p, name): (Page, &'static str)| view! {
+        <button class:on=move || app.page.get() == p aria-label=name aria-current=move || (app.page.get() == p).then_some("page") on:click=move |_| { more.set(false); app.go(p) }>{partner::icon(page_icon(p))}<span>{name}</span></button>
+    };
     view! {
-        <nav>
-            {PAGES.map(|(p, name)| view! {
-                <button class:on=move || app.page.get() == p aria-current=move || (app.page.get() == p).then_some("page") on:click=move |_| app.go(p)>{name}</button>
-            }).collect_view()}
-            <button class="last" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>"Settings"</button>
-            {move || (app.page.get() != Page::Billing).then(|| said::mic(app))}
+        <nav aria-label="Pages">
+            <b>{shop}</b>
+            {PAGES.into_iter().filter(|p| !LESS.contains(&p.0)).map(link).collect_view()}
+            <div class="low more">
+                <Show when=move || more.get()>
+                    <div class="shade" on:click=move |_| more.set(false)></div>
+                    <div class="pop">{PAGES.into_iter().filter(|p| LESS.contains(&p.0)).map(link).collect_view()}</div>
+                </Show>
+                <button aria-label="More" aria-expanded=move || more.get().to_string() class:on=move || LESS.contains(&app.page.get()) on:click=move |_| more.update(|m| *m = !*m)>{partner::icon("M5 12h.01M12 12h.01M19 12h.01")}<span>{move || PAGES.iter().find(|p| p.0 == app.page.get() && LESS.contains(&p.0)).map_or("More", |p| p.1)}</span></button>
+            </div>
+            <button aria-label="Settings" on:click=move |_| app.sheet.set(Some(Sheet::Settings(app.state.get().settings)))>{partner::icon("M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4")}<span>"Settings"</span></button>
         </nav>
     }.into_any()
 }
@@ -496,45 +568,65 @@ fn Bill(app: App) -> impl IntoView {
     let lines = move || order.get().map(|o| o.lines).unwrap_or_default();
     let totals = move || order.get().map(|o| o.totals).unwrap_or_default();
     let unsent = move || order.with(|o| o.as_ref().is_some_and(|o| o.unsent));
+    let name = move || order.get().map(|o| match o.key.strip_prefix('T') {
+        Some(n) => format!("Table {n}"),
+        None => o.label,
+    });
     let pay = move |mode: PayMode| view! { <button disabled=move || lines().is_empty() on:click=move |_| app.ask(|o| Sheet::Pay(mode, o))>{mode.label()}</button> };
+    // Brings the dishes that were just spoken into view.
+    Effect::new(move |_| {
+        if app.fresh.with(Option::is_some) {
+            spawn_local(async {
+                pause(30).await;
+                if let Some(e) = document().query_selector(".line.new:last-child, .line.new").ok().flatten() {
+                    e.scroll_into_view();
+                }
+            });
+        }
+    });
     view! {
         <aside>
-            <div>
-                <h2>{move || order.get().map(|o| o.label)}</h2>
-                <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>{move || app.note.get().0}</p>
-            </div>
+            <h2>{name}</h2>
             <div class="lines">
                 <Show when=move || lines().is_empty()>
                     <p>{move || if unsent() { "Everything was cancelled. Send KOT to tell the kitchen." } else { "No items yet. Tap the menu, speak or type an order." }}</p>
                 </Show>
-                <For each=lines key=|l| (l.item, l.qty) let:l>
-                    <div class="line">
-                        <span>{l.name.clone()}</span>
-                        <button aria-label=format!("One less {}", l.name) on:click=move |_| app.change(l.item, -1)>"−"</button>
-                        <b>{l.qty}</b>
-                        <button aria-label=format!("One more {}", l.name) on:click=move |_| app.change(l.item, 1)>"+"</button>
-                        <span>{rupees(l.amount)}</span>
-                    </div>
+                // A dish keeps its row when its number changes, so quick clicks on + and − all count.
+                <For each=lines key=|l| l.item let:l>
+                    {
+                        let item = l.item;
+                        let now = Memo::new(move |_| order.with(|o| o.as_ref().and_then(|o| o.lines.iter().find(|l| l.item == item)).map_or((0, 0), |l| (l.qty, l.amount))));
+                        let new = move || app.fresh.with(|f| f.as_ref().is_some_and(|(key, what)| app.open.with(|k| k == key) && what.iter().any(|c| c.0 == item && c.1 > 0)));
+                        view! {
+                            <div class="line" class:new=new>
+                                <span>{l.name.clone()}</span>
+                                <button aria-label=format!("One less {}", l.name) on:click=move |_| app.change(item, -1)>"−"</button>
+                                <b>{move || now.get().0}</b>
+                                <button aria-label=format!("One more {}", l.name) on:click=move |_| app.change(item, 1)>"+"</button>
+                                <span>{move || rupees(now.get().1)}</span>
+                            </div>
+                        }
+                    }
                 </For>
             </div>
-            <div>
-                <p class="sum"><span>"Subtotal"</span><span>{move || rupees(totals().sub)}</span></p>
-                <p class="sum">
-                    <button class="link" disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Discount)>{move || match order.get().map(|o| o.discount) {
+            <Show when=move || { totals().discount > 0 }>
+                <div>
+                    <p class="sum"><span>"Subtotal"</span><span>{move || rupees(totals().sub)}</span></p>
+                    <p class="sum"><span>{move || match order.get().map(|o| o.discount) {
                         Some(Discount::Percent(p)) => format!("Discount {}%", plain(p, 2)),
-                        Some(Discount::Amount(_)) => "Discount".into(),
-                        _ => "Add discount".into(),
-                    }}</button>
-                    <span>{move || Some(totals().discount).filter(|d| *d > 0).map(|d| rupees(-d))}</span>
-                </p>
-                <p class="sum"><span>"GST"</span><span>{move || rupees(totals().cgst + totals().sgst)}</span></p>
-                <p class="sum"><span>"Round off"</span><span>{move || rupees(totals().round)}</span></p>
-            </div>
-            <p class="total"><span>"Total"</span><b>{move || rupees(totals().total)}</b></p>
-            <div class="act"><button class="plain" disabled=move || !unsent() on:click=move |_| app.act("send_kot", Key { key: app.open.get() }, |_| ())>{move || if unsent() || lines().is_empty() { "Send KOT" } else { "KOT sent" }}</button></div>
-            <div class="act pays">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}
+                        _ => "Discount".into(),
+                    }}</span><span>{move || rupees(-totals().discount)}</span></p>
+                    <p class="sum"><span>"Round off"</span><span>{move || rupees(totals().round)}</span></p>
+                </div>
+            </Show>
+            <p class="total"><span>"Total"<small>{move || format!("with GST {}", rupees(totals().cgst + totals().sgst))}</small></span><b>{move || rupees(totals().total)}</b></p>
+            <button class="kot" disabled=move || !unsent() on:click=move |_| app.act("send_kot", Key { key: app.open.get() }, |_| ())>{move || if unsent() || lines().is_empty() { "Send KOT" } else { "KOT sent" }}</button>
+            <div class="pays">{pay(PayMode::Cash)}{pay(PayMode::Upi)}{pay(PayMode::Card)}</div>
+            <div class="ways">
+                <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Discount)>"Discount"</button>
                 <button disabled=move || lines().is_empty() on:click=move |_| app.ask(Sheet::Split)>"Split"</button>
-                <button disabled=move || lines().is_empty() on:click=move |_| khata::ask(app)>"Khata"</button></div>
+                <button disabled=move || lines().is_empty() on:click=move |_| khata::ask(app)>"Khata"</button>
+            </div>
         </aside>
     }
 }
@@ -552,7 +644,7 @@ fn SheetView(app: App) -> impl IntoView {
     let close = move || app.sheet.set(None);
     view! {
         <Show when=move || app.sheet.with(Option::is_some)>
-            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
+            <dialog node_ref=node class:wide=move || matches!(app.sheet.get(), Some(Sheet::Pay(PayMode::Upi, _) | Sheet::Dish(..) | Sheet::Noted(..) | Sheet::Goods(_) | Sheet::KeptPhoto(_) | Sheet::PasteMenu | Sheet::Devices(_))) class:widest=move || matches!(app.sheet.get(), Some(Sheet::Check(..))) on:close=move |_| close()>
                 {move || app.sheet.get().map(|s| match s {
                     Sheet::Pay(mode, order) => pay_sheet(app, mode, order).into_any(),
                     Sheet::Split(order) => bills::split_sheet(app, order).into_any(),
@@ -630,10 +722,11 @@ fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
         load_qr(app, qr, key.clone(), total);
     }
     view! {
-        <div class="stack">
+        <div class="paying" class:scan={mode == PayMode::Upi && total > 0}>
+            {show_qr(qr)}
+            <div class="stack">
             <h2>{format!("{} by {}", order.label, mode.label())}</h2>
             <p class="big">{rupees(total)}</p>
-            {show_qr(qr)}
             <p>{match mode {
                 PayMode::Cash => "Take the cash, then confirm.",
                 PayMode::Upi => "Check that the money has reached your UPI app, then confirm.",
@@ -644,6 +737,7 @@ fn pay_sheet(app: App, mode: PayMode, order: Order) -> impl IntoView {
             <div class="act">
                 <button class="plain" on:click=move |_| app.sheet.set(None)>"Back"</button>
                 <button autofocus disabled=move || app.busy.get() on:click=move |_| app.act("pay", Pay { key: key.clone(), parts: vec![(mode, total)], expected: total, who: None }, |_| ())>"Received"</button>
+            </div>
             </div>
         </div>
     }

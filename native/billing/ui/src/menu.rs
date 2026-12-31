@@ -80,12 +80,12 @@ pub fn MenuPage(app: App) -> impl IntoView {
     let edit = move |d: Dish| app.sheet.set(Some(Sheet::Dish(d, book.get_untracked())));
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>"Menu"</h1>
                 <input class="find" aria-label="Find a dish" placeholder="Find a dish" bind:value=find />
                 <button class="quiet" on:click=move |_| edit(Dish { gst: 5, ..Default::default() })>"+ New dish"</button>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::PasteMenu))>"Paste a menu"</button>
+                {said::speak(app)}
             </header>
             {status(app)}
             <div class="list">

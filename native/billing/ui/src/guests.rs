@@ -43,7 +43,7 @@ pub fn sheet(app: App, book: GuestBook) -> impl IntoView {
                     "These work only for phones on this restaurant's Wi-Fi. If this computer's address changes, the QRs must be printed again. To let customers use their own internet, set up the server first: Other computers and phones, Owner's phone from anywhere."
                 }}</p>
                 {move || book.with(|b| b.problem.clone()).map(|p| view! { <p class="note bad noprint">{p}</p> })}
-                <div class="tables">{move || {
+                <div class="qrs">{move || {
                     let b = book.get();
                     b.tables.into_iter().map(|(key, link, qr)| view! {
                         <div class="table-qr"><b>{format!("Table {}", &key[1..])}</b>

@@ -47,7 +47,6 @@ pub fn ReportPage(app: App) -> impl IntoView {
     });
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>"Report"</h1>
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
@@ -55,25 +54,34 @@ pub fn ReportPage(app: App) -> impl IntoView {
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
                 <Show when=move || back.get() == 0><button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Expense))>"+ Expense"</button></Show>
                 <button class="quiet" on:click=move |_| app.act("print_report", Back { back: back.get() }, |_| ())>"Print"</button>
+                {said::speak(app)}
             </header>
             {status(app)}
             {move || {
                 let r = report.get();
                 let today = back.get() == 0;
+                let most = r.dishes.iter().map(|d| d.1).max().unwrap_or(1).max(1);
                 let money = |rows: Vec<(String, Paise)>| pairs(rows.into_iter().map(|(n, p)| (n, rupees(p))).collect());
                 view! {
+                    <section class="box day-sum">
+                        <div><span>{if today { "Left today" } else { "Left" }}</span><b class="big">{rupees(r.left)}</b></div>
+                        <div><span>{format!("Sales, with {} GST", rupees(r.gst))}</span><b>{rupees(r.sales)}</b>{(r.discounts > 0).then(|| view! { <span>{format!("after {} discount", rupees(r.discounts))}</span> })}</div>
+                        <div><span>"Expenses"</span><b>{rupees(-r.expenses)}</b></div>
+                        {(r.refunds > 0).then(|| view! { <div><span>"Refunds"</span><b>{rupees(-r.refunds)}</b></div> })}
+                        <div><span>"Bills"</span><b>{r.bills}</b></div>
+                    </section>
                     <div class="two">
-                        <section class="box">
-                            {money(vec![("Sales".into(), r.sales), ("Refunds".into(), -r.refunds), ("Expenses".into(), -r.expenses)])}
-                            <p class="total"><span>"Left"</span><b>{rupees(r.left)}</b></p>
-                            <p class="note">{format!("{} bills. Sales include {} GST, after {} discount.", r.bills, rupees(r.gst), rupees(r.discounts))}</p>
+                        <section class="box"><h3>"Dishes sold"</h3>
+                            {r.dishes.is_empty().then(|| pairs(vec![]))}
+                            {r.dishes.into_iter().map(|(n, q)| view! { <p class="sold"><span>{n}</span><i><i style:width=format!("{}%", q * 100 / most)></i></i><b>{q}</b></p> }).collect_view()}
                         </section>
+                        <div class="stack">
                         <section class="box">
                             <h3>"How it was paid"</h3>
-                            {money(r.modes)}
+                            <div class="share" aria-hidden="true">{r.modes.iter().filter(|m| m.1 > 0).map(|m| view! { <i style:flex-grow=(m.1 / 100).max(1).to_string()></i> }).collect_view()}</div>
+                            <div class="keys-to">{money(r.modes.into_iter().filter(|m| m.1 > 0).collect())}</div>
                             {(r.khata_back > 0).then(|| pairs(vec![("Khata paid back".into(), rupees(r.khata_back))]))}
                         </section>
-                        <section class="box"><h3>"Dishes sold"</h3>{pairs(r.dishes.into_iter().map(|(n, q)| (n, q.to_string())).collect())}</section>
                         <section class="box">
                             <h3>"Expenses"</h3>
                             {r.spent.is_empty().then(|| pairs(vec![]))}
@@ -81,11 +89,14 @@ pub fn ReportPage(app: App) -> impl IntoView {
                                 <p class="sum"><span>{format!("{}, {}{}", e.what, e.mode, if e.who.is_empty() { String::new() } else { format!(", {}", e.who) })}</span><span>{rupees(e.amount)}
                                     {(today && !e.fixed).then(|| view! { <button class="link gap" aria-label=format!("Remove {}", e.what) on:click=move |_| app.act("remove_expense", Id { id: e.id }, |_| ())>"Remove"</button> })}</span></p>
                             }).collect_view()}
-                            <h3 class="next">"Wasted"</h3>
+                        </section>
+                        <section class="box">
+                            <h3>"Wasted"</h3>
                             {pairs(r.wasted)}
                             <h3 class="next">"Count differences"</h3>
                             {pairs(r.differences)}
                         </section>
+                        </div>
                     </div>
                 }
             }}

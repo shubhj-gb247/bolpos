@@ -97,10 +97,10 @@ pub fn KhataPage(app: App) -> impl IntoView {
     };
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>{move || format!("Khata, {} to collect", rupees(people.with(|p| p.iter().map(|c| c.owes.max(0)).sum())))}</h1>
                 <input class="find" aria-label="Find a customer" placeholder="Name or phone" bind:value=find />
+                {said::speak(app)}
             </header>
             {status(app)}
             <div class="list">

@@ -83,16 +83,22 @@ impl App {
     }
 }
 
+/// The microphone in a page's header. The kitchen's own screen has none.
+pub fn speak(app: App) -> impl IntoView {
+    (devices::role() != Some(Role::Kitchen)).then(|| mic(app))
+}
+
 pub fn mic(app: App) -> impl IntoView {
     view! {
         <button type="button" class="mic" class:live=move || app.voice.get() == Voice::Listening disabled=move || app.voice.get() == Voice::Thinking title="Speak (F2)"
             aria-label=move || if app.voice.get() == Voice::Listening { "Stop listening" } else { "Speak an order" } on:click=move |_| app.mic()>
-            {move || match app.voice.get() {
-                Voice::Listening => view! { <span>"Listening…"</span> }.into_any(),
-                Voice::Thinking => view! { <span>"One moment…"</span> }.into_any(),
-                Voice::Downloading(n, all) if all > 0 => view! { <span>{n * 100 / all}"%"</span> }.into_any(),
-                _ => view! { <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg> }.into_any(),
-            }}
+            {partner::icon(partner::MIC)}
+            <span>{move || match app.voice.get() {
+                Voice::Listening => "Listening…".to_owned(),
+                Voice::Thinking => "One moment…".to_owned(),
+                Voice::Downloading(n, all) if all > 0 => format!("{}%", n * 100 / all),
+                _ => "Speak".to_owned(),
+            }}</span>
         </button>
     }
 }
@@ -106,12 +112,32 @@ pub fn bar(app: App, hint: &'static str) -> impl IntoView {
             app.understand(text, false);
         }
     };
+    // What the last action did stands in the box until something is typed. A refused order stays there to be corrected, with the reason below.
+    let told = Memo::new(move |_| app.note.with(|n| !n.0.is_empty()) && app.text.with(|t| t.is_empty()));
+    let refused = Memo::new(move |_| app.note.with(|n| n.1) && app.text.with(|t| !t.is_empty()));
+    let write = move |_| {
+        app.note.set(Default::default());
+        if let Some(say) = document().get_element_by_id("say").and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = say.focus();
+        }
+    };
     view! {
         <form class="say" on:submit=run>
-            <input id="say" aria-label="Type an order" autocomplete="off" placeholder=hint bind:value=app.text />
-            <button>"Add"</button>
+            <div>
+                <input id="say" aria-label="Type an order" autocomplete="off" placeholder=hint bind:value=app.text />
+                <Show when=move || app.text.with(|t| !t.trim().is_empty())><button>"Add"</button></Show>
+                <Show when=move || told.get()>
+                    <div class="told" role="status" class:bad=move || app.note.with(|n| n.1)>
+                        {move || (!app.note.with(|n| n.1)).then(|| partner::icon(partner::TICK))}
+                        <p title=move || app.note.get().0 on:click=write>{move || app.note.get().0}</p>
+                        <Show when=move || app.fresh.with(Option::is_some)><button type="button" on:click=move |_| app.undo()>"Undo"</button></Show>
+                        <button type="button" aria-label="Close" on:click=write>"×"</button>
+                    </div>
+                </Show>
+            </div>
             {mic(app)}
         </form>
+        <Show when=move || refused.get()><p role="alert" class="note bad">{move || app.note.get().0}</p></Show>
     }
 }
 

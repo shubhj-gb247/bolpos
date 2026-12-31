@@ -63,8 +63,12 @@ try {
   await page.getByRole("button", {name: "Speak an order"}).click();
   await page.getByText("T4: 2 × Masala Chai, 1 × Paneer Tikka").waitFor({timeout: 60000});
   await page.locator(".total", {hasText: "₹294"}).waitFor();
+  await page.locator(".line.new").nth(1).waitFor();
+  await page.getByRole("button", {name: "Undo"}).click();
+  await page.locator(".total", {hasText: "₹0"}).waitFor();
 
   // The app learns a voice: "Hey Partner, safai wale ko sadhe teen sau rupaye diye", three times.
+  await page.getByRole("button", {name: "More", exact: true}).click();
   await page.getByRole("button", {name: "Staff", exact: true}).click();
   await page.getByRole("button", {name: "+ Staff member"}).click();
   await page.getByLabel("Name").fill("Ramesh");

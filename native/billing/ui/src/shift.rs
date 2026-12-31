@@ -61,8 +61,7 @@ pub fn ShiftPage(app: App) -> impl IntoView {
     let line = |name: &'static str, p: Paise| view! { <p class="sum"><span>{name}</span><span>{rupees(p)}</span></p> };
     view! {
         <main class="page">
-            {nav(app)}
-            <header><h1>"Shift"</h1></header>
+            <header><h1>"Shift"</h1>{said::speak(app)}</header>
             {status(app)}
             <section class="box stack">
                 {move || match book.get().open {

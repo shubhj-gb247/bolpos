@@ -136,11 +136,11 @@ pub fn StaffPage(app: App) -> impl IntoView {
     });
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>"Staff"</h1>
                 <button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Staff(Staff::default())))>"+ Staff member"</button>
                 <button class="quiet" on:click=move |_| said::ask_pin(app)>"Owner's PIN"</button>
+                {said::speak(app)}
             </header>
             {status(app)}
             <div class="list">

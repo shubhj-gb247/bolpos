@@ -368,7 +368,7 @@ pub fn PartnerScreen(touch: bool) -> impl IntoView {
 
 /// The wallpaper, by day and by night.
 #[component]
-fn Paper(night: bool) -> impl IntoView {
+pub fn Paper(night: bool) -> impl IntoView {
     let c = if night { ["#2a1436", "#45183f", "#6d2145", "#a2353f", "#d9622f", "#d9622f"] } else { ["#ffe9b8", "#ffd877", "#ffc12e", "#ffa62b", "#ff8552", "#ff8552"] };
     let id = move |n: usize| format!("{}{n}", if night { "n" } else { "d" });
     let waves = ["M0 0H1280V800H0Z", "M0 250C260 90 480 400 760 260S1130 60 1280 170V800H0Z", "M0 420C240 300 420 560 700 440S1080 230 1280 350V800H0Z", "M0 590C300 470 520 720 820 580S1160 440 1280 500V800H0Z", "M0 730C260 640 560 820 860 710S1180 630 1280 660V800H0Z"];
@@ -380,13 +380,13 @@ fn Paper(night: bool) -> impl IntoView {
     }
 }
 
-const MIC: &str = "M12 2.500a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V5.500a3 3 0 0 1 3-3ZM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500";
-const TICK: &str = "M5 12.500l4.500 4.500L19 7.500";
-const POT: &str = "M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6.500c0-1.500 1-1.500 1-3M14 6.500c0-1.500 1-1.500 1-3";
+pub const MIC: &str = "M12 2.500a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V5.500a3 3 0 0 1 3-3ZM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3.500";
+pub const TICK: &str = "M5 12.500l4.500 4.500L19 7.500";
+pub const POT: &str = "M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6.500c0-1.500 1-1.500 1-3M14 6.500c0-1.500 1-1.500 1-3";
 const NOTE: &str = "M5 6h14a2.500 2.500 0 0 1 2.500 2.500v7A2.500 2.500 0 0 1 19 18H5a2.500 2.500 0 0 1-2.500-2.500v-7A2.500 2.500 0 0 1 5 6ZM14.600 12a2.600 2.600 0 1 1-5.200 0a2.600 2.600 0 1 1 5.200 0";
 const CODE: &str = "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2.500v2.500M20 14v6h-6";
 
-fn icon(d: &'static str) -> impl IntoView {
+pub fn icon(d: &'static str) -> impl IntoView {
     view! { <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d=d /></svg> }
 }
 

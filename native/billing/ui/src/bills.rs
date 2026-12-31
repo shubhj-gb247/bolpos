@@ -159,12 +159,12 @@ pub fn PastPage(app: App) -> impl IntoView {
     let sum = move || day.with(|d| (d.bills.len(), d.bills.iter().map(|b| b.total - b.refunded).sum::<Paise>()));
     view! {
         <main class="page">
-            {nav(app)}
             <header>
                 <h1>"Past bills"</h1>
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
                 <b class="day">{move || day.with(|d| d.day.clone())}</b>
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
+                {said::speak(app)}
             </header>
             <p role="status" class="note" class:bad=move || app.note.with(|n| n.1)>
                 {move || Some(app.note.get().0).filter(|n| !n.is_empty()).unwrap_or_else(|| { let (n, s) = sum(); format!("{n} {}, {} after refunds", if n == 1 { "bill" } else { "bills" }, rupees(s)) })}
