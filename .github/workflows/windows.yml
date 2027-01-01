@@ -1,0 +1,84 @@
+name: Windows billing app
+# Builds the installer on a real Windows machine, then takes an order in the built app.
+on:
+  pull_request:
+    paths: ["native/**", ".github/workflows/windows.yml"]
+  push:
+    branches: [main]
+    paths: ["native/**", ".github/workflows/windows.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # what is already built, so only changed code is built again
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: windows-tests-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: windows-tests-
+      - name: A pretend printer that writes to a file
+        run: |
+          powershell -NoProfile -Command '$ErrorActionPreference = "Stop"; $f = "$env:RUNNER_TEMP\printed.bin"; Start-Service Spooler; Add-PrinterDriver -Name "Generic / Text Only"; Add-PrinterPort -Name $f; Add-Printer -Name Slips -DriverName "Generic / Text Only" -PortName $f; Add-Content $env:GITHUB_ENV "BOLPOS_TEST_PRINTER=Slips`nBOLPOS_TEST_PRINTED=$f"'
+      - run: cargo test --locked
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # what is already built, so only changed code is built again
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: windows-build-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: windows-build-
+      - name: Tools
+        run: |
+          rustup target add wasm32-unknown-unknown
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/trunk.zip" https://github.com/trunk-rs/trunk/releases/download/v0.22.3/trunk-x86_64-pc-windows-msvc.zip
+          (cd "$RUNNER_TEMP" && "$SYSTEMROOT/System32/tar.exe" -xf trunk.zip -C bin)
+          cygpath -w "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the installer
+        working-directory: native/billing/src-tauri
+        run: |
+          rm -rf ../../target/release/bundle # an older installer from the cache
+          npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis
+      - name: Name the installer after its version
+        run: |
+          cd target/release/bundle/nsis
+          for f in "BolPOS Billing_"*"_x64-setup.exe"; do v=${f#BolPOS Billing_}; mv "$f" "BolPOS-Billing-${v%_x64-setup.exe}-setup.exe"; done
+          ls
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bolpos-billing-windows
+          path: native/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - name: Take an order in the built app
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/smoke" playwright-core@1
+          cp billing/smoke.mjs "$RUNNER_TEMP/smoke/"
+          # Lets the test reach the page. WebView2 ignores the environment variable here, so use its policy key.
+          powershell -NoProfile -Command 'New-Item -Force "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" | New-ItemProperty -Name bolpos-billing.exe -Value "--remote-debugging-port=9222"'
+          node "$RUNNER_TEMP/smoke/smoke.mjs" target/release/bolpos-billing.exe "$RUNNER_TEMP/screen.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshot
+          path: ${{ runner.temp }}/screen.png

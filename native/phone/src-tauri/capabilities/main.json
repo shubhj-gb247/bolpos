@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "The phone's one window. Everything goes through the commands in src/lib.rs.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
