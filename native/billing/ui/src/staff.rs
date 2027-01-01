@@ -35,6 +35,64 @@ pub fn staff_sheet(app: App, s: Staff) -> impl IntoView {
     }
 }
 
+#[derive(Serialize)]
+struct Duty {
+    id: i64,
+    week: Week,
+}
+
+const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+fn clock(m: i64) -> String {
+    format!("{:02}:{:02}", m / 60 % 24, m % 60)
+}
+
+fn minutes(text: &str) -> Option<i64> {
+    let (h, m) = text.split_once(':')?;
+    Some(h.parse::<i64>().ok()? * 60 + m.get(..2)?.parse::<i64>().ok()?)
+}
+
+/// "On duty Monday to Saturday" would hide a day off in the middle, so it only counts.
+fn duty_line(week: &Week) -> String {
+    match week.iter().flatten().count() {
+        0 => "No duty set. ".into(),
+        1 => "On duty 1 day a week. ".into(),
+        n => format!("On duty {n} days a week. "),
+    }
+}
+
+/// The same week that the owner's phone sets and the person's phone shows.
+pub fn duty_sheet(app: App, s: Staff) -> impl IntoView {
+    app.note.set(Default::default());
+    let (id, week) = (s.id, RwSignal::new(s.week));
+    let first = move || week.with(|w| w.iter().flatten().next().copied());
+    let save = move |e: SubmitEvent| {
+        e.prevent_default();
+        app.act("save_duty", Duty { id, week: week.get() }, |_| ());
+    };
+    view! {
+        <form class="stack" on:submit=save>
+            <h2>{format!("{}: duty", s.name)}</h2>
+            <div class="week">{DAYS.into_iter().enumerate().map(|(i, day)| {
+                let on = move || week.with(|w| w[i]);
+                let time = move |end: bool| view! {
+                    <input type="time" required aria-label=format!("{day}, {}", if end { "until" } else { "from" }) prop:value=move || on().map_or(String::new(), |d| clock(if end { d.1 } else { d.0 }))
+                        on:change:target=move |e| if let Some(m) = minutes(&e.target().value()) { week.update(|w| if let Some(d) = &mut w[i] { if end { d.1 = if m == 0 { 1440 } else { m } } else { d.0 = m } }) } />
+                };
+                view! {
+                    <div><label class="check"><input type="checkbox" prop:checked=move || on().is_some() on:change:target=move |e| { let d = e.target().checked().then(|| untrack(first).unwrap_or((540, 1020))); week.update(|w| w[i] = d) } />{day}</label>
+                        <Show when=move || on().is_some() fallback=|| view! { <span class="note">"Day off"</span> }>{time(false)}<span>"to"</span>{time(true)}</Show></div>
+                }
+            }).collect_view()}</div>
+            <Show when=move || week.with(|w| w.iter().any(|d| *d != w.iter().flatten().next().copied()) && w.iter().any(Option::is_some))>
+                <button type="button" class="link" on:click=move |_| { let d = untrack(first); week.set([d; 7]) }>"Same times on all 7 days"</button>
+            </Show>
+            {sheet_error(app)}
+            <div class="act"><button class="plain" type="button" on:click=move |_| app.sheet.set(None)>"Back"</button><button disabled=move || app.busy.get()>"Save"</button></div>
+        </form>
+    }
+}
+
 pub fn voice_sheet(app: App, s: Staff) -> impl IntoView {
     app.note.set(Default::default());
     let id = s.id;
@@ -147,13 +205,14 @@ pub fn StaffPage(app: App) -> impl IntoView {
                 <Show when=move || book.with(|b| b.staff.is_empty())><p class="none">"Add the people who work here, and give each one a PIN to sign in with. Their name is then on what they save."</p></Show>
                 <For each=move || book.get().staff key=|s| format!("{s:?}") let:s>
                     {
-                        let (a, b, c) = (s.clone(), s.clone(), s.clone());
+                        let (a, b, c, d, e) = (s.clone(), s.clone(), s.clone(), s.clone(), s.clone());
                         view! {
                             <div class="entry">
-                                <div><b>{s.name}</b><small>{if s.pin { format!("{}. Signs in with a PIN. ", s.job.label()) } else { "Cannot sign in yet. ".to_owned() }}{if s.known { "BolPOS knows this voice" } else { "BolPOS does not know this voice yet" }}</small></div>
-                                <button on:click=move |_| app.sheet.set(Some(Sheet::Staff(a.clone())))>"Edit"</button>
+                                <div><button class="name" title="Set duty" on:click=move |_| app.sheet.set(Some(Sheet::Duty(d.clone())))>{s.name}</button><small>{duty_line(&s.week)}{if s.pin { format!("{}. Signs in with a PIN. ", s.job.label()) } else { "Cannot sign in yet. ".to_owned() }}{if s.known { "BolPOS knows this voice" } else { "BolPOS does not know this voice yet" }}</small></div>
+                                <button on:click=move |_| app.sheet.set(Some(Sheet::Duty(e.clone())))>"Duty"</button>
                                 <button on:click=move |_| people::ask(app, c.clone())>"Sign-in"</button>
                                 <button on:click=move |_| app.sheet.set(Some(Sheet::Voice(b.clone())))>{if s.known { "Teach again" } else { "Teach voice" }}</button>
+                                <button on:click=move |_| app.sheet.set(Some(Sheet::Staff(a.clone())))>"Edit"</button>
                             </div>
                         }
                     }

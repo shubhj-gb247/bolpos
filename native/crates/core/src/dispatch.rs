@@ -110,6 +110,7 @@ impl Shop {
 
             owner_home(back: u64) => s.owner_home(back);
             owner_settle(id: i64, keep: bool) => s.owner_settle(id, keep);
+            owner_noted(noted: Noted, photo: String, no_bill: bool) => s.owner_noted(&noted, &photo, no_bill);
             save_duty(id: i64, week: Week) => s.save_duty(id, week);
             save_place(spot: Spot) => s.save_place(spot);
             manager_home() => s.manager_home();

@@ -160,6 +160,7 @@ enum Sheet {
     OwnerPin(bool),
     /// Role, PIN and pages of a person.
     Login(Staff),
+    Duty(Staff),
     MyPin,
     /// An ingredient, or everything, and what happened to it.
     Moves(String, Vec<Moved>),
@@ -707,6 +708,7 @@ fn SheetView(app: App) -> impl IntoView {
                     Sheet::Goods(t) => said::goods_sheet(app, t).into_any(),
                     Sheet::KeptPhoto(t) => said::photo_sheet(app, t).into_any(),
                     Sheet::OwnerPin(has) => said::pin_sheet(app, has).into_any(),
+                    Sheet::Duty(s) => staff::duty_sheet(app, s).into_any(),
                     Sheet::Login(s) => people::login_sheet(app, s).into_any(),
                     Sheet::MyPin => people::own_pin_sheet(app).into_any(),
                     Sheet::Moves(name, all) => stock::moves_sheet(app, name, all).into_any(),

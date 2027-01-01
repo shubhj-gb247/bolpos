@@ -1,5 +1,5 @@
 //! The day report, and cash expenses such as milk and gas.
-use super::{bills::{choice, Back, MODES}, kitchen::pairs, *};
+use super::{bills::{choice, day_picker, Back, MODES}, kitchen::pairs, *};
 
 #[derive(Serialize)]
 struct ExpenseArgs {
@@ -74,7 +74,7 @@ pub fn ReportPage(app: App) -> impl IntoView {
             <header>
                 <h1>{move || report.with(|r| format!("{} {}", rs(r.sales), if back.get() == 0 { "so far today" } else { "sold" }))}</h1>
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
-                <b class="day">{move || report.with(|r| r.day.clone())}</b>
+                {day_picker(move || report.with(|r| r.day.clone()), move || report.with(|r| r.today.clone()), back)}
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
                 <Show when=move || back.get() == 0><button class="quiet" on:click=move |_| app.sheet.set(Some(Sheet::Expense))>"+ Expense"</button></Show>
                 <button class="quiet" on:click=move |_| app.act("print_report", Back { back: back.get() }, |_| ())>"Print"</button>

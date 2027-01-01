@@ -49,7 +49,7 @@ impl Shop {
             .query_map([d.from, d.to], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         let bills = rows.into_iter().map(|id| paid(&self.db, id)).collect::<Result<_>>()?;
-        Ok(PastBills { day: d.name, bills })
+        Ok(PastBills { day: d.name, today: today(), bills })
     }
 
     pub fn reprint(&mut self, id: i64) -> Result<Outcome> {
@@ -94,6 +94,10 @@ pub(crate) struct Day {
     pub from: i64,
     /// The first moment of the next day.
     pub to: i64,
+}
+
+pub(crate) fn today() -> String {
+    Local::now().date_naive().to_string()
 }
 
 /// `back` 0 is today, 1 is yesterday.

@@ -18,7 +18,7 @@ struct Goods {
 }
 
 /// The photo as a JPEG data address. Large enough to read a bill, and quick to send.
-async fn small(file: web_sys::File) -> Option<String> {
+pub async fn small(file: web_sys::File) -> Option<String> {
     let map: ImageBitmap = JsFuture::from(window().create_image_bitmap_with_blob(&file).ok()?).await.ok()?.dyn_into().ok()?;
     let (w, h) = (map.width() as f64, map.height() as f64);
     let by = (1400.0 / w.max(h)).min(1.0);

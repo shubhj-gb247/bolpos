@@ -1,5 +1,5 @@
 //! The people who work here, and telling them apart by voice.
-use crate::{bills::day, clock_ms, people, report, say, Result, Shop};
+use crate::{bills::day, clock_ms, duty, people, report, say, Result, Shop};
 use bolpos_types::*;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -35,11 +35,11 @@ pub(crate) fn job(saved: &str) -> Job {
 
 pub(crate) fn list(db: &Connection) -> Result<Vec<Staff>> {
     Ok(db
-        .prepare_cached("SELECT id, name, voice IS NOT NULL, pin IS NOT NULL, pages, job FROM staff WHERE NOT gone ORDER BY name COLLATE NOCASE")?
+        .prepare_cached("SELECT id, name, voice IS NOT NULL, pin IS NOT NULL, pages, job, duty FROM staff WHERE NOT gone ORDER BY name COLLATE NOCASE")?
         .query_map([], |r| {
             let job = job(&r.get::<_, String>(5)?);
             let pages = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_else(|_| job.pages());
-            Ok(Staff { id: r.get(0)?, name: r.get(1)?, known: r.get(2)?, pin: r.get(3)?, job, pages })
+            Ok(Staff { id: r.get(0)?, name: r.get(1)?, known: r.get(2)?, pin: r.get(3)?, job, pages, week: duty::week(&r.get::<_, String>(6)?) })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }

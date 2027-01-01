@@ -38,6 +38,14 @@ fn any(word: &str, list: &str) -> bool {
     list.split_whitespace().any(|w| w == word || spoken::far(w, word) <= 0.2)
 }
 
+/// One word that is a whole number.
+pub(crate) fn number(word: &str) -> Option<i64> {
+    match read(word) {
+        Word::Number(n) if n % 4 == 0 => Some(n / 4),
+        _ => None,
+    }
+}
+
 fn read(word: &str) -> Word {
     if let Ok(n) = word.parse::<i64>() {
         return Word::Number(n.clamp(0, 10_000_000) * 4);

@@ -151,6 +151,7 @@ pub struct Staff {
     pub job: Job,
     /// Which pages they see when they are signed in. An owner sees all.
     pub pages: Vec<String>,
+    pub week: Week,
 }
 
 /// Who did something, when it is not a person on the staff list. OWNER signs in with the owner's PIN.
@@ -598,6 +599,7 @@ pub struct PaidBill {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PastBills {
     pub day: String,
+    pub today: String,
     pub bills: Vec<PaidBill>,
 }
 
@@ -840,6 +842,8 @@ pub struct Expense {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub day: String,
+    /// Today as 2027-01-31, for choosing another day.
+    pub today: String,
     pub bills: i64,
     pub sales: Paise,
     pub discounts: Paise,

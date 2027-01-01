@@ -172,7 +172,10 @@ impl Shop {
                 each(out.get_mut("vendors"), &[("owed", json!(0)), ("entries", json!([])), ("low", json!([]))]);
                 (out["open"], out["no_vendor"]) = (json!([]), json!([]));
             }
-            "staff" if !me.can("Staff") => out["said"] = json!([]),
+            "staff" if !me.can("Staff") => {
+                out["said"] = json!([]);
+                each(out.get_mut("staff"), &[("week", json!(Week::default()))]);
+            }
             _ => {}
         }
         Ok(())

@@ -1,4 +1,5 @@
 //! BolPOS core: the shop's rules and its SQLite database. No screen code lives here.
+mod asked;
 mod barcode;
 mod bills;
 mod buy;

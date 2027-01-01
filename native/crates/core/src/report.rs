@@ -1,5 +1,5 @@
 //! The daily report and cash expenses.
-use crate::{bills::day, people, say, stock, Result, Shop};
+use crate::{bills::{self, day}, people, say, stock, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection};
@@ -42,6 +42,7 @@ impl Shop {
         let expenses: Paise = spent.iter().map(|e| e.amount).sum();
         Ok(Report {
             day: d.name,
+            today: bills::today(),
             bills: totals.len() as i64,
             sales,
             discounts: totals.iter().map(|t| t.discount).sum(),

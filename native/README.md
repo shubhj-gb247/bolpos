@@ -135,6 +135,8 @@ The microphone on every page of the main app (or F2) takes orders and everything
 - Menu: "मसाला चाय का दाम पैंतीस रुपये करो", "मेन्यू में नया आइटम पनीर रोल एक सौ बीस रुपये".
 - "टेबल चार कैश" opens the payment, "रिपोर्ट दिखाओ" opens a page.
 - Refunds and deleting are not done by voice.
+- "कल की बिक्री कितनी थी" or "25 दिसंबर की सेल" answers with that day's sales, for those with the Report page.
+- The owner's phone has the same microphone. The phone records, and sends the sound sealed to the billing computer, which understands it with its own voice pack and keeps no recording. Changes are checked on the phone before they are saved. Orders and payments stay at the counter.
 - Of 92 sentences in 4 computer voices, 83 were understood, 1 gave a wrong dish name to correct on the screen, and 8 were refused. Real people have not been measured yet.
 - `crates/core/src/note.rs` decides what a sentence is about; `moved.rs` reads stock, `spent.rs` money, `dishes.rs` the menu.
 
@@ -143,6 +145,7 @@ The microphone on every page of the main app (or F2) takes orders and everything
 - Staff start with Billing, Khata, Kitchen, Stock and Shift, managers also with Buy, and the owner can change this for each person. The rules are in `crates/core/src/people.rs` and count for every counter, not only for what the screen shows. Costs come with Buy, refunds with Past bills, prices with Menu. Accounts and settings are for owners.
 - The name of whoever is signed in is saved with every stock change, khata entry, payment, refund, expense and shift, by triggers, and is shown where these are listed.
 - Phones have the same role as their person, and follow when it is changed.
+- A click on a name sets the duty for each day of the week, the same one as on the owner's phone.
 - The Staff page keeps the list. "Teach voice" records three sentences, and the app then fills in who is speaking. CAM++ from 3D-Speaker (Apache 2.0) does this on this computer; voice packs from before 0.9.0 fetch it once (28 MB). Only numbers that describe the voice are saved, no recording, and they are deleted with the person.
 - A voice it does not know is chosen from the list. What was said, by whom, and the photo are listed on the Staff page for the day and kept for 90 days.
 - Measured on recordings of 65 Hindi speakers with some noise added, 6 of them as staff: 96 of 100 sentences get the right name, and 6 of 100 from strangers get a name by mistake. That is why the name is always shown. Not yet measured with real people at a counter. It does not guard against somebody playing a recording.

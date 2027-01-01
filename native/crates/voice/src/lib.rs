@@ -117,6 +117,20 @@ impl Listener {
         self.print_of(&audio)
     }
 
+    /// What was said in a recording from a phone, 16,000 samples a second. The microphone here can be in use meanwhile.
+    pub fn read(&self, sound: &[f32]) -> Result<String, String> {
+        if !pack::complete(&self.dir) {
+            return Err("The voice pack is not on the billing computer yet. Press Speak there once to download it".into());
+        }
+        let ear = self.warm_up()?;
+        let stream = ear.create_stream();
+        // The first and the last word need a little silence beside them.
+        let quiet = vec![0.0; RATE / 2];
+        stream.accept_waveform(RATE as i32, &[&quiet, sound, &quiet].concat());
+        ear.decode(&stream);
+        stream.get_result().map(|r| r.text.trim().to_owned()).filter(|t| !t.is_empty()).ok_or(NOTHING.into())
+    }
+
     /// The print of the voice that was heard last, once.
     pub fn last_voice(&self) -> Option<Vec<f32>> {
         let audio = std::mem::take(&mut *lock(&self.last));

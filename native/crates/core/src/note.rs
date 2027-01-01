@@ -1,5 +1,5 @@
 //! The microphone of the main app: one sentence, and what is to be done with it.
-use crate::{command, dishes, menu_names, moved, order_id, report, say, spent, spoken, staff::{said, whose}, stock, Error, Result, Shop};
+use crate::{asked, command, dishes, menu_names, moved, order_id, report, say, spent, spoken, staff::{said, whose}, stock, Error, Result, Shop};
 use bolpos_types::*;
 use chrono::Local;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -119,6 +119,13 @@ impl Shop {
             Ok(Spoken::Check(Noted { text: text.trim().to_owned(), what, amount, moves, staff }, self.staff()?.staff))
         };
         let me = self.me(self.who)?;
+        if let Some(back) = asked::sales(&words, Local::now().date_naive()) {
+            if !me.can("Report") {
+                return say("Only somebody with the Report page can see the sales");
+            }
+            let r = self.report(back)?;
+            return Ok(Spoken::Answer(format!("{}: {} from {} {}", if back == 0 { "Today" } else { &r.day }, rupees(r.sales), r.bills, if r.bills == 1 { "bill" } else { "bills" })));
+        }
         let menu: Vec<(i64, Vec<String>)> = menu_names(&self.db)?.into_iter().map(|m| (m.id, m.names)).collect();
         match dishes::read_dish(text, &menu) {
             Ok(None) => {}

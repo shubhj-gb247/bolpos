@@ -5,7 +5,7 @@ use rusqlite::{params, OptionalExtension};
 
 /// What a device may ask for. Everything else is refused, whatever its screen shows.
 pub fn may(role: Role, cmd: &str) -> bool {
-    let phone_only = cmd.starts_with("owner_") || cmd.starts_with("my_") || cmd.starts_with("manager_") || matches!(cmd, "save_duty" | "save_place");
+    let phone_only = cmd.starts_with("owner_") || cmd.starts_with("my_") || cmd.starts_with("manager_") || cmd == "save_place";
     match role {
         // Replacing the whole menu from a file stays at the billing computer.
         Role::Till => cmd != "import_web" && !phone_only,
@@ -15,7 +15,7 @@ pub fn may(role: Role, cmd: &str) -> bool {
             matches!(cmd, "state" | "version" | "print" | "tokens" | "partner_hear" | "partner_price" | "partner_order" | "partner_customer" | "partner_orders" | "partner_cancel")
         }
         Role::Tokens => matches!(cmd, "state" | "version" | "tokens"),
-        Role::Owner => matches!(cmd, "version" | "owner_home" | "owner_settle" | "save_duty" | "save_place" | "said_photo" | "owner_menu" | "owner_off" | "set_price" | "save_dish" | "past_bills" | "owner_refund" | "menu_book" | "owner_shop" | "owner_save_shop"),
+        Role::Owner => matches!(cmd, "version" | "owner_home" | "owner_settle" | "save_duty" | "save_place" | "said_photo" | "owner_menu" | "owner_off" | "set_price" | "save_dish" | "past_bills" | "owner_refund" | "menu_book" | "owner_shop" | "owner_save_shop" | "owner_speak" | "owner_noted"),
         Role::Manager => matches!(cmd, "version" | "manager_home" | "manager_paid"),
         // Always about the person the phone belongs to, see `Known`.
         Role::Staff => matches!(cmd, "version" | "my_day" | "my_check" | "my_undo" | "my_expense" | "my_goods_read" | "my_goods"),

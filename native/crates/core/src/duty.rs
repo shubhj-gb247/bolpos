@@ -24,7 +24,7 @@ fn hour(ms: i64) -> String {
     DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&Local).format("%-I:%M %P").to_string()
 }
 
-fn week(saved: &str) -> Week {
+pub(crate) fn week(saved: &str) -> Week {
     serde_json::from_str(saved).unwrap_or_default()
 }
 
@@ -222,6 +222,16 @@ impl Shop {
     }
 
     /// Goods that came in, with a photo of the bill. Without a bill it is a photo of the goods, and the owner decides.
+    /// What the owner told by voice and then checked. Goods without a bill need nobody else's yes.
+    pub fn owner_noted(&mut self, noted: &Noted, photo: &str, no_bill: bool) -> Result<Outcome> {
+        let done = self.save_noted(noted, photo, no_bill)?;
+        if !no_bill || !noted.moves.iter().any(|m| m.kind == StockMove::Received) {
+            return Ok(done);
+        }
+        let id = self.db.query_row("SELECT MAX(id) FROM said", [], |r| r.get(0))?;
+        self.owner_settle(id, true)
+    }
+
     pub fn my_goods(&mut self, staff: i64, text: &str, moves: Vec<StockSaid>, paid: Paise, photo: &str, no_bill: bool) -> Result<Outcome> {
         name(&self.db, staff)?;
         if moves.is_empty() || moves.iter().any(|m| m.kind != StockMove::Received || m.qty <= 0) {

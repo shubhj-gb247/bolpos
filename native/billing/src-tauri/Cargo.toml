@@ -24,6 +24,7 @@ bolpos-printer.workspace = true
 bolpos-reader.workspace = true
 bolpos-types.workspace = true
 bolpos-voice.workspace = true
+base64 = "0.22"
 open = "5"
 tauri = { version = "2", features = [] }
 serde.workspace = true

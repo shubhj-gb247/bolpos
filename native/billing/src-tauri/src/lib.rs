@@ -232,14 +232,14 @@ pub fn start() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let till = Till::open(&dir)?;
+            let ear = Arc::new(Listener::new(dir.join("voice")));
+            let till = Till::open(&dir, ear.clone())?;
             if let (Till::There(_, role), Some(w)) = (&till, app.get_webview_window("main")) {
                 w.set_title(&format!("BolPOS {}", role.label()))?;
                 // F11 or Escape brings the window back.
                 w.set_fullscreen(matches!(role, Role::Partner | Role::Kiosk | Role::Tokens))?;
             }
             app.manage(till);
-            let ear = Arc::new(Listener::new(dir.join("voice")));
             app.manage(ear.clone());
             app.manage(Mutex::new(Counter::default()));
             if ear.now() == Voice::Ready {

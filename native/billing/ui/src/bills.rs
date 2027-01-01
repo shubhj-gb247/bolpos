@@ -141,6 +141,26 @@ pub fn refund_sheet(app: App, bill: PaidBill) -> impl IntoView {
     }
 }
 
+const DAY: f64 = 86_400_000.0;
+
+/// The day that is shown. A click on it opens the calendar.
+pub fn day_picker(name: impl Fn() -> String + Send + Sync + 'static, today: impl Fn() -> String + Copy + Send + Sync + 'static, back: RwSignal<u64>) -> impl IntoView {
+    let iso = move || {
+        let d = js_sys::Date::new(&(js_sys::Date::parse(&today()) - back.get() as f64 * DAY).into());
+        if d.get_time().is_nan() { String::new() } else { d.to_iso_string().as_string().unwrap_or_default().chars().take(10).collect() }
+    };
+    view! {
+        <label class="day pick"><span>{name}</span>
+            <input type="date" aria-label="Choose a day" max=today prop:value=iso
+                on:click:target=|e| if let Ok(f) = js_sys::Reflect::get(&e.target(), &"showPicker".into()) { if let Ok(f) = f.dyn_into::<js_sys::Function>() { let _ = f.call0(&e.target()); } }
+                on:change:target=move |e| {
+                    let to = (js_sys::Date::parse(&untrack(today)) - js_sys::Date::parse(&e.target().value())) / DAY;
+                    if to >= 0.0 { back.set(to.round() as u64) }
+                } />
+        </label>
+    }
+}
+
 #[component]
 pub fn PastPage(app: App) -> impl IntoView {
     let back = RwSignal::new(0u64);
@@ -168,7 +188,7 @@ pub fn PastPage(app: App) -> impl IntoView {
                 <h1>{move || match sum() { (0, _) => "No bills on this day".to_owned(), (1, s) => format!("{} from 1 bill", rs(s)), (n, s) => format!("{} from {n} bills", rs(s)) }}</h1>
                 <input class="find" aria-label="Find a bill" placeholder="Bill, table or dish" bind:value=find />
                 <button class="quiet" aria-label="Day before" on:click=move |_| back.update(|b| *b += 1)>"‹"</button>
-                <b class="day">{move || day.with(|d| d.day.clone())}</b>
+                {day_picker(move || day.with(|d| d.day.clone()), move || day.with(|d| d.today.clone()), back)}
                 <button class="quiet" aria-label="Day after" disabled=move || back.get() == 0 on:click=move |_| back.update(|b| *b = b.saturating_sub(1))>"›"</button>
                 {said::speak(app)}
             </header>

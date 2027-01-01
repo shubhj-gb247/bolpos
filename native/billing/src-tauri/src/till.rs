@@ -2,6 +2,8 @@
 use bolpos_core::{guest_sorry, may, qr, Page, Shop};
 use bolpos_link::{guests, my_address, new_code, read_code, room, saved, serve, show_code, Answer, Door, Link, Remote, Service, PORT, RELAY_PORT, REMOVED};
 use bolpos_types::*;
+use bolpos_voice::Listener;
+use base64::Engine;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{from_value, json, Value};
 use std::{
@@ -28,13 +30,13 @@ pub enum Till {
 }
 
 impl Till {
-    pub fn open(dir: &Path) -> Reply<Till> {
+    pub fn open(dir: &Path, ear: Arc<Listener>) -> Reply<Till> {
         if let Some((link, role)) = saved::load(dir, VERSION)? {
             return Ok(Till::There(link, from_value(role).map_err(|e| e.to_string())?));
         }
         let shop = Shop::open(&dir.join("bolpos.db")).map_err(|e| e.to_string())?;
         let started = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
-        let host = Arc::new(Host { shop: Mutex::new(shop), started, seen: Default::default(), signed: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None), slips: Default::default() });
+        let host = Arc::new(Host { shop: Mutex::new(shop), ear, started, seen: Default::default(), signed: Default::default(), serving: Mutex::new(None), remote: Mutex::new(None), slips: Default::default() });
         host.serve();
         Ok(Till::Here(host))
     }
@@ -67,6 +69,8 @@ impl Till {
 
 pub struct Host {
     shop: Mutex<Shop>,
+    /// Understands what the owner says into the phone.
+    ear: Arc<Listener>,
     started: u128,
     /// When each device last asked for something.
     seen: Mutex<HashMap<String, Instant>>,
@@ -148,6 +152,24 @@ impl Host {
                 shop.call(cmd, args)
             }
         }
+    }
+
+    /// What was said, and what it asks for. The sound goes no further than this computer, and is not kept.
+    fn owner_speak(&self, args: &Value) -> Reply<Value> {
+        let text = match args["sound"].as_str().unwrap_or_default() {
+            "" => args["text"].as_str().unwrap_or_default().trim().to_owned(),
+            sound => {
+                let sound = base64::engine::general_purpose::STANDARD.decode(sound).map_err(|e| e.to_string())?;
+                let sound: Vec<f32> = sound.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect();
+                self.ear.read(&sound)?
+            }
+        };
+        if text.is_empty() {
+            return Err("Say or type something first".into());
+        }
+        // A refusal still shows what was heard.
+        let asked = self.with(|s| { s.work_as(OWNER); s.speak(&text, "", None) });
+        Ok(json!((text, asked)))
     }
 
     /// This takes some seconds, and billing goes on meanwhile.
@@ -316,6 +338,11 @@ impl Service for Visitors {
                     }
                 }
                 Ok(out)
+            }
+            "owner_speak" => self.0.owner_speak(&args),
+            "owner_noted" => {
+                args["noted"]["staff"] = json!(known.staff);
+                self.0.run(who, cmd, args)
             }
             "owner_refund" => {
                 let mut out = self.0.run(who, cmd, args)?;

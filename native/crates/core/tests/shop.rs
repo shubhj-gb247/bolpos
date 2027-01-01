@@ -635,6 +635,7 @@ fn said_to_the_main_app() {
 
     // The rest of the day.
     assert_eq!(shop.speak("प्याज कितना है", "T1", None).unwrap(), Spoken::Answer(format!("Onion: {} kg in stock", plain(onion + 10_000, 3))));
+    assert!(matches!(shop.speak("कल की बिक्री कितनी थी", "T1", None).unwrap(), Spoken::Answer(a) if a.contains("from 0 bills")));
     assert_eq!(shop.speak("टेबल दो पर एक चाय", "T1", None).unwrap(), Spoken::Order);
     assert_eq!(shop.speak("केओटी भेजो", "T1", None).unwrap(), Spoken::Order);
     assert_eq!(shop.speak("रिपोर्ट दिखाओ", "T1", None).unwrap(), Spoken::Page("Report".into()));
@@ -958,4 +959,18 @@ fn people_sign_in_and_their_name_stays_on_what_they_do() {
         assert!(shop.sign_in(meena, "0000").is_err());
     }
     assert!(shop.sign_in(meena, "5555").unwrap_err().to_string().contains("wait"));
+}
+
+#[test]
+fn the_owner_tells_the_phone_what_came_without_a_bill() {
+    let mut shop = Shop::open(std::path::Path::new(":memory:")).unwrap();
+    shop.work_as(OWNER);
+    let Spoken::Check(noted, _) = shop.speak("दस किलो प्याज आया", "", None).unwrap() else { panic!() };
+    let before = shop.stock().unwrap().into_iter().find(|i| i.id == noted.moves[0].ing).unwrap().stock;
+    assert!(shop.owner_noted(&noted, "", true).is_err(), "a photo is needed");
+    shop.owner_noted(&noted, "x", true).unwrap();
+    // The owner is the one who would approve it, so nothing waits.
+    assert!(shop.goods_waiting().unwrap().is_empty());
+    assert_eq!(shop.stock().unwrap().into_iter().find(|i| i.id == noted.moves[0].ing).unwrap().stock, before + 10_000);
+    assert!(may(Role::Owner, "owner_speak") && !may(Role::Manager, "owner_speak") && !may(Role::Staff, "owner_noted"));
 }

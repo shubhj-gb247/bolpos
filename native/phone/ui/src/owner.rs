@@ -76,6 +76,7 @@ pub fn Owner(role: RwSignal<Option<Role>>) -> impl IntoView {
         {move || page.get().eq(&4).then(|| alerts(app, role))}
         <Show when=move || app.note.with(|n| !n.0.is_empty())><p class="note" class:bad=move || app.note.with(|n| n.1) role="status">{move || app.note.get().0}</p></Show>
         {lost_bar(app.lost)}
+        {speak::speak(app, page)}
         {tabs(page, vec![
             ("Report", "M5 20v-8M12 20V5M19 20v-5", Signal::stored(0)),
             ("Staff", PERSON, Signal::stored(0)),
@@ -92,19 +93,19 @@ fn when(m: i64) -> String {
 }
 
 fn report(app: App) -> impl IntoView {
-    let go = move |by: i64| {
-        app.back.update(|b| *b = b.saturating_add_signed(by));
+    let go = move |back: u64| {
+        app.back.set(back);
         spawn_local(app.reload());
     };
     let h = Memo::new(move |_| app.home.get().unwrap_or_default());
     let known = move || app.home.with(|h| h.is_some());
     view! {
         <header>
-            <div class="between"><span>{move || h.get().shop}</span><span>{move || if app.back.get() == 0 { format!("Today, {}", h.get().time) } else { h.get().report.day }}</span></div>
+            <div class="between"><span>{move || h.get().shop}</span><span>{move || if app.back.get() == 0 { format!("Today, {}", h.get().time) } else { "Earlier day".into() }}</span></div>
             <h1>{move || if known() { rupees(h.get().report.sales) } else { "…".into() }}</h1>
             <p>{move || format!("sales from {} bills", h.get().report.bills)}</p>
             {move || bars(&h.get().hours)}
-            <div class="days"><button on:click=move |_| go(1)>"Day before"</button><button disabled=move || app.back.get() == 0 on:click=move |_| go(-1)>"Next day"</button></div>
+            <div class="days"><button aria-label="Day before" on:click=move |_| go(app.back.get_untracked() + 1)>"‹"</button>{day_picker(move || h.get().report.day, Signal::derive(move || h.get().report.today), app.back, go)}<button aria-label="Next day" disabled=move || app.back.get() == 0 on:click=move |_| go(app.back.get_untracked().saturating_sub(1))>"›"</button></div>
         </header>
         <main>
             <section class="card three">

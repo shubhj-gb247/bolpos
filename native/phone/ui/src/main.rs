@@ -4,6 +4,7 @@ mod goods;
 mod manager;
 mod menu;
 mod owner;
+mod speak;
 mod staff;
 
 use bolpos_types::*;
@@ -113,6 +114,26 @@ fn tabs(page: RwSignal<usize>, all: Vec<(&'static str, &'static str, Signal<usiz
 
 const PERSON: &str = "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8M4 21a8 8 0 0 1 16 0";
 const BOX: &str = "M4 8l8-4 8 4v9l-8 4-8-4zM4 8l8 4 8-4M12 12v9";
+
+const DAY: f64 = 86_400_000.0;
+
+/// The day that is shown. A tap on it opens the calendar.
+fn day_picker(name: impl Fn() -> String + Send + Sync + 'static, today: Signal<String>, back: RwSignal<u64>, then: impl Fn(u64) + 'static) -> impl IntoView {
+    let iso = move || {
+        let d = js_sys::Date::new(&(js_sys::Date::parse(&today.get()) - back.get() as f64 * DAY).into());
+        if d.get_time().is_nan() { String::new() } else { d.to_iso_string().as_string().unwrap_or_default().chars().take(10).collect() }
+    };
+    view! {
+        <label class="pick"><span>{name}</span>
+            <input type="date" aria-label="Choose a day" max=today prop:value=iso
+                on:click:target=|e| if let Ok(f) = js_sys::Reflect::get(&e.target(), &"showPicker".into()) { if let Ok(f) = f.dyn_into::<js_sys::Function>() { let _ = f.call0(&e.target()); } }
+                on:change:target=move |e| {
+                    let to = (js_sys::Date::parse(&today.get_untracked()) - js_sys::Date::parse(&e.target().value())) / DAY;
+                    if to >= 0.0 { then(to.round() as u64) }
+                } />
+        </label>
+    }
+}
 
 /// Says why nothing new comes, over the last thing that was shown.
 fn lost_bar(lost: RwSignal<String>) -> impl IntoView {
